@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.spawn;
 
+import com.example.mynpc.core.BehaviorModules;
 import com.example.mynpc.core.Factions;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.platform.config.PresetStore;
@@ -23,13 +24,13 @@ import org.slf4j.Logger;
  */
 public record AdvancedOptions(String professionId, List<String> traits, int patience,
                               String secretTopic, String secretEvade, String factionId,
-                              String weaknesses) {
+                              String weaknesses, String behavior, String behaviorModules) {
 
     /** weaknesses=null 表示封包沒帶欄位（舊 GUI）：不覆寫既有弱點，凱怕水保底不壞。 */
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null);
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null);
 
     public static AdvancedOptions parse(String json) {
         if (json == null || json.isBlank()) return DEFAULT;
@@ -52,7 +53,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String evade = cut(str(o, "secretEvade"), 80);
             String faction = Factions.sanitize(str(o, "factionId"));
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
-                    parseWeaknesses(o));
+                    parseWeaknesses(o), parseBehavior(o), parseModules(o));
         } catch (Exception e) {
             return DEFAULT;
         }
@@ -92,6 +93,23 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         return String.join(",", ordered);
     }
 
+    /** 預設行為：欄位缺席/空/未知=null（依職業預設，不覆寫）；白名單外丟棄。 */
+    private static String parseBehavior(JsonObject o) {
+        if (!o.has("behavior")) return null;
+        String b = str(o, "behavior").toUpperCase();
+        return switch (b) {
+            case "SCHEDULE", "FOLLOW", "PATROL", "STAY", "HOME", "WANDER" -> b;
+            default -> null;
+        };
+    }
+
+    /** 行為模塊：欄位缺席=null（自動推導）；帶字串（含空=全關）以選單為準，未知 token 丟棄。 */
+    private static String parseModules(JsonObject o) {
+        if (!o.has("behaviorModules")) return null;
+        java.util.Set<String> mods = BehaviorModules.parseCsv(str(o, "behaviorModules"));
+        return mods == null ? null : BehaviorModules.toCsv(mods);
+    }
+
     private static String str(JsonObject o, String key) {
         try { return o.has(key) ? o.get(key).getAsString().strip() : ""; }
         catch (Exception e) { return ""; }
@@ -117,6 +135,15 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         npc.setSecretTopic(secretTopic, secretEvade);
         npc.setFactionId(factionId);
         if (weaknesses != null) npc.setWeaknesses(weaknesses);
+        // 1.11 行為模塊＋預設行為（在職業套餐之後套，玩家選的贏過職業預設）
+        if (behaviorModules != null) npc.setBehaviorModules(BehaviorModules.parseCsv(behaviorModules));
+        if (behavior != null) {
+            try {
+                CustomNpc.Behavior b = CustomNpc.Behavior.valueOf(behavior);
+                // FOLLOW 的目標由呼叫端（創建/編輯的玩家）在 applyTo 後補上
+                npc.setBehavior(b, b == CustomNpc.Behavior.FOLLOW ? npc.getFollowTarget() : null);
+            } catch (IllegalArgumentException ignored) { }
+        }
         if ("priest".equals(professionId)) {
             // 防線三：就算職業模板全掛，牧師也清交易表、開復活，永不賣麵包。
             npc.setCanRevive(true);
@@ -140,6 +167,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         o.addProperty("secretEvade", npc.getSecrets().isEmpty() ? "" : npc.getSecrets().get(0).evade());
         o.addProperty("factionId", npc.getFactionId());
         o.addProperty("weaknesses", npc.weaknessString());
+        o.addProperty("behavior", npc.getBehavior().name());
+        o.addProperty("behaviorModules", npc.behaviorModulesCsv());
         return o.toString();
     }
 }

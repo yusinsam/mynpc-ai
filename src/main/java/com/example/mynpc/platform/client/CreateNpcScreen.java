@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.client;
 
+import com.example.mynpc.core.BehaviorModules;
 import com.example.mynpc.core.Factions;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.platform.network.CreateNpcPayload;
@@ -62,6 +63,10 @@ public class CreateNpcScreen extends Screen {
     private boolean professionPage = false;
     private boolean skinPage = false;
     private boolean factionPage = false;
+    private boolean behaviorPage = false;
+    private final Set<String> selectedModules = new LinkedHashSet<>(); // 行為模塊多選
+    private boolean modulesTouched = false; // 沒碰過模塊就不送欄位（自動推導預設）
+    private String selectedBehavior = ""; // ""=依職業預設
     private String statusLine = "";
     private boolean aiWaiting = false;
     private int aiWaitTicks = 0;
@@ -115,6 +120,15 @@ public class CreateNpcScreen extends Screen {
                     if (!w.isBlank()) selectedWeaknesses.add(w.strip());
                 }
             }
+            if (o.has("behaviorModules") && o.get("behaviorModules").isJsonPrimitive()) {
+                for (String m : o.get("behaviorModules").getAsString().split(",")) {
+                    if (!m.isBlank()) selectedModules.add(m.strip());
+                }
+                modulesTouched = true;
+            }
+            if (o.has("behavior") && o.get("behavior").isJsonPrimitive()) {
+                selectedBehavior = o.get("behavior").getAsString();
+            }
             if (o.has("patience")) patience = Math.max(20, Math.min(100, o.get("patience").getAsInt()));
             if (o.has("secretTopic")) secretTopic = o.get("secretTopic").getAsString();
             if (o.has("secretEvade")) secretEvade = o.get("secretEvade").getAsString();
@@ -150,8 +164,9 @@ public class CreateNpcScreen extends Screen {
         if (skinPage) return 11 + 8 * (h + g) - g + g + h; // 31 skin / 4 欄 = 8 列
         if (factionPage) return 11 + 4 * (h + g) - g + g
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
+        if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + 11 + h + g + h; // +弱點列
-        return 11 + h + g + 11 + h + g + h + g + h + g + h;
+        return 11 + h + g + 11 + h + g + h + g + h + g + h + g + h; // +行為模塊列
     }
 
     private void computeLayout() {
@@ -180,6 +195,7 @@ public class CreateNpcScreen extends Screen {
         if (skinPage) initSkin();
         else if (professionPage) initProfession();
         else if (factionPage) initFaction();
+        else if (behaviorPage) initBehavior();
         else if (!advancedPage) initBasic();
         else initAdvanced();
         int cx = this.width / 2;
@@ -243,6 +259,10 @@ public class CreateNpcScreen extends Screen {
                     saveBoxes(); professionPage = true; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
         y += h + g;
+        addRenderableWidget(Button.builder(behaviorLabel(), b -> {
+                    saveBoxes(); behaviorPage = true; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        y += h + g;
         addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
@@ -296,6 +316,56 @@ public class CreateNpcScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改外觀）"), b -> {
                     skinPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
+    }
+
+    /**
+     * 行為頁：上半行為模塊多選（8 個，2 欄×4 列，每個都有實際效果），
+     * 下半預設行為單選（依職業/作息/跟隨/巡邏/守點/回家/遊走，3 欄×3 列）。
+     * 沒碰過模塊不送欄位，Server 依個性/弱點/職業自動推導。
+     */
+    private void initBehavior() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "行為模塊（點選開關，壞脾氣耐心歸零會打人）"; label1Y = y; y += 11;
+        java.util.List<BehaviorModules.Module> mods = new ArrayList<>(BehaviorModules.ALL.values());
+        int colW = (w - 6) / 2;
+        for (int i = 0; i < mods.size(); i++) {
+            BehaviorModules.Module m = mods.get(i);
+            addRenderableWidget(Button.builder(Component.literal(
+                            (selectedModules.contains(m.id()) ? "✔ " : "") + m.name()), b -> {
+                        if (!selectedModules.remove(m.id())) selectedModules.add(m.id());
+                        modulesTouched = true;
+                        statusLine = m.name() + "：" + m.mechanism();
+                        rebuildWidgets();
+                    }).bounds(x + (i % 2) * (colW + 6), y + (i / 2) * (h + g), colW, h).build());
+        }
+        y += 4 * (h + g) - g + g;
+        label2 = "平常沒事時做什麼（預設行為）"; label2Y = y; y += 11;
+        String[][] behaviors = {{"", "依職業"}, {"SCHEDULE", "作息生活"}, {"FOLLOW", "跟隨我"},
+                {"PATROL", "巡邏"}, {"STAY", "守點"}, {"HOME", "待在家"},
+                {"WANDER", "到處遊走"}};
+        int bColW = (w - 12) / 3;
+        for (int i = 0; i < behaviors.length; i++) {
+            String bid = behaviors[i][0];
+            String bname = behaviors[i][1];
+            addRenderableWidget(Button.builder(Component.literal(
+                            (bid.equals(selectedBehavior) ? "✔ " : "") + behaviors[i][1]), b -> {
+                        selectedBehavior = bid;
+                        statusLine = bid.isEmpty() ? "預設行為跟職業走。"
+                                : "預設行為：" + bname + "。";
+                        rebuildWidgets();
+                    }).bounds(x + (i % 3) * (bColW + 6), y + (i / 3) * (h + g), bColW, h).build());
+        }
+        y += 3 * (h + g) - g + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+                    behaviorPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    private Component behaviorLabel() {
+        String shown = modulesTouched
+                ? BehaviorModules.names(selectedModules) : "依個性自動";
+        return Component.literal("行為模塊：" + shown + " ▼");
     }
 
     /**
@@ -515,6 +585,8 @@ public class CreateNpcScreen extends Screen {
         o.addProperty("weaknesses", String.join(",", selectedWeaknesses));
         o.addProperty("factionId", customFaction && !customFactionName.isBlank()
                 ? "custom:" + customFactionName : FACTION_IDS[factionIdx]);
+        if (modulesTouched) o.addProperty("behaviorModules", String.join(",", selectedModules));
+        if (!selectedBehavior.isBlank()) o.addProperty("behavior", selectedBehavior);
         return o.toString();
     }
 
@@ -528,7 +600,7 @@ public class CreateNpcScreen extends Screen {
         if (name.isBlank()) {
             statusLine = "名字不能空，先幫他取個名字。";
             advancedPage = false; professionPage = false;
-            skinPage = false; factionPage = false; factionCustomEditing = false;
+            skinPage = false; factionPage = false; factionCustomEditing = false; behaviorPage = false;
             rebuildWidgets();
             return;
         }
@@ -568,7 +640,7 @@ public class CreateNpcScreen extends Screen {
         g.fill(cx - panelW / 2, layPanelTop, cx + panelW / 2, layPanelBottom, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
-                : factionPage ? "選勢力" : title.getString(), cx, layTitleY, 0xFFFFFF);
+                : factionPage ? "選勢力" : behaviorPage ? "行為模塊" : title.getString(), cx, layTitleY, 0xFFFFFF);
         if (!label1.isBlank()) g.drawString(font, label1, layX, label1Y, 0xA0A0A0);
         if (!label2.isBlank()) g.drawString(font, label2, layX, label2Y, 0xA0A0A0);
         if (!statusLine.isBlank()) {

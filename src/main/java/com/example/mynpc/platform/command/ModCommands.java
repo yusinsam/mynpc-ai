@@ -187,6 +187,14 @@ public final class ModCommands {
                                                         StringArgumentType.getString(ctx, "name"),
                                                         StringArgumentType.getString(ctx, "action"),
                                                         StringArgumentType.getString(ctx, "target")))))))
+                .then(Commands.literal("modules").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> modulesNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("csv", StringArgumentType.greedyString())
+                                        .executes(ctx -> modulesNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "csv"))))))
                 .then(Commands.literal("info").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> infoNpc(ctx.getSource(),
@@ -788,6 +796,25 @@ public final class ModCommands {
         return 1;
     }
 
+    /** 1.11 行為模塊：/mynpc modules "<名>" [retaliate,flee,...|auto|none]，不給 csv 只查詢。 */
+    private static int modulesNpc(net.minecraft.commands.CommandSourceStack source, String name, String csv) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) {
+            source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC"));
+            return 0;
+        }
+        if (csv != null) {
+            if (csv.strip().equalsIgnoreCase("auto")) npc.setBehaviorModules(null);
+            else if (csv.strip().equalsIgnoreCase("none")) npc.setBehaviorModules(java.util.Set.of());
+            else npc.setBehaviorModules(com.example.mynpc.core.BehaviorModules.parseCsv(csv));
+        }
+        source.sendSuccess(() -> Component.literal(
+                npc.getNpcName() + " 行為模塊=" + com.example.mynpc.core.BehaviorModules.names(npc.getBehaviorModules())
+                        + "（" + npc.behaviorModulesCsv() + "）壞脾氣=" + npc.isBadTemper()
+                        + " 預設行為=" + npc.getBehavior()), false);
+        return 1;
+    }
+
     private static int infoNpc(net.minecraft.commands.CommandSourceStack source, String name) {
         CustomNpc npc = findNpcByName(source.getLevel(), name);
         if (npc == null) {
@@ -801,6 +828,7 @@ public final class ModCommands {
                         + " 跟隨目標=" + npc.getFollowTarget()
                         + " 水域尋路成本=" + npc.getWaterMalus()
                         + " 閒置台詞=" + npc.getData().idleLines.size() + " 句"
+                        + " 行為模塊=" + npc.behaviorModulesCsv()
                         + " 成長等級=" + npc.getGrowthLevel() + " 經驗=" + npc.getGrowthXp()
                         + " 裝備=" + npc.equipmentSummary()), false);
         return 1;

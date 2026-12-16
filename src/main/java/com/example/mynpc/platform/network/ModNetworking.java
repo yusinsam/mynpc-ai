@@ -290,6 +290,9 @@ public final class ModNetworking {
             npc.setPersona(persona);
             npc.setSkinId(Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, payload.skinId())));
             com.example.mynpc.platform.spawn.AdvancedOptions.parse(payload.extra()).applyTo(npc);
+            if (npc.getBehavior() == CustomNpc.Behavior.FOLLOW && npc.getFollowTarget() == null) {
+                npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
+            }
             com.example.mynpc.platform.relation.RelationService.syncRegistry(player.serverLevel(), npc);
             player.sendSystemMessage(Component.literal("已更新 NPC「" + npc.getNpcName() + "」（"
                     + npc.getData().profession + "）"));
@@ -310,6 +313,9 @@ public final class ModNetworking {
                 CustomNpc npc = NpcSpawner.spawnAdvanced(player.serverLevel(), player.position(),
                         player.getYRot(), payload.name(), payload.persona(), payload.skinId(),
                         payload.extra());
+                if (npc.getBehavior() == CustomNpc.Behavior.FOLLOW && npc.getFollowTarget() == null) {
+                    npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
+                }
                 player.sendSystemMessage(Component.literal(
                         "已創建「" + npc.getNpcName() + "」（" + npc.getData().profession
                                 + "）。右鍵他聊天，Shift+右鍵編輯。"));

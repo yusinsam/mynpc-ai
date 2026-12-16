@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.entity;
 
+import com.example.mynpc.core.BehaviorModules;
 import com.example.mynpc.core.Depth;
 import com.example.mynpc.core.Growth;
 import com.example.mynpc.core.Economy;
@@ -178,6 +179,26 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private final java.util.List<String> knownFactIds = new java.util.ArrayList<>();
     // ---- 1.5 特質（WorldBox 借鑑）：每特質對應實際機制，見 core.Traits ----
     private java.util.List<String> traits = java.util.List.of();
+    // ---- 1.11 行為模塊：null=未設定（依個性/弱點/職業推導預設）；選單選過後以選單為準（空=全關）----
+    private java.util.Set<String> behaviorModules = null;
+    private long nextModuleTick = -1;
+    private long fleeUntilTick = -1;
+    private UUID fleeFromUuid;
+    private long retaliateCooldownUntilTick = -1;
+    public java.util.Set<String> getBehaviorModules() {
+        if (behaviorModules != null) return behaviorModules;
+        return BehaviorModules.defaults(temperament, traits, data.profession, weaknessDark, weaknessThunder);
+    }
+    public boolean hasModule(String id) { return getBehaviorModules().contains(id); }
+    public void setBehaviorModules(java.util.Set<String> modules) {
+        behaviorModules = modules == null ? null : BehaviorModules.sanitize(modules);
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] behavior modules set npc={} modules={}",
+                    data.name, BehaviorModules.names(getBehaviorModules()));
+        }
+    }
+    public String behaviorModulesCsv() { return BehaviorModules.toCsv(getBehaviorModules()); }
+    public boolean isBadTemper() { return BehaviorModules.badTemper(temperament, traits); }
     public java.util.List<String> getTraits() { return traits; }
     public void setTraits(java.util.List<String> ids) {
         traits = Traits.sanitize(ids);
@@ -300,7 +321,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (behavior == Behavior.FOLLOW) {
             return this.distanceToSqr(target) <= 12.0D * 12.0D;
         }
-        if ("守衛".equals(data.profession) && homePos != null) {
+        if (("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null) {
             return target.distanceToSqr(Vec3.atCenterOf(homePos)) <= 16.0D * 16.0D;
         }
         return false;
@@ -536,12 +557,40 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         int before = getPatience(playerId);
         int after = Math.max(0, Math.min(patienceMax, before - amount));
         patienceByPlayer.put(playerId, after);
+        // 1.11 行為模塊：壞脾氣＋耐心被惹到歸零 -> 攻擊惹他的人（好脾氣只拒絕不動手）
+        if (before > 0 && after == 0 && amount > 0) maybeRetaliate(playerId, reason);
         syncGlobalPatience();
         if (!this.level().isClientSide) {
             LOGGER.info("[MyNPC] patience npc={} player={} {}->{} max={} reason={}",
                     data.name, playerId, before, after, patienceMax, reason);
         }
         return after;
+    }
+
+    /**
+     * 1.11 惹毛就打：模塊開＋壞脾氣＋對該玩家耐心歸零才動手。
+     * 不打僱主（合約誤傷寬容另走）、不打創造/旁觀玩家、世界法則反擊關閉不打、
+     * 冷卻 30 秒防連續觸發。目標死亡/走遠由 tick 清理。
+     */
+    public void maybeRetaliate(UUID provokerId, String reason) {
+        if (provokerId == null || this.level().isClientSide) return;
+        if (!(this.level() instanceof ServerLevel sl)) return;
+        if (!hasModule("retaliate") || !isBadTemper()) return;
+        if (getPatience(provokerId) > 0) return;
+        if (!RelationService.rule(sl, "retaliate")) return;
+        if (provokerId.equals(employerUuid)) return;
+        long now = sl.getGameTime();
+        if (now < retaliateCooldownUntilTick) return;
+        Entity e = sl.getEntity(provokerId);
+        if (!(e instanceof LivingEntity target) || !target.isAlive() || target == this) return;
+        if (target instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
+        retaliateCooldownUntilTick = now + 600;
+        if (this.isSleeping()) this.stopSleeping();
+        setEmotion(Depth.Emotion.IRRITATED, 3, "retaliate");
+        this.setTarget(target);
+        LOGGER.info("[MyNPC] behavior retaliate npc={} target={} reason={} temperament={} patience=0",
+                data.name, target.getName().getString(), reason, temperament);
+        sayLine(sl, "夠了！你惹毛我了！");
     }
 
     /** 設定情緒：新強度 >= 舊強度才覆蓋（小事不蓋大事，設計 1.1）。 */
@@ -1809,6 +1858,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             UUID attackerId = source.getEntity() instanceof Player pl ? pl.getUUID() : null;
             drainPatience(attackerId, Depth.COST_HURT, "hurt");
             emotionEvent("hurt");
+            // 1.11 受傷逃跑：模塊開且（血量<=40% 或膽小）就逃，不跟攻擊者硬拚（反擊模塊優先）
+            if (source.getEntity() instanceof LivingEntity atk && hasModule("flee")
+                    && !(hasModule("retaliate") && isBadTemper()
+                         && attackerId != null && getPatience(attackerId) == 0)) {
+                if (this.getHealth() <= this.getMaxHealth() * 0.4F || Traits.has(traits, "timid")) {
+                    fleeFromUuid = atk.getUUID();
+                    fleeUntilTick = this.level().getGameTime() + 200;
+                    this.setTarget(null);
+                    LOGGER.info("[MyNPC] behavior flee npc={} from={} hp={}/{}",
+                            data.name, atk.getName().getString(), this.getHealth(), this.getMaxHealth());
+                }
+            }
+            if (attackerId != null && getPatience(attackerId) == 0) maybeRetaliate(attackerId, "hurt-zero");
             if (source.getEntity() instanceof Player attacker && !attacker.getUUID().equals(employerUuid)) {
                 addAffinity(attacker.getUUID(), Traits.attackAffinityPenalty(traits), "hurt");
                 pinMemory("曾被玩家攻擊，心裡有疙瘩");
@@ -1891,11 +1953,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
         }
         LivingEntity combat = this.getTarget();
-        if (combat != null && "守衛".equals(data.profession) && homePos != null
+        if (combat != null && ("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null
+                && !(combat instanceof Player)
                 && combat.distanceToSqr(Vec3.atCenterOf(homePos)) > 20.0D * 20.0D) {
             this.setTarget(null);
             combat = null;
         }
+        // 1.11 反擊目標清理：死了/走太遠（>32格）就收手，不無限追殺
+        if (combat instanceof Player && (!combat.isAlive() || this.distanceToSqr(combat) > 32.0D * 32.0D)) {
+            this.setTarget(null);
+            combat = null;
+        }
+        behaviorModuleTick(serverLevel);
         if (combat == null && --decisionCooldown <= 0) {
             decisionCooldown = 10;
             acquireTarget(serverLevel);
@@ -1930,8 +1999,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 主動索敵：守衛掃崗哨 16 格、跟隨中掃自己 12 格內的敵對生物（原生 MeleeAttackGoal 負責追打）。 */
     private void acquireTarget(ServerLevel level) {
-        boolean guard = "守衛".equals(data.profession) && homePos != null;
+        boolean guard = ("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null;
         if (!guard && behavior != Behavior.FOLLOW) return;
+        if (hasModule("monster_flee") && !guard) return; // 怕怪後退者不主動索敵
         if (isHired() && (hireDef == null || !hireDef.combat())) return;
         Monster nearest = null;
         double best = Double.MAX_VALUE;
@@ -1971,6 +2041,35 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     private void runBehavior(ServerLevel level) {
         Behavior b = getBehavior();
+        // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
+        if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
+            long dayTime = level.getDayTime() % 24000L;
+            boolean goHome = (hasModule("dark_home") && dayTime >= 13000L)
+                    || (hasModule("thunder_home") && level.isThundering());
+            if (goHome && homePos != null) {
+                if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
+                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                            homePos.getZ() + 0.5D, 1.1D);
+                } else if (currentPhase() != Depth.Phase.SLEEP) {
+                    strollNear(homePos, 4);
+                }
+                return;
+            }
+            if (hasModule("follow_player") && b != Behavior.STAY && b != Behavior.HOME) {
+                Player nearest = level.getNearestPlayer(this, 16.0D);
+                if (nearest != null && nearest.isAlive() && !nearest.isSpectator()) {
+                    double dist = this.distanceTo(nearest);
+                    if (dist > 3.0D) this.getNavigation().moveTo(nearest, dist > 10 ? 1.3D : 1.0D);
+                    else this.getNavigation().stop();
+                    return;
+                }
+            }
+            if (hasModule("patrol_area") && b != Behavior.PATROL && b != Behavior.WANDER
+                    && currentPhase() == Depth.Phase.WORK) {
+                strollNear(homePos, 8);
+                return;
+            }
+        }
         // D1 作息覆蓋層（設計 3.1）：跟隨/戰鬥優先於作息，其餘到點切換。
         if (b != Behavior.FOLLOW && this.getTarget() == null) {
             Depth.Phase phase = currentPhase();
@@ -2209,6 +2308,51 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             sayLine(level, lines[this.random.nextInt(lines.length)]);
             LOGGER.info("[MyNPC] fire fear npc={} dist={} selfBurning={} radius={} emotion={}/{}",
                     data.name, String.format("%.1f", dist), selfBurning, radius, emotion, emotionIntensity);
+        }
+    }
+
+    /**
+     * 1.11 行為模塊 tick（每 10 tick 錯開掃描）：受傷逃跑執行、怕怪後退。
+     * 戰鬥目標存在時不打斷（反擊/守點優先）；對話中不移動。
+     */
+    private void behaviorModuleTick(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now % 10 != Math.floorMod(this.getUUID().hashCode(), 10)) return;
+        // 受傷逃跑：往遠離攻擊者方向跑，持續到 fleeUntilTick
+        if (now < fleeUntilTick && fleeFromUuid != null && !isConversing()) {
+            Entity from = level.getEntity(fleeFromUuid);
+            if (from != null && from.isAlive()) {
+                Vec3 away = this.position().subtract(from.position());
+                away = new Vec3(away.x, 0, away.z);
+                if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
+                away = away.normalize().scale(10.0D);
+                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.3D);
+                setEmotion(Depth.Emotion.SCARED, 3, "flee");
+                return;
+            }
+            fleeUntilTick = -1;
+        }
+        // 怕怪後退：怪物進 8 格就後退拉開到 10 格外，不主動攻擊
+        if (hasModule("monster_flee") && this.getTarget() == null && !this.isSleeping() && !isConversing()) {
+            Monster nearest = null;
+            double best = Double.MAX_VALUE;
+            for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(8.0D))) {
+                if (!m.isAlive()) continue;
+                double d = this.distanceToSqr(m);
+                if (d < best) { best = d; nearest = m; }
+            }
+            if (nearest != null) {
+                setEmotion(Depth.Emotion.SCARED, 2, "monster-near");
+                this.getLookControl().setLookAt(nearest);
+                Vec3 away = this.position().subtract(nearest.position());
+                away = new Vec3(away.x, 0, away.z);
+                if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
+                away = away.normalize().scale(8.0D);
+                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.2D);
+                LOGGER.info("[MyNPC] behavior monster flee npc={} monster={} dist={}",
+                        data.name, nearest.getName().getString(),
+                        String.format("%.1f", Math.sqrt(best)));
+            }
         }
     }
 
@@ -2468,6 +2612,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         tag.putString("TemplateId", templateId);
         tag.putString("Traits", String.join(",", traits));
+        if (behaviorModules != null) tag.putString("BehaviorModules", BehaviorModules.toCsv(behaviorModules));
         tag.put("Relations", NpcRegistryData.edgesToTag(relations));
         net.minecraft.nbt.ListTag knownTag = new net.minecraft.nbt.ListTag();
         knownFactIds.forEach(id -> knownTag.add(net.minecraft.nbt.StringTag.valueOf(id)));
@@ -2704,6 +2849,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         templateId = tag.getString("TemplateId");
         String traitStr = tag.getString("Traits");
         setTraits(traitStr.isBlank() ? java.util.List.of() : java.util.List.of(traitStr.split(",")));
+        // 1.11 行為模塊：舊存檔缺欄位=null 自動推導；有欄位（含空字串=全關）以存檔為準
+        behaviorModules = tag.contains("BehaviorModules")
+                ? BehaviorModules.parseCsv(tag.getString("BehaviorModules")) : null;
         relations.clear();
         relations.addAll(NpcRegistryData.edgesFromTag(tag.getList("Relations", Tag.TAG_COMPOUND)));
         knownFactIds.clear();
