@@ -3,6 +3,9 @@ package com.example.mynpc.platform.chat;
 import com.example.mynpc.core.AiProvider;
 import com.example.mynpc.core.Depth;
 import com.example.mynpc.core.Economy;
+import com.example.mynpc.core.AntigravityProvider;
+import com.example.mynpc.core.ClaudeCodeProvider;
+import com.example.mynpc.core.GeminiCliProvider;
 import com.example.mynpc.core.GeminiProvider;
 import com.example.mynpc.core.MemoryStore;
 import com.example.mynpc.core.Message;
@@ -91,9 +94,54 @@ public final class ChatService {
             if (Files.exists(cfg)) return;
             Files.createDirectories(cfg.getParent());
             Files.writeString(cfg, """
-                    # MyNPC AI 設定檔
-                    # 把你的 Gemini API 金鑰填在下面等號後面（不要加引號），存檔後重開遊戲或打 /mynpc reload。
-                    # 沒填金鑰時 NPC 用簡易假回覆（Mock 模式）。
+                    # MyNPC AI 設定檔（改完存檔後重開遊戲或打 /mynpc reload）
+                    #
+                    # 用哪個 AI 當 NPC 大腦：
+                    #   claude    = 本機的 Claude Code（claude -p，用你自己的 Claude Code 登入，不用金鑰）
+                    #   geminicli = 本機的 Gemini CLI（gemini -p，用你自己的 Google 帳號登入，不用金鑰）
+                    #   antigravity = 正在執行的 Google Antigravity（只回應單人模式的房主；見下方風險說明）
+                    #   gemini    = Google Gemini API（要填下面的 gemini.api.key）
+                    #   mock   = 簡易假回覆（測試用）
+                    #   auto   = 有 Gemini 金鑰就用 Gemini，沒有就 Mock
+                    # 用本機 AI 工具（claude / geminicli / antigravity）前，請先讀 README 的「使用警語」。
+                    aiProvider=auto
+                    #
+                    # ---- Claude Code 設定 ----
+                    # claude 執行檔路徑（留空自動找 %USERPROFILE%\\.local\\bin\\claude.exe 或 PATH）
+                    claudePath=
+                    # 模型（留空用 Claude Code 預設）。想回得快一點可以填 haiku，也可以填 sonnet、opus
+                    claudeModel=
+                    # 思考力度：low/medium/high/xhigh/max（留空用預設；閒聊用 low 回得比較快）
+                    claudeEffort=low
+                    # 單次回覆最多等幾秒
+                    claudeTimeoutSeconds=60
+                    #
+                    # ---- Gemini CLI 設定 ----
+                    # gemini.js 或 gemini 執行檔路徑（留空自動找 npm 全域安裝的 @google/gemini-cli）
+                    geminiCliPath=
+                    # node 執行檔路徑（留空自動找）
+                    geminiCliNode=
+                    # 模型（留空用 Gemini CLI 預設），例如 gemini-3.5-flash
+                    geminiCliModel=
+                    # 單次回覆最多等幾秒
+                    geminiCliTimeoutSeconds=60
+                    #
+                    # ---- Antigravity 設定 ----
+                    # ⚠ 風險：Antigravity 的代理有終端機／檔案工具，模組沒辦法把它關掉。
+                    #   模組的防護：只把單人模式房主說的話交給它、每次要求不准用工具、
+                    #   一旦偵測到代理動用工具就立刻停用 Antigravity 模式（要 /mynpc reload 才恢復）。
+                    #   強烈建議在 Antigravity 設定裡把「終端機指令自動執行」改成 Off（關閉）。
+                    #   每句 NPC 台詞都會在 Antigravity 裡新增一個「MyNPC NPC 對話」。
+                    #   這個模式下不做記憶摘要壓縮；「AI 完善」也只有房主能用。
+                    # language_server.exe 路徑（留空自動找 %LOCALAPPDATA%\\Programs\\antigravity）
+                    antigravityExe=
+                    # 模型：flash_lite（最快）、flash、pro
+                    antigravityModel=flash_lite
+                    # 單次回覆最多等幾秒
+                    antigravityTimeoutSeconds=60
+                    #
+                    # ---- Gemini 設定 ----
+                    # 把你的 Gemini API 金鑰填在下面等號後面（不要加引號）。
                     # 金鑰申請：https://aistudio.google.com/apikey
                     gemini.api.key=
                     # 相容舊欄位名（填上面那個就好，這行不用動）
@@ -214,6 +262,79 @@ public final class ChatService {
         if (provider != null) {
             return provider;
         }
+        String choice = guardConfig().getProperty("aiProvider", "auto").strip().toLowerCase(java.util.Locale.ROOT);
+        if (choice.equals("claude")) {
+            Properties p = guardConfig();
+            String exe = ClaudeCodeProvider.locateExecutable(p.getProperty("claudePath", ""));
+            if (exe == null) {
+                // 找不到也照樣建立：對話時會回「找不到 Claude Code」的提示，而不是默默變 Mock。
+                exe = "claude";
+                LOGGER.warn("[MyNPC] 找不到 claude 執行檔，請安裝 Claude Code 或在 config/mynpc.properties 填 claudePath");
+            }
+            String cModel = p.getProperty("claudeModel", "").strip();
+            String cEffort = p.getProperty("claudeEffort", "").strip().toLowerCase(java.util.Locale.ROOT);
+            int cTimeout = (int) configLong(p, "claudeTimeoutSeconds", 60);
+            Path work = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("mynpc-claude-work");
+            try {
+                provider = new ClaudeCodeProvider(exe, cModel, cEffort, cTimeout, work);
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("[MyNPC] Claude 設定不合法，改用預設模型與力度：{}", e.getMessage());
+                provider = new ClaudeCodeProvider(exe, "", "", cTimeout, work);
+            }
+            mockMode = false;
+            LOGGER.info("[MyNPC] AI 模式：Claude Code exe={} model={}", exe,
+                    ((ClaudeCodeProvider) provider).model());
+            return provider;
+        }
+        if (choice.equals("geminicli")) {
+            Properties p = guardConfig();
+            List<String> launcher = GeminiCliProvider.locateLauncher(
+                    p.getProperty("geminiCliPath", ""), p.getProperty("geminiCliNode", ""));
+            if (launcher == null) {
+                // 找不到也照樣建立：對話時會回「找不到 Gemini CLI」的提示，而不是默默變 Mock。
+                launcher = List.of("gemini");
+                LOGGER.warn("[MyNPC] 找不到 Gemini CLI，請用 npm install -g @google/gemini-cli 安裝，或在 config/mynpc.properties 填 geminiCliPath");
+            }
+            String gModel = p.getProperty("geminiCliModel", "").strip();
+            int gTimeout = (int) configLong(p, "geminiCliTimeoutSeconds", 60);
+            Path work = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("mynpc-geminicli-work");
+            try {
+                provider = new GeminiCliProvider(launcher, gModel, gTimeout, work);
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("[MyNPC] Gemini CLI 設定不合法，改用預設模型：{}", e.getMessage());
+                provider = new GeminiCliProvider(launcher, "", gTimeout, work);
+            }
+            mockMode = false;
+            LOGGER.info("[MyNPC] AI 模式：Gemini CLI launcher={} model={}",
+                    ((GeminiCliProvider) provider).launcherDescription(), ((GeminiCliProvider) provider).model());
+            return provider;
+        }
+        if (choice.equals("antigravity")) {
+            Properties p = guardConfig();
+            String exe = AntigravityProvider.locateExecutable(p.getProperty("antigravityExe", ""));
+            if (exe == null) {
+                exe = "language_server.exe";
+                LOGGER.warn("[MyNPC] 找不到 Antigravity 的 language_server.exe，請確認已安裝 Antigravity，或在 config/mynpc.properties 填 antigravityExe");
+            }
+            String aModel = p.getProperty("antigravityModel", "").strip();
+            int aTimeout = (int) configLong(p, "antigravityTimeoutSeconds", 60);
+            try {
+                provider = new AntigravityProvider(exe, AntigravityProvider.defaultDataDir(), aModel, aTimeout);
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("[MyNPC] Antigravity 設定不合法，改用 flash_lite：{}", e.getMessage());
+                provider = new AntigravityProvider(exe, AntigravityProvider.defaultDataDir(), "", aTimeout);
+            }
+            mockMode = false;
+            LOGGER.warn("[MyNPC] AI 模式：Antigravity model={}（代理有工具且無法關閉；只回應房主，偵測到工具使用會自動停用）",
+                    ((AntigravityProvider) provider).model());
+            return provider;
+        }
+        if (choice.equals("mock")) {
+            provider = new MockProvider();
+            mockMode = true;
+            LOGGER.info("[MyNPC] AI 模式：Mock 測試模式（設定 aiProvider=mock）");
+            return provider;
+        }
         String key = System.getenv("GEMINI_API_KEY");
         if (key == null || key.isBlank()) {
             Path cfg = configFile();
@@ -325,8 +446,13 @@ public final class ChatService {
                 + "\n人設草稿：" + persona + "\n秘密話題：" + secretTopic;
         String fPersona = persona, fTopic = secretTopic;
         var server = player.getServer();
+        AiProvider enrichWith = provider();
+        if (enrichWith instanceof AntigravityProvider && !isLocalHost(server, player)) {
+            reply.accept("{\"error\":\"這個伺服器用 Antigravity 當 AI，為了安全只有房主能用 AI 完善。你的草稿還在。\"}", false);
+            return;
+        }
         CompletableFuture.supplyAsync(
-                () -> provider().chatStrict(List.of(Message.user(user)), system).join(), AI_EXECUTOR)
+                () -> enrichWith.chatStrict(List.of(Message.user(user)), system).join(), AI_EXECUTOR)
                 .whenComplete((raw, err) -> server.execute(() -> {
                     if (raw == null || raw.isBlank()) {
                         reply.accept("{\"error\":\"AI 沒回應，稍後再按一次。你的草稿還在。\"}", false);
@@ -634,7 +760,13 @@ public final class ChatService {
                 npc.getPatience(playerKey), npc.getPatienceMax(), npc.getEmotion(),
                 npc.getEmotionIntensity(), npc.currentPhase(), depthSentence.length(),
                 finalInput.substring(0, Math.min(20, finalInput.length())));
-        AiProvider use = degraded ? FALLBACK : provider();
+        AiProvider chosen = degraded ? FALLBACK : provider();
+        // Antigravity 的代理有工具且關不掉：只讓單人模式房主的話進去，其他玩家一律走簡易台詞。
+        final boolean agyBlocked = chosen instanceof AntigravityProvider && !isLocalHost(server, player);
+        if (agyBlocked) {
+            LOGGER.info("[MyNPC] antigravity: non-host input routed to fallback npc={}", data.name);
+        }
+        AiProvider use = agyBlocked ? FALLBACK : chosen;
         final long gen = generation(npc.getUUID());
         // 防護 5：固定執行緒池 4，呼叫在池內等結果，主執行緒不卡。
         CompletableFuture.supplyAsync(() -> use.chat(history, systemPrompt).join(), AI_EXECUTOR)
@@ -660,9 +792,15 @@ public final class ChatService {
                 // 1.1：回覆只發給對話玩家，不全服廣播（審查第 1 項）。
                 // 主控台測試（player=null）只看 log 的 talk reply 行。
                 deliver(player, npc, "<" + sanitize(data.name, 32) + "> " + reply.say());
-                if (!degraded && !isMockMode()) {
+                if (agyBlocked) {
+                    deliver(player, npc, "（這個伺服器的 NPC 用 Antigravity 當大腦，為了安全只回應房主；你聽到的是簡易台詞）");
+                } else if (!degraded && !isMockMode()) {
                     String hint = errorHint(use.lastErrorStatus());
                     if (!hint.isBlank()) deliver(player, npc, hint);
+                    if (use instanceof AntigravityProvider agy && agy.isTripped()
+                            && use.lastErrorStatus() == AntigravityProvider.ERR_TRIPPED) {
+                        LOGGER.error("[MyNPC] Antigravity 模式已停用：{}", agy.tripReason());
+                    }
                 }
                 LOGGER.info("[MyNPC] talk reply tick={} waitedTicks={} npc={} say={} action={}",
                         server.getTickCount(), server.getTickCount() - startTick,
@@ -687,7 +825,68 @@ public final class ChatService {
     }
 
     /** 1.8b：API 失敗狀態轉白話提示（401/403 金鑰、429 額度、503 忙碌、-1 斷網）。 */
+    /**
+     * 是不是「這台電腦上的房主」：單人模式（含開放區域網路）的世界擁有者。
+     * 專用伺服器上一律不是；沒有玩家（主控台測試）時只在非專用伺服器算是。
+     */
+    static boolean isLocalHost(MinecraftServer server, ServerPlayer player) {
+        if (server == null || server.isDedicatedServer()) return false;
+        if (player == null) return true;
+        return server.isSingleplayerOwner(player.getGameProfile());
+    }
+
     public static String errorHint(int status) {
+        AiProvider current = provider;
+        if (current instanceof ClaudeCodeProvider) {
+            switch (status) {
+                case ClaudeCodeProvider.ERR_NOT_LOGGED_IN, 403:
+                    return "（Claude Code 還沒登入：在終端機執行 claude 並用 /login 登入，再打 /mynpc reload）";
+                case ClaudeCodeProvider.ERR_NOT_FOUND:
+                    return "（找不到 Claude Code，請先安裝，或在 config/mynpc.properties 填 claudePath，再打 /mynpc reload）";
+                case ClaudeCodeProvider.ERR_TIMEOUT:
+                    return "（Claude 想太久了，等一下再問一次；也可以調大 claudeTimeoutSeconds）";
+                case 429:
+                    return "（Claude Code 的用量額度暫時用完了，晚點再聊）";
+                default:
+                    if (status == -1) return "（Claude Code 執行失敗，看一下 logs/latest.log）";
+                    if (status >= 500) return "（Claude 現在回不了話，稍後再試）";
+                    if (status >= 400) return "（Claude 回了錯誤 " + status + "，稍後再試）";
+                    return "";
+            }
+        }
+        if (current instanceof AntigravityProvider) {
+            switch (status) {
+                case AntigravityProvider.ERR_NOT_RUNNING:
+                    return "（Antigravity 沒有開著：先打開 Antigravity，再跟 NPC 說話）";
+                case AntigravityProvider.ERR_NOT_FOUND:
+                    return "（找不到 Antigravity，請確認已安裝，或在 config/mynpc.properties 填 antigravityExe，再打 /mynpc reload）";
+                case AntigravityProvider.ERR_TIMEOUT:
+                    return "（Antigravity 想太久了，等一下再問一次；也可以調大 antigravityTimeoutSeconds）";
+                case AntigravityProvider.ERR_TRIPPED:
+                    return "（⚠ 偵測到 Antigravity 代理動用了工具，為了安全已停用 Antigravity 模式。請到 Antigravity 檢查最新的「MyNPC NPC 對話」，確認沒問題後打 /mynpc reload 才會恢復）";
+                default:
+                    if (status == -1) return "（Antigravity 呼叫失敗，看一下 logs/latest.log）";
+                    if (status >= 400) return "（Antigravity 現在回不了話，稍後再試）";
+                    return "";
+            }
+        }
+        if (current instanceof GeminiCliProvider) {
+            switch (status) {
+                case GeminiCliProvider.ERR_NOT_LOGGED_IN, 403:
+                    return "（Gemini CLI 還沒登入：在終端機執行 gemini，選「Sign in with Google」登入，再打 /mynpc reload）";
+                case GeminiCliProvider.ERR_NOT_FOUND:
+                    return "（找不到 Gemini CLI，請先安裝（npm install -g @google/gemini-cli），或在 config/mynpc.properties 填 geminiCliPath，再打 /mynpc reload）";
+                case GeminiCliProvider.ERR_TIMEOUT:
+                    return "（Gemini 想太久了，等一下再問一次；也可以調大 geminiCliTimeoutSeconds）";
+                case 429:
+                    return "（Gemini CLI 的免費額度暫時用完了，晚點再聊）";
+                default:
+                    if (status == -1) return "（Gemini CLI 執行失敗，看一下 logs/latest.log）";
+                    if (status >= 500) return "（Gemini 現在回不了話，稍後再試）";
+                    if (status >= 400) return "（Gemini 回了錯誤 " + status + "，稍後再試）";
+                    return "";
+            }
+        }
         return switch (status) {
             case 401, 403 -> "（AI 金鑰好像不對或已失效，檢查 config/mynpc.properties 的 gemini.api.key，改好打 /mynpc reload）";
             case 429 -> "（AI 免費額度這一分鐘用完了，等一分鐘再聊）";
@@ -804,6 +1003,8 @@ public final class ChatService {
         // 1.1：快照壓縮＋嚴格模式（審查第 14 項）：
         // - 只壓快照裡的輪次，壓縮期間的新對話保留；
         // - API 失敗回 null，記憶原封不動，絕不把備援台詞存成摘要。
+        // Antigravity 模式不做摘要：記憶裡可能有其他玩家的話，不能交給有工具的代理。
+        if (provider() instanceof AntigravityProvider) return;
         if (!SUMMARIZING.add(npc.getUUID())) return;
         List<Message> snapshot = MEMORY.getHistory(npcId);
         String prompt = MEMORY.buildSummaryPrompt(npcId, data, snapshot);
