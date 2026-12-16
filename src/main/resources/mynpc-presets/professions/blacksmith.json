@@ -1,0 +1,78 @@
+{
+  "formatVersion": 1,
+  "id": "blacksmith",
+  "name": "鐵匠",
+  "defaultBehavior": "HOME",
+  "activityRadius": 16,
+  "depth": {
+    "patienceMax": 45,
+    "temperament": 3,
+    "growthRate": 1,
+    "grudgeSensitivity": 3,
+    "skills": {
+      "craft": 4,
+      "trade": 2,
+      "combat": 1
+    }
+  },
+  "schedule": {
+    "workStart": 1000,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 1000,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "爐火正旺，要打什麼？",
+    "好鐵要慢慢敲。",
+    "修農具可以，淬毒的不做。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 3
+      },
+      "sell": {
+        "item": "minecraft:iron_ingot",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:coal",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "smith_coal",
+      "need": {
+        "item": "minecraft:coal",
+        "count": 16
+      },
+      "reward": {
+        "item": "minecraft:emerald",
+        "count": 3
+      },
+      "affinity": 5,
+      "cooldownDays": 3
+    }
+  ],
+  "hire": null,
+  "hireLines": null,
+  "equipment": {
+    "mainhand": "minecraft:iron_pickaxe"
+  }
+}

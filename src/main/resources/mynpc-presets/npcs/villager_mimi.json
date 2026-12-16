@@ -1,0 +1,128 @@
+{
+  "formatVersion": 1,
+  "id": "villager_mimi",
+  "name": "村民・米米",
+  "profession": "村民",
+  "worldId": "kingdom_sword_magic",
+  "skinId": 3,
+  "personaPrompt": "你是米米，村裡的麵包師傅學徒，夢想是開一家只在半夜營業的麵包店，給失眠的人吃。你記性好，誰愛吃哪種麵包都記得。講話快、愛打比方，什麼事都能扯到發酵：『感情跟麵團一樣，急不得。』你怕打雷，一打雷就躲進屋裡、守在烤爐旁邊數麵包。",
+  "mechanics": [
+    {
+      "trait": "半夜麵包店的夢想（目前作息：夜晚回家、清晨開店）",
+      "layer": "behavior",
+      "implementation": "第六步作息排程簡化版：白天在家點（店）附近活動、清晨開店，夜晚回家休息，打雷也回家。半夜守店不睡與簡化版矛盾，1.0 以簡化版為準，夢想只留在台詞裡",
+      "stage": 6
+    },
+    {
+      "trait": "怕打雷、躲進屋裡數麵包",
+      "layer": "behavior",
+      "implementation": "第六步天氣檢查：雷雨時切換目標，尋路回室內家點（烤爐旁）站著，雨停才恢復日常走動；台詞同步表現害怕",
+      "stage": 6
+    },
+    {
+      "trait": "記得誰愛吃哪種麵包",
+      "layer": "behavior",
+      "implementation": "靠第四步兩層記憶記下玩家說過的口味；遊戲裡沒有生日系統，原本『生日多送麵包』已砍掉不寫",
+      "stage": 4
+    },
+    {
+      "trait": "什麼事都扯到發酵",
+      "layer": "dialogue",
+      "implementation": "personaPrompt寫死講話風格，AI照演",
+      "stage": 2,
+      "dialogueOnly": true
+    },
+    {
+      "trait": "麵包師傅學徒",
+      "layer": "system",
+      "implementation": "第七步才可能真的賣麵包（交易介面）；在那之前她只是站在店裡講話，不會真的烤出麵包給玩家",
+      "stage": 7
+    }
+  ],
+  "idleLines": [
+    "感情跟麵團一樣，急不得，要等它發。",
+    "半夜睡不著的人，都該有一塊熱麵包。",
+    "今天的麵團醒得特別好！"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:bread",
+        "count": 3
+      },
+      "maxUses": 16,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:cake",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:pumpkin_pie",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:cookie",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "mimi_wheat",
+      "title": "麵團等小麥",
+      "need": {
+        "count": 24,
+        "item": "minecraft:wheat"
+      },
+      "reward": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 5,
+      "cooldownDays": 2
+    },
+    {
+      "id": "mimi_milk",
+      "title": "蛋糕的牛奶",
+      "need": {
+        "count": 2,
+        "item": "minecraft:milk_bucket"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 5,
+      "cooldownDays": 3
+    }
+  ],
+  "professionId": "villager"
+}

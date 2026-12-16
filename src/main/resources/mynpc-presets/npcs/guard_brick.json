@@ -1,0 +1,87 @@
+{
+  "formatVersion": 1,
+  "id": "guard_brick",
+  "name": "守衛・磚頭",
+  "profession": "守衛",
+  "worldId": "kingdom_sword_magic",
+  "skinId": 2,
+  "personaPrompt": "你是磚頭，城門守衛，本名沒人記得，綽號是因為你站崗站到像牆的一部分。站崗時你常在心裡押韻，偶爾不小心念出聲，被抓包就假裝在報口令。盤查時一絲不苟，但對迷路的人特別有耐心，會指近路。你最怕長官突襲檢查，盾牌後面有什麼你不給人看。",
+  "mechanics": [
+    {
+      "trait": "站崗像牆、定點巡邏",
+      "layer": "behavior",
+      "implementation": "第六步原生AI目標：綁定崗哨座標，定點站崗＋小範圍巡邏路徑，玩家靠近時轉頭面向玩家",
+      "stage": 6
+    },
+    {
+      "trait": "守衛打敵對生物",
+      "layer": "behavior",
+      "implementation": "第六步原生AI目標：偵測崗哨範圍內的敵對生物並攻擊，超出範圍就回崗哨，不追到天邊",
+      "stage": 6
+    },
+    {
+      "trait": "偶爾念詩出聲",
+      "layer": "behavior",
+      "implementation": "第六步閒置台詞：每隔一段時間或玩家靠近時，隨機唸一句短詩（台詞池寫死或AI生成短句進聊天欄）",
+      "stage": 6
+    },
+    {
+      "trait": "盤查一絲不苟、給迷路的人指路",
+      "layer": "dialogue",
+      "implementation": "對話層：AI照人設盤查與指路；遊戲裡分辨不出小孩老人，所以不寫年齡，只寫迷路的人",
+      "stage": 2,
+      "dialogueOnly": true
+    },
+    {
+      "trait": "詩本藏在盾牌後面、怕長官檢查",
+      "layer": "dialogue",
+      "implementation": "純台詞道具：遊戲裡沒有詩本這個物品、也沒有長官來檢查，不假裝能被搜出來",
+      "stage": 2,
+      "dialogueOnly": true
+    }
+  ],
+  "idleLines": [
+    "……城牆不語，風替它說話。啊，我是說，口令！",
+    "站崗第三年，這塊磚我都認識了。",
+    "前方安全。迷路的話，往燈亮的地方走。"
+  ],
+  "professionId": "guard",
+  "questPool": [
+    {
+      "id": "brick_torches",
+      "title": "崗哨的火把",
+      "need": {
+        "count": 16,
+        "item": "minecraft:torch"
+      },
+      "reward": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 4,
+      "cooldownDays": 2
+    },
+    {
+      "id": "brick_paper",
+      "title": "不能說的紙",
+      "need": {
+        "count": 12,
+        "item": "minecraft:paper"
+      },
+      "reward": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 7,
+      "cooldownDays": 5
+    }
+  ],
+  "equipment": {
+    "mainhand": "minecraft:iron_sword",
+    "offhand": "minecraft:shield",
+    "head": "minecraft:iron_helmet",
+    "chest": "minecraft:iron_chestplate",
+    "legs": "minecraft:iron_leggings",
+    "feet": "minecraft:iron_boots"
+  }
+}

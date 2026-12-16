@@ -1,0 +1,33 @@
+{
+ "formatVersion": 1,
+ "id": "priest",
+ "name": "牧師",
+ "defaultBehavior": "SCHEDULE",
+ "activityRadius": 16,
+ "canRevive": true,
+ "canTrade": false,
+ "canHire": false,
+ "depth": {
+  "patienceMax": 85,
+  "temperament": 1,
+  "growthRate": 2,
+  "grudgeSensitivity": 1,
+  "skills": {
+   "heal": 3,
+   "info": 2
+  }
+ },
+ "schedule": {
+  "workStart": 0,
+  "workEnd": 11000,
+  "restStart": 11000,
+  "restEnd": 13000,
+  "sleepStart": 13000,
+  "sleepEnd": 0,
+  "homePos": "spawn"
+ },
+ "idleLines": [
+  "今天村裡都平安嗎？平安就好。",
+  "靈魂在門口等不了太久，要請人回來趁早。"
+ ]
+}

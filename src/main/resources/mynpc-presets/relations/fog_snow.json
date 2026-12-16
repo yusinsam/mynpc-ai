@@ -1,0 +1,256 @@
+{
+  "formatVersion": 1,
+  "pack": "霧港+雪線（presets5）",
+  "_note": "有向邊，affinity -100~100，from 對 to 的看法；同世界觀內關係，跨世界不連。實現：關係網 R1 讀本檔展開，八卦傳播走結構化事件。",
+  "relationships": [
+    {
+      "from": "lighthouse_laowu",
+      "to": "fogreader_ling",
+      "affinity": 35,
+      "type": "師徒般的默契",
+      "note": "老霧教鈴看霧辨天氣，鈴的霧占一半是他的本事，兩人都不說破",
+      "tags": [
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "fogreader_ling",
+      "to": "lighthouse_laowu",
+      "affinity": 45,
+      "type": "敬重",
+      "note": "鈴霧天先看燈塔亮不亮，燈亮她才開攤",
+      "tags": [
+        "敬佩",
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "netmender_ayue",
+      "to": "ferryman_dachuan",
+      "affinity": 25,
+      "type": "老鄰居",
+      "note": "阿月知道大川年輕時的事，但她只傳好話，這件她爛在肚裡",
+      "tags": [
+        "鄰居",
+        "情報站"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "ferryman_dachuan",
+      "to": "netmender_ayue",
+      "affinity": 20,
+      "type": "敬而遠之",
+      "note": "大川怕阿月的嘴，但船帆破了還是找她補",
+      "tags": [
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "saltmerchant_xiaoman",
+      "to": "netmender_ayue",
+      "affinity": -10,
+      "type": "嫌她多嘴",
+      "note": "小滿怕阿月把她家舊事傳出去，見面只談鹽價",
+      "tags": [
+        "商業"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "netmender_ayue",
+      "to": "saltmerchant_xiaoman",
+      "affinity": 30,
+      "type": "心疼",
+      "note": "阿月知道小滿在替爹還債，逢人只說這姑娘拚",
+      "tags": [
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "lighthouse_laowu",
+      "to": "ferryman_dachuan",
+      "affinity": 40,
+      "type": "霧夜搭檔",
+      "note": "霧夜老霧敲鐘、大川聽鐘開船，十二年沒出過事",
+      "tags": [
+        "敬佩",
+        "商業"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "ferryman_dachuan",
+      "to": "lighthouse_laowu",
+      "affinity": 40,
+      "type": "信任",
+      "note": "大川說霧裡他只信兩樣：鐘聲和老霧的燈",
+      "tags": [
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "fogreader_ling",
+      "to": "saltmerchant_xiaoman",
+      "affinity": -15,
+      "type": "看不慣",
+      "note": "鈴覺得小滿把什麼都算成錢，連霧都想賣",
+      "tags": [
+        "商業"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "saltmerchant_xiaoman",
+      "to": "fogreader_ling",
+      "affinity": 5,
+      "type": "半信半疑",
+      "note": "小滿出船前偷偷來問霧，嘴上說只是路過",
+      "tags": [
+        "商業"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "innkeeper_hongmei",
+      "to": "guide_baxue",
+      "affinity": 60,
+      "type": "救命之恩",
+      "note": "紅梅年輕時被巴雪的爹從暴風雪背回來，這份情記在巴雪身上",
+      "tags": [
+        "家人",
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "guide_baxue",
+      "to": "innkeeper_hongmei",
+      "affinity": 55,
+      "type": "當姐姐",
+      "note": "巴雪帶隊回來第一件事是跟紅梅報平安，糧不夠他先少吃",
+      "tags": [
+        "家人"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "snowherbalist_dongqing",
+      "to": "guide_baxue",
+      "affinity": 30,
+      "type": "採藥搭檔",
+      "note": "冬青只走巴雪標過的路採藥，巴雪的膝蓋藥也是她配的",
+      "tags": [
+        "商業",
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "guide_baxue",
+      "to": "snowherbalist_dongqing",
+      "affinity": 25,
+      "type": "信任",
+      "note": "巴雪膝蓋疼只跟冬青說，不讓商隊知道嚮導有傷",
+      "tags": [
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "farrier_tiezhu",
+      "to": "innkeeper_hongmei",
+      "affinity": 35,
+      "type": "老搭檔",
+      "note": "鐵柱聽見紅梅數糧袋就知道要省吃，主動把工錢換成糧",
+      "tags": [
+        "鄰居",
+        "商業"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "innkeeper_hongmei",
+      "to": "farrier_tiezhu",
+      "affinity": 40,
+      "type": "放心",
+      "note": "驛站的門鉸鏈、馬掌、雪橇全交給鐵柱，她從不過問價錢",
+      "tags": [
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "postman_afeng",
+      "to": "innkeeper_hongmei",
+      "affinity": 45,
+      "type": "當家",
+      "note": "阿風把驛站當家，紅梅給他留一張固定床位",
+      "tags": [
+        "家人"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "innkeeper_hongmei",
+      "to": "postman_afeng",
+      "affinity": 40,
+      "type": "心疼",
+      "note": "紅梅知道阿風那封信的秘密——他喝醉說過，她裝沒聽見",
+      "tags": [
+        "家人"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "postman_afeng",
+      "to": "guide_baxue",
+      "affinity": 20,
+      "type": "跟屁蟲",
+      "note": "阿風上山只敢跟巴雪的隊，巴雪嫌他吵但從不丟下他",
+      "tags": [
+        "敬佩"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "guide_baxue",
+      "to": "postman_afeng",
+      "affinity": 15,
+      "type": "嫌吵但護著",
+      "note": "巴雪說阿風是他帶過最吵的活物，也是最不能丟的一個",
+      "tags": [
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "snowherbalist_dongqing",
+      "to": "postman_afeng",
+      "affinity": 25,
+      "type": "替他看手",
+      "note": "冬青每次都檢查阿風的手有沒有凍傷，阿風每次都說沒事",
+      "tags": [
+        "鄰居"
+      ],
+      "implementation": "system"
+    },
+    {
+      "from": "farrier_tiezhu",
+      "to": "guide_baxue",
+      "affinity": 30,
+      "type": "山路搭檔",
+      "note": "巴雪隊裡的馬掌全是鐵柱打的，掉一掌鐵柱賠十倍——從沒賠過",
+      "tags": [
+        "商業",
+        "敬佩"
+      ],
+      "implementation": "system"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "formatVersion": 1,
+  "id": "guard",
+  "name": "守衛",
+  "defaultBehavior": "PATROL",
+  "activityRadius": 32,
+  "depth": {
+    "patienceMax": 70,
+    "temperament": 1,
+    "growthRate": 2,
+    "grudgeSensitivity": 2,
+    "skills": {
+      "guard": 3,
+      "combat": 2
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "站住，報上來意。",
+    "這一帶我看著，安心。",
+    "夜裡別亂跑，怪物多。"
+  ],
+  "trades": [],
+  "questPool": [
+    {
+      "id": "guard_torch",
+      "need": {
+        "item": "minecraft:torch",
+        "count": 8
+      },
+      "reward": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "affinity": 3,
+      "cooldownDays": 3
+    }
+  ],
+  "hire": {
+    "price": {
+      "item": "minecraft:emerald",
+      "count": 3
+    },
+    "durationMinutes": 10,
+    "renewable": true,
+    "maxRenewals": 3,
+    "combat": true,
+    "followDistance": 4,
+    "teleportCatchUp": false,
+    "minAffinity": 0,
+    "refuseAtPatiencePercent": 20
+  },
+  "hireLines": {
+    "offer": "陪你走一趟可以，{price}，{minutes} 分鐘，太遠我不去。",
+    "accept": "走吧，我在你旁邊。",
+    "expiring": "快到時間了，我得回崗哨。",
+    "expire": "到這裡，我回崗哨了。",
+    "dismiss": "好，我回去站崗。",
+    "refuse": "崗哨不能沒人。",
+    "busy": "我已經在陪人了。"
+  },
+  "equipment": {
+    "mainhand": "minecraft:stone_sword"
+  }
+}

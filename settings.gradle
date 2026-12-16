@@ -1,0 +1,9 @@
+pluginManagement {
+    repositories {
+        maven { url = 'file:///home/hatch/workspace/.mynpc-work/localrepo' }
+        mavenLocal()
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+

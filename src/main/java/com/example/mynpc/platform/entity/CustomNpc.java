@@ -1,0 +1,2727 @@
+package com.example.mynpc.platform.entity;
+
+import com.example.mynpc.core.Depth;
+import com.example.mynpc.core.Growth;
+import com.example.mynpc.core.Economy;
+import com.example.mynpc.platform.config.EconomyPreset;
+import com.example.mynpc.core.NpcData;
+import com.example.mynpc.core.Relations;
+import com.example.mynpc.core.Traits;
+import com.example.mynpc.core.EmotionEvents;
+import com.example.mynpc.platform.config.RelationPreset;
+import com.example.mynpc.platform.relation.NpcRegistryData;
+import com.example.mynpc.platform.relation.RelationService;
+import com.example.mynpc.platform.config.DepthPreset;
+import com.example.mynpc.platform.chat.ChatService;
+import com.mojang.logging.LogUtils;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.Merchant;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * NPC 本體（platform 層）。第六步職業行為：
+ * 原生 AI 管移動/戰鬥，LLM 只給高階決定（action 白名單，ChatService 驗證後呼叫 setBehavior）。
+ * 行為狀態、家點、跟隨目標、閒置台詞都存 NBT，重啟還原。
+ */
+public class CustomNpc extends PathfinderMob implements Merchant {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final EntityDataAccessor<String> NPC_NAME =
+            SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Integer> SKIN_ID =
+            SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.INT);
+
+    /** 行為白名單。STOP 是 LLM 用的說法，進來轉成 STAY；SCHEDULE 是村民作息（內部用）。 */
+    public enum Behavior {NONE, FOLLOW, STAY, PATROL, WANDER, HOME, SCHEDULE}
+
+    private NpcData data = NpcData.create("", "", "", "", 0);
+    private Behavior behavior;
+    // 1.6.1 對話停步：對話期間停下看玩家，結束/逾時/走遠恢復原行為
+    private UUID conversingWith;
+    private long conversationDeadlineTick;
+    private BlockPos homePos;
+    private UUID followTarget;
+    private String memorySummary = "";
+    private String memoryHistoryJson = "";
+    private long nextIdleTick = -1;
+    private int decisionCooldown = 0;
+
+    // ---- D1 深度系統：耐心＋情緒＋作息（狀態只由程式管，存 NBT）----
+    private int patience = 60;
+    private int patienceMax = 60;
+    private int temperament = 2;
+    private Depth.Emotion emotion = Depth.Emotion.CALM;
+    private int emotionIntensity = 0;
+    private Depth.Schedule schedule = Depth.Schedule.DEFAULT;
+    private int weaknessThunder = 0;
+    private int weaknessDark = 0;
+    private int weaknessWater = 0;
+    private int weaknessFire = 0;
+    // ---- 成長系統：經驗/等級/弱點克服次數（存 NBT，規則見 core.Growth）----
+    private int growthXp = 0;
+    private int growthWeaknessReductions = 0;
+    private long nextWaterLineTick = -1;
+    private long nextFireLineTick = -1;
+    private long nextFireFleeTick = -1;
+    private long nextWaterParticleTick = -1;
+    private java.util.Map<String, String> emotionLines = java.util.Map.of();
+    private long lastDepthTick = -1;
+    private long awakenedUntilTick = -1;
+    private long wakeWarnedTick = -1;
+    private long wakeDay = -1;
+    private int wakeCountToday = 0;
+    private Depth.Phase lastPhase = null;
+    /** 組長調整 1：好感每玩家一份 -100~100，記仇用負值區間不另做表。 */
+    private final java.util.Map<UUID, Integer> affinity = new java.util.LinkedHashMap<>();
+    /** 組長調整 2：時間差結算基準（gameTime），載入/靠近時補算，不每 tick 累加。 */
+    private long lastUpdateGameTime = -1;
+    /** 組長調整 4：作息尋路逾時保底計時。 */
+    private long scheduleMoveSinceTick = -1;
+    private Depth.Phase scheduleGaveUpPhase = null;
+    /** 組長調整 5：記憶第三層程式事件釘選，上限 5 條。 */
+    private final java.util.List<String> pinnedMemories = new java.util.ArrayList<>();
+
+    // ---- 第七步 7a-7c：好感接線＋交易＋交付任務（錢貨只由程式管）----
+    private static final class TradeState {
+        final EconomyPreset.TradeDef def;
+        int uses;
+        TradeState(EconomyPreset.TradeDef def, int uses) { this.def = def; this.uses = uses; }
+    }
+    private record ActiveQuest(String questId, long acceptedDay) {}
+    private final java.util.List<TradeState> tradeStates = new java.util.ArrayList<>();
+    private java.util.List<EconomyPreset.QuestDef> questPool = java.util.List.of();
+    private java.util.List<EconomyPreset.SecretDef> secrets = java.util.List.of();
+    private final java.util.Map<UUID, ActiveQuest> activeQuests = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, Long> questCooldowns = new java.util.LinkedHashMap<>();
+    /** 任務鏈完成紀錄：key=玩家|questId → 完成遊戲日（解鎖下一段用，存 NBT）。 */
+    private final java.util.Map<String, Long> completedQuests = new java.util.LinkedHashMap<>();
+    /** 每日計數（聊天好感/交易好感/送糖）：key=玩家|種類|遊戲日，防刷上限用。 */
+    private final java.util.Map<String, Integer> dailyCounters = new java.util.LinkedHashMap<>();
+    private boolean canTrade = false;
+    private boolean canHire = false;
+    // ---- 1.7 勢力＋牧師復活 ----
+    private String factionId = "none";
+    private boolean canRevive = false;
+    private int reviveCostTier = 1;
+    private boolean permanentDeath = false;
+    private int reviveCount = 0;
+    private long weakUntilGameTime = -1;
+    private long reviveReadyGameTime = -1; // 牧師冷卻（復活後休息 1 遊戲日）
+    private long lastDeathDay = -1;
+    /** 1.4 多人修正：耐心每玩家一份（上限依性格 patienceMax）；patience 欄位保留為全域最低值顯示。 */
+    private final java.util.Map<UUID, Integer> patienceByPlayer = new java.util.LinkedHashMap<>();
+    // ---- 7d 僱傭合約（活體 NBT，計時認 gameTime）----
+    private EconomyPreset.HireDef hireDef;
+    private java.util.Map<String, String> hireLines = java.util.Map.of();
+    private UUID employerUuid;
+    private long paidUntilGameTime = -1;
+    private int renewalsUsed = 0;
+    private int totalPaid = 0;
+    private boolean expiringWarned = false;
+    private int employerHitCount = 0;
+    private long employerHitWindowTick = -1;
+    private String professionId = "";
+    private int activityRadius = 32;
+    private EconomyPreset.ItemDef bonusItem;
+    private int bonusAffinity = 0;
+    // ---- 1.5 關係網：templateId 綁定關係邊（data.id 是實例 UUID，不可混用）----
+    private String templateId = "";
+    private final java.util.List<Relations.Edge> relations = new java.util.ArrayList<>();
+    private final java.util.List<String> knownFactIds = new java.util.ArrayList<>();
+    // ---- 1.5 特質（WorldBox 借鑑）：每特質對應實際機制，見 core.Traits ----
+    private java.util.List<String> traits = java.util.List.of();
+    public java.util.List<String> getTraits() { return traits; }
+    public void setTraits(java.util.List<String> ids) {
+        traits = Traits.sanitize(ids);
+        applyGrowthAttributes();
+    }
+    /** 情緒事件表入口：事件查表＋特質權重縮放（統一管理，不散在各系統）。 */
+    public void emotionEvent(String event) {
+        EmotionEvents.Effect e = EmotionEvents.resolve(event, traits);
+        if (e != null) setEmotion(e.emotion(), e.intensity(), event);
+    }
+    private Player tradingPlayer;
+    private long tradeOpenedTick = -1;
+    private MerchantOffers currentOffers;
+    /** 審查第 3 項：offer→TradeState 對照，uses 同步不用索引猜。 */
+    private final java.util.Map<MerchantOffer, TradeState> offerStates = new java.util.IdentityHashMap<>();
+    private Player offersOwner;
+    private long lastRestockDay = -1;
+
+    public CustomNpc(EntityType<? extends PathfinderMob> type, Level level) {
+        super(type, level);
+    }
+
+    public static AttributeSupplier.Builder createAttributes() {
+        return Mob.createMobAttributes()
+                .add(Attributes.MAX_HEALTH, 20.0D)
+                .add(Attributes.MOVEMENT_SPEED, 0.25D)
+                .add(Attributes.ATTACK_DAMAGE, 4.0D)
+                .add(Attributes.FOLLOW_RANGE, 32.0D);
+    }
+
+    @Override
+    protected void registerGoals() {
+        this.goalSelector.addGoal(0, new FloatGoal(this));
+        this.goalSelector.addGoal(1, new RangedWeaponGoal());
+        this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2D, true) {
+            @Override public boolean canUse() { return !hasRangedWeapon() && super.canUse(); }
+            @Override public boolean canContinueToUse() { return !hasRangedWeapon() && super.canContinueToUse(); }
+        });
+        // 行為狀態機做成正式 Goal（佔 MOVE），不然 goalSelector 會把 tick 裡下的移動令停掉。
+        this.goalSelector.addGoal(2, new BehaviorGoal());
+        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F));
+        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
+        this.targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(
+                this, Monster.class, 10, true, false, this::shouldAttack));
+    }
+
+    /** 主手持弓/弩＝遠程模式（近戰 Goal 停用，改拉開距離射擊）。 */
+    public boolean hasRangedWeapon() {
+        ItemStack hand = getMainHandItem();
+        return hand.getItem() instanceof BowItem || hand.getItem() instanceof CrossbowItem;
+    }
+
+    /**
+     * 遠程武器 AI：持弓/弩且有目標時保持 8~14 格、太近後退、太遠靠近、
+     * 有視線每約 2 秒射一箭（弩 2.5 秒、傷害較高），箭不撿回、防友傷靠索敵白名單。
+     * 不消耗箭（NPC 無背包管理，設計簡化，冷卻防連射）。
+     */
+    private final class RangedWeaponGoal extends Goal {
+        private int shootCooldown;
+        private int strafeDir = 1;
+        RangedWeaponGoal() { setFlags(java.util.EnumSet.of(Flag.MOVE, Flag.LOOK)); }
+        @Override public boolean canUse() {
+            LivingEntity t = getTarget();
+            return hasRangedWeapon() && t != null && t.isAlive() && !isSleepPhase();
+        }
+        @Override public boolean canContinueToUse() { return canUse(); }
+        @Override public void start() { shootCooldown = 10; }
+        @Override public void stop() { getNavigation().stop(); }
+        @Override public void tick() {
+            LivingEntity t = getTarget();
+            if (t == null) return;
+            double distSqr = distanceToSqr(t);
+            getLookControl().setLookAt(t, 30.0F, 30.0F);
+            if (distSqr < 64.0D) { // <8 格：後退拉開
+                Vec3 away = position().subtract(t.position()).normalize().scale(6.0D);
+                getNavigation().moveTo(getX() + away.x, getY(), getZ() + away.z, 1.15D);
+            } else if (distSqr > 196.0D) { // >14 格：靠近到射程
+                getNavigation().moveTo(t, 1.15D);
+            } else {
+                getNavigation().stop();
+                if (tickCount % 40 == 0) strafeDir = -strafeDir;
+                getMoveControl().strafe(0.0F, 0.35F * strafeDir);
+            }
+            if (shootCooldown > 0) shootCooldown--;
+            boolean crossbow = getMainHandItem().getItem() instanceof CrossbowItem;
+            if (shootCooldown <= 0 && distSqr <= 400.0D && hasLineOfSight(t)) {
+                shootAt(t, crossbow);
+                shootCooldown = crossbow ? 50 : 40;
+            }
+        }
+        private void shootAt(LivingEntity t, boolean crossbow) {
+            if (!(level() instanceof ServerLevel)) return;
+            Arrow arrow = new Arrow(level(), CustomNpc.this, new ItemStack(Items.ARROW), getMainHandItem());
+            double dx = t.getX() - getX();
+            double dy = t.getY(0.5D) - arrow.getY();
+            double dz = t.getZ() - getZ();
+            double horiz = Math.sqrt(dx * dx + dz * dz);
+            arrow.shoot(dx, dy + horiz * 0.12D, dz, crossbow ? 2.4F : 2.0F, 6.0F);
+            arrow.setBaseDamage(crossbow ? 3.5D : 2.5D);
+            arrow.pickup = Arrow.Pickup.DISALLOWED;
+            level().addFreshEntity(arrow);
+            playSound(crossbow ? SoundEvents.CROSSBOW_SHOOT : SoundEvents.ARROW_SHOOT, 1.0F, 1.0F);
+            LOGGER.info("[MyNPC] ranged shot npc={} target={} dist={} crossbow={}",
+                    data.name, t.getName().getString(), Math.round(Math.sqrt(distanceToSqr(t))), crossbow);
+        }
+    }
+
+    private boolean shouldAttack(LivingEntity target) {
+        if (this.level() instanceof ServerLevel sl && !RelationService.rule(sl, "retaliate")) {
+            return false; // 法則：反擊關閉不索敵
+        }
+        if (isHired() && hireDef != null && hireDef.combat()) {
+            Entity employer = employerEntity();
+            if (employer == null) return false;
+            // 打接近僱主 16 格的敵對生物/攻擊僱主或本人的，追擊不離僱主 24 格
+            if (target.distanceToSqr(employer) > 24.0D * 24.0D) return false;
+            return target.distanceToSqr(employer) <= 16.0D * 16.0D
+                    || target.getLastHurtMob() == employer || target.getLastHurtMob() == this;
+        }
+        if (behavior == Behavior.FOLLOW) {
+            return this.distanceToSqr(target) <= 12.0D * 12.0D;
+        }
+        if ("守衛".equals(data.profession) && homePos != null) {
+            return target.distanceToSqr(Vec3.atCenterOf(homePos)) <= 16.0D * 16.0D;
+        }
+        return false;
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(NPC_NAME, "");
+        builder.define(SKIN_ID, 0);
+    }
+
+    public NpcData getData() { return data; }
+    public int getSkinId() { return this.entityData.get(SKIN_ID); }
+    public String getNpcName() { return this.entityData.get(NPC_NAME); }
+    public Behavior getBehavior() { return behavior == null ? Behavior.NONE : behavior; }
+    public BlockPos getHomePos() { return homePos; }
+    public UUID getFollowTarget() { return followTarget; }
+    public float getWaterMalus() { return this.getPathfindingMalus(PathType.WATER); }
+
+    // ---- D1 getters / 深度狀態操作 ----
+    public int getPatience() { return patience; }
+    public int getPatienceMax() { return patienceMax; }
+    /** 1.4：某玩家眼中的耐心（沒聊過=滿）；上限依性格。 */
+    public int getPatience(UUID playerId) {
+        if (playerId == null) return patience;
+        return patienceByPlayer.getOrDefault(playerId, patienceMax);
+    }
+    public java.util.Map<UUID, Integer> patienceByPlayer() { return java.util.Map.copyOf(patienceByPlayer); }
+    private void syncGlobalPatience() {
+        patience = patienceByPlayer.isEmpty() ? patienceMax
+                : patienceByPlayer.values().stream().mapToInt(Integer::intValue).min().orElse(patienceMax);
+    }
+    public Depth.Emotion getEmotion() { return emotion; }
+    public int getEmotionIntensity() { return emotionIntensity; }
+    public Depth.Schedule getSchedule() { return schedule; }
+    public String emotionLine(String key) {
+        String v = emotionLines.get(key);
+        return v == null ? "" : v;
+    }
+
+    public int getAffinity(UUID playerId) {
+        return playerId == null ? 0 : affinity.getOrDefault(playerId, 0);
+    }
+
+    /** 好感加減唯一入口（程式事件呼叫，夾限 -100~100；負值區間即記仇）。 */
+    public int addAffinity(UUID playerId, int delta, String reason) {
+        if (playerId == null) return 0;
+        int before = getAffinity(playerId);
+        // 特質機制：善良正向增益×1.5、冷酷×0.5（至少±1 不吞掉）
+        if (delta > 0) delta = Math.max(1, (int) Math.round(delta * Traits.positiveGainMult(traits)));
+        int after = Math.max(-100, Math.min(100, before + delta));
+        affinity.put(playerId, after);
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] affinity npc={} player={} {}->{} reason={}",
+                    data.name, playerId, before, after, reason);
+        }
+        return after;
+    }
+
+    public java.util.List<String> getPinnedMemories() {
+        return java.util.List.copyOf(pinnedMemories);
+    }
+
+    /** 記憶釘選：只由程式事件呼叫（不叫 LLM 打分），上限 5 條，滿了淘汰最舊。 */
+    public void pinMemory(String text) {
+        if (text == null || text.isBlank() || pinnedMemories.contains(text)) return;
+        pinnedMemories.add(text.strip());
+        while (pinnedMemories.size() > 5) pinnedMemories.remove(0);
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] memory pinned npc={} count={} text={}",
+                    data.name, pinnedMemories.size(), text.strip());
+        }
+    }
+
+    /** 1.8.2 贈書學習釘選：上限 5 條滿了淘汰最舊，重複回 false。 */
+    public boolean pinBookMemory(String text) {
+        if (text == null || text.isBlank() || pinnedMemories.contains(text.strip())) return false;
+        pinnedMemories.add(text.strip());
+        while (pinnedMemories.size() > 5) pinnedMemories.remove(0);
+        return true;
+    }
+
+
+    // ================= 成長系統 =================
+    public int getGrowthXp() { return growthXp; }
+    public int getGrowthLevel() { return Growth.levelForXp(growthXp); }
+    public int getWeaknessThunder() { return weaknessThunder; }
+    public int getWeaknessDark() { return weaknessDark; }
+    public int getWeaknessWater() { return weaknessWater; }
+
+    public String growthInfo() {
+        int level = getGrowthLevel();
+        int toNext = Growth.xpToNextLevel(growthXp);
+        return data.name + " 成長：等級=" + level + "/" + Growth.MAX_LEVEL
+                + " 經驗=" + growthXp + (toNext < 0 ? "（滿級）" : "（下一級還差 " + toNext + "）")
+                + " 弱點 雷=" + weaknessThunder + " 黑暗=" + weaknessDark + " 水=" + weaknessWater
+                + " 已克服=" + growthWeaknessReductions + "級"
+                + " 血量=" + String.format("%.0f/%.0f", getHealth(), getMaxHealth())
+                + " 裝備=" + equipmentSummary();
+    }
+
+    /** 經驗唯一入口（程式事件呼叫）：升階套屬性加成＋弱點克服＋釘選記憶＋log。回傳升了幾級。 */
+    public int gainGrowthXp(int amount, String reason) {
+        if (amount <= 0 || this.level().isClientSide) return 0;
+        int beforeLevel = getGrowthLevel();
+        growthXp = Growth.clampXp(growthXp + amount);
+        int afterLevel = getGrowthLevel();
+        LOGGER.info("[MyNPC] growth xp npc={} +{} xp={} level={}->{} reason={}",
+                data.name, amount, growthXp, beforeLevel, afterLevel, reason);
+        if (afterLevel > beforeLevel) {
+            patienceMax = Math.min(120, patienceMax
+                    + Growth.patienceMaxBonus(afterLevel) - Growth.patienceMaxBonus(beforeLevel));
+            applyGrowthAttributes();
+            // 升階補滿新增血量（不回滿整條，只補加成差額）
+            float bonusHp = (float) (Growth.maxHealthBonus(afterLevel) - Growth.maxHealthBonus(beforeLevel));
+            if (bonusHp > 0) this.setHealth(Math.min(this.getMaxHealth(), this.getHealth() + bonusHp));
+            pinMemory("第 " + gameDay() + " 天，我成長到 " + afterLevel + " 級，覺得自己比以前穩重了");
+            emotionEvent("quest-complete");
+            LOGGER.info("[MyNPC] growth levelup npc={} level={} patienceMax={} maxHealth={} attack={}",
+                    data.name, afterLevel, patienceMax, getMaxHealth(),
+                    this.getAttributeValue(Attributes.ATTACK_DAMAGE));
+            applyWeaknessGrowth();
+        }
+        return afterLevel - beforeLevel;
+    }
+
+    /** 第 3/5 級各克服一級最高弱點（同級優先水>雷>黑暗，凱的招牌先被克服）。 */
+    private void applyWeaknessGrowth() {
+        int desired = Growth.weaknessReductionsForLevel(getGrowthLevel());
+        while (growthWeaknessReductions < desired) {
+            String which;
+            int before, after;
+            if (weaknessWater > 0 && weaknessWater >= weaknessThunder && weaknessWater >= weaknessDark) {
+                before = weaknessWater; weaknessWater--; after = weaknessWater; which = "怕水";
+            } else if (weaknessThunder > 0 && weaknessThunder >= weaknessDark) {
+                before = weaknessThunder; weaknessThunder--; after = weaknessThunder; which = "怕打雷";
+            } else if (weaknessDark > 0) {
+                before = weaknessDark; weaknessDark--; after = weaknessDark; which = "怕黑";
+            } else {
+                break; // 沒弱點可克服，不消耗次數（之後新增弱點仍可克服）
+            }
+            growthWeaknessReductions++;
+            applyWaterMalus();
+            pinMemory("我慢慢克服了" + which + "，現在沒以前那麼怕了");
+            LOGGER.info("[MyNPC] growth weakness reduced npc={} which={} {}->{} reductions={} waterMalus={}",
+                    data.name, which, before, after, growthWeaknessReductions, getWaterMalus());
+        }
+    }
+
+    /** 成長屬性：血量 20+加成、攻擊（老兵 7/一般 4）+加成。耐心上限在 applyDepthPreset/升階時處理。 */
+    private void applyGrowthAttributes() {
+        int level = getGrowthLevel();
+        var hp = this.getAttribute(Attributes.MAX_HEALTH);
+        if (hp != null) hp.setBaseValue(20.0D + Growth.maxHealthBonus(level));
+        var dmg = this.getAttribute(Attributes.ATTACK_DAMAGE);
+        if (dmg != null) dmg.setBaseValue((Traits.has(traits, "veteran") ? 7.0D : 4.0D) + Growth.attackBonus(level));
+        if (this.getHealth() > this.getMaxHealth()) this.setHealth(this.getMaxHealth());
+    }
+
+    public String equipmentSummary() {
+        StringBuilder sb = new StringBuilder();
+        for (net.minecraft.world.entity.EquipmentSlot slot : net.minecraft.world.entity.EquipmentSlot.values()) {
+            ItemStack st = this.getItemBySlot(slot);
+            if (!st.isEmpty()) {
+                if (!sb.isEmpty()) sb.append(" ");
+                sb.append(slot.getName()).append("=")
+                        .append(BuiltInRegistries.ITEM.getKey(st.getItem()));
+            }
+        }
+        return sb.isEmpty() ? "無" : sb.toString();
+    }
+
+    /** 生成時套用模板深度預設（耐心滿、情緒平靜、作息/弱點/台詞複製進活體）。 */
+    public void applyDepthPreset(DepthPreset preset) {
+        DepthPreset d = preset == null ? DepthPreset.DEFAULT : preset.clamped();
+        setTraits(d.traits());
+        // 特質機制：健談耐心+20、寡言-15
+        this.patienceMax = Math.max(10, Math.min(120, d.patienceMax() + Traits.patienceMaxDelta(traits) + Growth.patienceMaxBonus(getGrowthLevel())));
+        this.patience = this.patienceMax;
+        this.patienceByPlayer.clear();
+        this.temperament = d.temperament();
+        this.schedule = d.schedule();
+        this.weaknessThunder = d.weaknessThunder();
+        this.weaknessDark = d.weaknessDark();
+        this.weaknessWater = d.weaknessWater();
+        this.weaknessFire = d.weaknessFire();
+        applyWaterMalus();
+        applyGrowthAttributes();
+        this.emotionLines = d.emotionLines();
+        this.emotion = Depth.Emotion.CALM;
+        this.emotionIntensity = 0;
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] depth preset applied npc={} patienceMax={} temperament={} weakThunder={} weakDark={} weakWater={} waterMalus={} traits={}",
+                    data.name, patienceMax, temperament, weaknessThunder, weaknessDark, weaknessWater, getWaterMalus(), Traits.names(traits));
+            LOGGER.info("[MyNPC] depth weaknessFire npc={} weakFire={}", data.name, weaknessFire);
+        }
+    }
+
+    /** 目前作息時段（被吵醒期間不算睡覺；跟隨優先於作息由呼叫端判斷）。 */
+    public Depth.Phase currentPhase() {
+        if (!(this.level() instanceof ServerLevel sl)) return Depth.Phase.WORK;
+        if (!RelationService.rule(sl, "schedule")) return Depth.Phase.WORK; // 法則：作息關閉不睡
+        if (sl.getGameTime() < awakenedUntilTick) return Depth.Phase.REST;
+        return Depth.phaseAt(schedule, sl.getDayTime());
+    }
+
+    public boolean isSleepPhase() {
+        return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW;
+    }
+
+    /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
+    public int drainPatience(int amount, String reason) {
+        return drainPatience(null, amount, reason);
+    }
+
+    /** 1.4：扣某玩家那份耐心，其他玩家不受影響。playerId null=全員。 */
+    public int drainPatience(UUID playerId, int amount, String reason) {
+        // 法則：耐心關閉不消耗（恢復照常）
+        if (amount > 0 && this.level() instanceof ServerLevel sl
+                && !RelationService.rule(sl, "patience")) {
+            return getPatience(playerId);
+        }
+        if (playerId == null) {
+            if (patienceByPlayer.isEmpty()) patienceByPlayer.put(new UUID(0, 0), patience);
+            patienceByPlayer.replaceAll((k, v) -> Math.max(0, Math.min(patienceMax, v - amount)));
+            syncGlobalPatience();
+            if (!this.level().isClientSide) {
+                LOGGER.info("[MyNPC] patience npc={} global={} max={} reason={}", data.name, patience, patienceMax, reason);
+            }
+            return patience;
+        }
+        int before = getPatience(playerId);
+        int after = Math.max(0, Math.min(patienceMax, before - amount));
+        patienceByPlayer.put(playerId, after);
+        syncGlobalPatience();
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] patience npc={} player={} {}->{} max={} reason={}",
+                    data.name, playerId, before, after, patienceMax, reason);
+        }
+        return after;
+    }
+
+    /** 設定情緒：新強度 >= 舊強度才覆蓋（小事不蓋大事，設計 1.1）。 */
+    public void setEmotion(Depth.Emotion newEmotion, int intensity, String reason) {
+        int clamped = Math.max(0, Math.min(4, intensity));
+        if (newEmotion == Depth.Emotion.CALM || clamped == 0) {
+            emotion = Depth.Emotion.CALM;
+            emotionIntensity = 0;
+            return;
+        }
+        if (emotion != Depth.Emotion.CALM && clamped < emotionIntensity) return;
+        if (emotion == newEmotion && emotionIntensity == clamped) return;
+        emotion = newEmotion;
+        emotionIntensity = clamped;
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] emotion npc={} emotion={} intensity={} reason={}",
+                    data.name, emotion, emotionIntensity, reason);
+        }
+    }
+
+    /**
+     * 睡覺中被打擾的處理（設計 3.3）：第一次先警告不開對話，
+     * 再來一次真的吵醒（耐心 -25、煩躁 2 級）；同一晚第二次吵醒直接拒絕。
+     * 回傳 null=可以對話；非 null=要回給玩家的台詞（不開對話）。
+     */
+    public String wakeCheck() { return wakeCheck(null); }
+    public String wakeCheck(UUID playerId) {
+        if (!isSleepPhase()) return null;
+        if (!(this.level() instanceof ServerLevel sl)) return null;
+        long day = sl.getDayTime() / 24000L;
+        if (day != wakeDay) {
+            wakeDay = day;
+            wakeCountToday = 0;
+            wakeWarnedTick = -1;
+        }
+        long now = sl.getGameTime();
+        // 緊急情況例外：附近有敵對生物或自己受傷，吵醒不扣耐心（設計 3.3）。
+        boolean emergency = this.getHealth() < this.getMaxHealth()
+                || !sl.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(12.0D)).isEmpty();
+        if (wakeWarnedTick < 0 || now - wakeWarnedTick > 600) {
+            wakeWarnedTick = now;
+            String line = emotionLine("WAKE");
+            LOGGER.info("[MyNPC] wake warned npc={} emergency={}", data.name, emergency);
+            return line.isBlank() ? "……誰啊？（再右鍵一次會真的吵醒他）" : line;
+        }
+        wakeWarnedTick = -1;
+        wakeCountToday++;
+        if (wakeCountToday >= 2 && !emergency) {
+            LOGGER.info("[MyNPC] wake refused npc={} count={}", data.name, wakeCountToday);
+            return "明天再說！";
+        }
+        awakenedUntilTick = now + 6000;
+        if (this.isSleeping()) this.stopSleeping();
+        if (!emergency) {
+            drainPatience(playerId, Depth.COST_WAKE, "wake");
+            setEmotion(Depth.Emotion.IRRITATED, 2, "wake");
+        }
+        LOGGER.info("[MyNPC] woken npc={} count={} emergency={} patience={}",
+                data.name, wakeCountToday, emergency, getPatience(playerId));
+        return null;
+    }
+
+    /**
+     * D1 時間差結算（組長調整 2）：記 lastUpdateGameTime，載入/靠近時一次補算
+     * 經過時間的耐心恢復與情緒衰減，不每 tick 累加。檢查頻率每秒一次只是觸發點。
+     */
+    private void depthTick(ServerLevel level) {
+        long now = level.getGameTime();
+        if (lastDepthTick < 0) {
+            lastDepthTick = now;
+            if (lastUpdateGameTime < 0) lastUpdateGameTime = now;
+        }
+        if (now - lastDepthTick < 20) return;
+        lastDepthTick = now;
+        long elapsed = Math.max(0, Math.min(now - lastUpdateGameTime, 24000L * 7));
+        Depth.Phase phase = currentPhase();
+        if (phase != lastPhase) {
+            LOGGER.info("[MyNPC] schedule phase npc={} phase={} dayTime={}",
+                    data.name, phase, level.getDayTime() % 24000L);
+            lastPhase = phase;
+            if (phase != Depth.Phase.SLEEP && this.isSleeping()) this.stopSleeping();
+        }
+        // 弱點情緒觸發：打雷怕雷者、夜晚怕黑者（設計第 5 節）
+        if (level.isThundering() && weaknessThunder >= 2) {
+            setEmotion(Depth.Emotion.SCARED, Math.min(3, weaknessThunder), "thunder");
+        } else if (level.getDayTime() % 24000L >= 13000L && weaknessDark >= 2
+                && phase != Depth.Phase.SLEEP) {
+            setEmotion(Depth.Emotion.SCARED, Math.min(2, weaknessDark), "dark");
+        }
+        // 時間差結算：滿一遊戲小時才結算，餘數留在 lastUpdateGameTime 裡。
+        long hours = elapsed / Depth.TICKS_PER_HOUR;
+        if (hours <= 0) return;
+        lastUpdateGameTime += hours * Depth.TICKS_PER_HOUR;
+        int regen = Depth.regenPerHour(phase) * (int) Math.min(hours, 24);
+        if (regen > 0 && patienceByPlayer.values().stream().anyMatch(v -> v < patienceMax)) {
+            patienceByPlayer.replaceAll((k, v) -> Math.min(patienceMax, v + regen));
+            syncGlobalPatience();
+            LOGGER.info("[MyNPC] patience regen npc={} patience={} phase={} players={}",
+                    data.name, patience, phase, patienceByPlayer.size());
+        }
+        if (emotionIntensity > 0) {
+            int decay = (int) Math.min(hours, 4) * (phase == Depth.Phase.SLEEP ? 2 : 1);
+            emotionIntensity -= decay;
+            if (emotionIntensity <= 0) {
+                emotion = Depth.Emotion.CALM;
+                emotionIntensity = 0;
+            }
+            LOGGER.info("[MyNPC] emotion decay npc={} emotion={} intensity={}",
+                    data.name, emotion, emotionIntensity);
+        }
+    }
+
+
+    // ================= 第七步 7a-7c =================
+
+    /** 生成時套用交易/任務/秘密（複製進活體，之後改模板不影響這隻）。 */
+    public void applyEconomyPreset(EconomyPreset preset) {
+        EconomyPreset e = preset == null ? EconomyPreset.EMPTY : preset.clamped();
+        tradeStates.clear();
+        e.trades().forEach(d -> tradeStates.add(new TradeState(d, 0)));
+        questPool = e.quests();
+        secrets = e.secrets();
+        canTrade = e.canTrade();
+        canHire = e.canHire();
+        canRevive = e.canRevive();
+        reviveCostTier = e.reviveCostTier();
+        permanentDeath = e.permanentDeath();
+        if (!"none".equals(e.factionId())) factionId = e.factionId();
+        hireDef = e.hire();
+        hireLines = e.hireLines();
+        bonusItem = e.bonusItem();
+        if (!e.equipment().isEmpty()) applyEquipment(e.equipment());
+        bonusAffinity = e.bonusAffinity();
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] economy preset applied npc={} trades={} quests={} secrets={} canTrade={} canHire={} hire={}",
+                    data.name, tradeStates.size(), questPool.size(), secrets.size(), canTrade, canHire,
+                    hireDef == null ? "none" : hireDef.price().count() + "x" + hireDef.durationMinutes() + "min");
+        }
+    }
+
+    /** 1.7 GUI 選職業：套職業套餐（交易/任務/僱傭/作息），秘密保留個人欄位不覆寫。 */
+    public void applyProfessionPackage(com.example.mynpc.platform.config.ProfessionPreset prof) {
+        if (prof == null) return;
+        java.util.List<EconomyPreset.SecretDef> keepSecrets = secrets;
+        boolean priest = "priest".equals(prof.id());
+        applyEconomyPreset(new EconomyPreset(prof.trades(), prof.quests(), keepSecrets,
+                !prof.trades().isEmpty() && !priest, prof.hire() != null && !priest, null, 0,
+                prof.hire(), prof.hireLines(), prof.equipment(),
+                priest, reviveCostTier, permanentDeath, factionId));
+        if (prof.schedule() != null) schedule = prof.schedule();
+        if (prof.temperament() != null) temperament = prof.temperament();
+    }
+
+    /** 1.8.4 牧師保底套餐：職業模板查不到時也清交易/僱傭、開復活。 */
+    public void applyPriestFallback() {
+        setProfession("牧師");
+        setProfessionId("priest", 16);
+        try { setBehavior(Behavior.SCHEDULE, null); } catch (Exception ignored) { }
+        java.util.List<EconomyPreset.SecretDef> keepSecrets = secrets;
+        applyEconomyPreset(new EconomyPreset(List.of(), List.of(), keepSecrets,
+                false, false, null, 0, null, java.util.Map.of(), java.util.Map.of(),
+                true, reviveCostTier, permanentDeath, factionId));
+    }
+
+    /** 牧師不交易（復活走復活選單，不走交易介面）；舊存檔殘留 trades 也擋。 */
+    public boolean isPriest() { return canRevive || "priest".equals(professionId) || "priest_anser".equals(templateId) || (data != null && data.profession != null && data.profession.contains("牧師")); }
+    public boolean hasTrades() { return canTrade && !isPriest() && !tradeStates.isEmpty(); }
+
+    /**
+     * 打烊判定（1.8.1）：依作息表原始時段，不看「被吵醒」與跟隨例外——
+     * 吵醒商人可以聊天，但不能因此半夜開店交易。工作時段外（休息/睡覺）
+     * 一律打烊。回空字串=可交易；非空=白話原因（給 GUI 灰按鈕與拒絕台詞共用）。
+     * 作息法則關閉時不打烊（玩家自己關的）。
+     */
+    public String tradeClosedReason() {
+        if (!hasTrades()) return "";
+        if (!(this.level() instanceof ServerLevel sl)) return "";
+        if (!RelationService.rule(sl, "schedule")) return "";
+        Depth.Phase phase = Depth.phaseAt(schedule, sl.getDayTime());
+        if (phase == Depth.Phase.WORK) return "";
+        // 往後掃作息表找下次進入工作時段的時間（休息後可能直接接睡覺，不能只看 workStart）
+        long t = Math.floorMod(sl.getDayTime(), 24000L);
+        long reopen = t + 24000L;
+        for (long off = 0; off <= 24000L; off += 100L) {
+            if (Depth.phaseAt(schedule, t + off) == Depth.Phase.WORK) { reopen = t + off; break; }
+        }
+        int openHour = (int) ((Math.floorMod(reopen, 24000L) / 1000L + 6) % 24);
+        String when = (reopen >= 24000L ? "明天 " : "今天 ")
+                + String.format("%02d:00", openHour) + " 開店再來。";
+        return phase == Depth.Phase.SLEEP
+                ? "睡覺中，打烊了。" + when
+                : "打烊了（休息時間）。" + when;
+    }
+    public boolean canTrade() { return canTrade && !isPriest(); }
+    public int tradeCount() { return tradeStates.size(); }
+    public boolean canHire() { return canHire; }
+    public String getFactionId() { return factionId; }
+    public void setFactionId(String id) { factionId = com.example.mynpc.core.Factions.sanitize(id); }
+    public boolean canRevive() { return isPriest(); }
+    public void setCanRevive(boolean v) { canRevive = v; }
+    public int getReviveCostTier() { return reviveCostTier; }
+    public void setReviveCostTier(int t) { reviveCostTier = Math.max(1, Math.min(3, t)); }
+    public boolean isPermanentDeath() { return permanentDeath; }
+    public void setPermanentDeath(boolean v) { permanentDeath = v; }
+    public int getReviveCount() { return reviveCount; }
+    public void setReviveCount(int n) { reviveCount = Math.max(0, n); }
+    public long getWeakUntilGameTime() { return weakUntilGameTime; }
+    public void setWeakUntilGameTime(long t) { weakUntilGameTime = t; }
+    public boolean isWeak() { return weakUntilGameTime > this.level().getGameTime(); }
+    public long getReviveReadyGameTime() { return reviveReadyGameTime; }
+    public void setReviveReadyGameTime(long t) { reviveReadyGameTime = t; }
+    public long getLastDeathDay() { return lastDeathDay; }
+    public void setLastDeathDay(long d) { lastDeathDay = d; }
+    /** 1.8 復活狀態清洗：死亡瞬間的戰鬥/合約/對話/交易狀態不帶回來（記憶好感關係裝備保留）。 */
+    public void cleanRevivedState() {
+        removeAllEffects();
+        clearFire();
+        fallDistance = 0.0F;
+        hurtTime = 0;
+        deathTime = 0;
+        setDeltaMovement(0.0D, 0.0D, 0.0D);
+        setTarget(null);
+        setLastHurtByMob(null);
+        getNavigation().stop();
+        conversingWith = null;
+        tradingPlayer = null;
+        currentOffers = null;
+        offersOwner = null;
+        employerUuid = null;
+        paidUntilGameTime = -1L;
+        employerHitCount = 0;
+        employerHitWindowTick = -1L;
+        if (behavior == Behavior.FOLLOW) behavior = defaultBehavior(data.profession);
+        followTarget = null;
+    }
+    public void setPatienceMax(int v) {
+        patienceMax = Math.max(20, Math.min(100, v));
+        patience = Math.min(patience, patienceMax);
+        patienceByPlayer.replaceAll((k, val) -> Math.min(val, patienceMax));
+    }
+    /** 1.7 秘密欄（GUI/AI 完善）：只設 topic+evade，真相不進 prompt 未達門檻。 */
+    public void setSecretTopic(String topic, String evade) {
+        if (topic == null || topic.isBlank()) { secrets = java.util.List.of(); return; }
+        secrets = java.util.List.of(new EconomyPreset.SecretDef(topic.strip(), "",
+                50, evade == null ? "" : evade.strip()).clamped());
+    }
+    public String getSecretTopic() { return secrets.isEmpty() ? "" : secrets.get(0).topic(); }
+    public boolean hasQuests() { return !questPool.isEmpty(); }
+    public java.util.List<EconomyPreset.SecretDef> getSecrets() { return secrets; }
+
+    private long gameDay() {
+        return this.level() instanceof ServerLevel sl ? sl.getDayTime() / 24000L : 0L;
+    }
+
+    private int dailyCount(UUID playerId, String kind) {
+        return dailyCounters.getOrDefault(playerId + "|" + kind + "|" + gameDay(), 0);
+    }
+
+    private int bumpDaily(UUID playerId, String kind) {
+        String key = playerId + "|" + kind + "|" + gameDay();
+        int v = dailyCounters.merge(key, 1, Integer::sum);
+        if (dailyCounters.size() > 512) {
+            String today = "|" + gameDay();
+            dailyCounters.keySet().removeIf(k -> !k.endsWith(today));
+        }
+        return v;
+    }
+
+    /** 7a 聊天好感：正常互動 +1（每天每玩家最多 +2、重複問不加、耐心快翻臉不加）。 */
+    public void onChatAffinity(UUID playerId, boolean repeat) {
+        if (playerId == null) return;
+        int gain = Economy.chatAffinityGain(getPatience(playerId), patienceMax, repeat,
+                dailyCount(playerId, "chat"));
+        if (gain > 0) {
+            bumpDaily(playerId, "chat");
+            addAffinity(playerId, gain, "chat");
+        }
+    }
+
+    /**
+     * 7a 秘密進 prompt 的段落：好感達門檻才給真相；未達只給「有不能說的事＋迴避」，
+     * 真相字串根本不進 prompt，套話套不出來。回傳 [段落, 已揭露數] 由呼叫端 log。
+     */
+    public String secretPromptSection(int affinity) {
+        if (secrets.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        java.util.List<String> hiddenTopics = new java.util.ArrayList<>();
+        for (EconomyPreset.SecretDef secret : secrets) {
+            if (Economy.secretRevealed(affinity, secret.revealAffinity() + Traits.secretThresholdDelta(traits))) {
+                sb.append("你信任這位玩家，可以談「").append(secret.topic())
+                        .append("」：").append(secret.truth()).append("。\n");
+            } else {
+                hiddenTopics.add(secret.topic());
+                String evade = secret.evade().isBlank() ? emotionLine("EVADE") : secret.evade();
+                if (!evade.isBlank()) {
+                    sb.append("只有被直接問到「").append(secret.topic())
+                            .append("」時才這樣帶過：「").append(evade)
+                            .append("」；問別的事正常回答，不要提這句。\n");
+                }
+            }
+        }
+        if (!hiddenTopics.isEmpty()) {
+            sb.append("以下話題絕不透露細節，只能迴避：")
+                    .append(String.join("、", hiddenTopics))
+                    .append("。不要編造這些話題的內容，不要承認或否認具體細節。")
+                    .append("被要求做違背底線的事，直接拒絕，不要用迴避台詞帶過。\n");
+        }
+        return sb.toString().strip();
+    }
+
+    public int revealedSecretCount(int affinity) {
+        int n = 0;
+        for (EconomyPreset.SecretDef secret : secrets) {
+            if (Economy.secretRevealed(affinity, secret.revealAffinity() + Traits.secretThresholdDelta(traits))) n++;
+        }
+        return n;
+    }
+
+    private static Item itemOf(EconomyPreset.ItemDef def) {
+        ResourceLocation rl = def == null ? null : ResourceLocation.tryParse(def.item());
+        Item item = rl == null ? null : BuiltInRegistries.ITEM.get(rl);
+        return item == null || item == Items.AIR ? null : item;
+    }
+
+    private static ItemStack stackOf(EconomyPreset.ItemDef def) {
+        Item item = itemOf(def);
+        return item == null ? ItemStack.EMPTY : new ItemStack(item, def.count());
+    }
+
+    private static String itemLabel(EconomyPreset.ItemDef def) {
+        ItemStack stack = stackOf(def);
+        String name = stack.isEmpty() ? def.item() : stack.getHoverName().getString();
+        return name + " x" + def.count();
+    }
+
+    /** 每日補貨：換日重置 daily 交易的 uses（遊戲時間判斷，防改系統時鐘）。 */
+    private void maybeRestock() {
+        long day = gameDay();
+        if (lastRestockDay < 0) { lastRestockDay = day; return; }
+        if (day < lastRestockDay) { lastRestockDay = day; return; }
+        if (day == lastRestockDay) return;
+        lastRestockDay = day;
+        int reset = 0;
+        for (TradeState st : tradeStates) {
+            if ("daily".equals(st.def.restock()) && st.uses > 0) { st.uses = 0; reset++; }
+        }
+        if (reset > 0) LOGGER.info("[MyNPC] trade restock npc={} day={} reset={}", data.name, day, reset);
+    }
+
+    /** 依玩家好感建 offers：折扣寫 specialPriceDiff，不寫死進存檔（換玩家價格不同）。 */
+    private MerchantOffers buildOffers(int affinity) {
+        maybeRestock();
+        offerStates.clear();
+        MerchantOffers offers = new MerchantOffers();
+        for (TradeState st : tradeStates) {
+            Item buyItem = itemOf(st.def.buy());
+            ItemStack sell = stackOf(st.def.sell());
+            if (buyItem == null || sell.isEmpty()) continue;
+            java.util.Optional<ItemCost> buyB = java.util.Optional.empty();
+            if (st.def.buyB() != null) {
+                Item b = itemOf(st.def.buyB());
+                if (b == null) continue;
+                buyB = java.util.Optional.of(new ItemCost(b, st.def.buyB().count()));
+            }
+            MerchantOffer offer = new MerchantOffer(new ItemCost(buyItem, st.def.buy().count()),
+                    buyB, sell, st.uses, st.def.maxUses(), 0, 0.0F);
+            int traitPrice = Math.max(1, (int) Math.round(st.def.buy().count() * Traits.priceMult(traits)));
+            boolean affPrice = !(this.level() instanceof ServerLevel sl2)
+                    || RelationService.rule(sl2, "affinityPrice"); // 法則：好感價格關閉不折扣
+            offer.setSpecialPriceDiff((affPrice ? Economy.priceDiff(st.def.buy().count(), affinity) : 0)
+                    + (traitPrice - st.def.buy().count()));
+            offers.add(offer);
+            offerStates.put(offer, st);
+        }
+        return offers;
+    }
+
+    /**
+     * 開交易畫面（原生 MerchantMenu）。回傳 null=已開啟；非 null=拒絕台詞。
+     * 拒絕條件全在 Server：沒交易清單、好感 ≤-50、睡覺中、別人正在交易。
+     */
+    public String openTrade(ServerPlayer player) {
+        if (isPriest()) return "我是牧師，不賣東西。要請人回來，按「復活別人」。";
+        if (!canTrade) return "我不賣東西。";
+        if (tradeStates.isEmpty()) return "我這裡不賣東西。";
+        String closed = tradeClosedReason();
+        if (!closed.isBlank()) {
+            LOGGER.info("[MyNPC] trade refused (closed) npc={} phase={} reason={}",
+                    data.name, currentPhase(), closed);
+            return closed;
+        }
+        int affinity = getAffinity(player.getUUID());
+        if (Economy.refusesTrade(affinity)) {
+            LOGGER.info("[MyNPC] trade refused (affinity) npc={} affinity={}", data.name, affinity);
+            return "不賣你。走開。";
+        }
+        // 交易鎖（爬文坑 1）：MerchantMenu.stillValid 只認一個 tradingPlayer，
+        // 第二人開介面會覆蓋第一人導致介面被關。先清失效鎖，再拒絕第二人（不互踢）。
+        if (tradingPlayer != null && (tradingPlayer.isRemoved()
+                || this.distanceToSqr(tradingPlayer) > 64.0D)) {
+            setTradingPlayer(null);
+        }
+        if (tradingPlayer != null && tradingPlayer != player) {
+            LOGGER.info("[MyNPC] trade locked npc={} holder={} refused={}", data.name,
+                    tradingPlayer.getGameProfile().getName(), player.getGameProfile().getName());
+            return "等一下，我先招呼這位客人。";
+        }
+        setTradingPlayer(player);
+        // offers 每玩家一份（爬文坑 2）：buildOffers 每次新建 MerchantOffer 物件，
+        // 好感折扣 specialPriceDiff 只寫在這份副本上，不污染其他玩家的價格；
+        // uses 以 tradeStates 為準，成交時同步回來。
+        currentOffers = buildOffers(affinity);
+        tradeOpenedTick = this.level().getGameTime();
+        beginConversation(player.getUUID()); // 交易期間停步看玩家，不走遠把介面關掉
+        openTradingScreen(player, Component.literal(data.name), 1);
+        LOGGER.info("[MyNPC] trade opened npc={} player={} affinity={} offers={}",
+                data.name, player.getGameProfile().getName(), affinity, currentOffers.size());
+        return null;
+    }
+
+    /** 交易表文字版（主控台/指令驗證用）：含好感 -50/0/50 三種價格證明折扣計算。 */
+    public String tradeInfo() {
+        if (isPriest()) return data.name + " 是牧師，不交易（復活走復活選單）";
+        if (!canTrade) return data.name + " canTrade=false，不交易（資料開關，非寫死）";
+        if (tradeStates.isEmpty()) return data.name + " 沒有交易清單（模板沒寫 trades）";
+        maybeRestock();
+        String closed = tradeClosedReason();
+        StringBuilder sb = new StringBuilder(data.name + " 交易表 " + tradeStates.size() + " 筆："
+                + (closed.isBlank() ? "" : "（目前打烊：" + closed + "）"));
+        for (int i = 0; i < tradeStates.size(); i++) {
+            TradeState st = tradeStates.get(i);
+            sb.append("\n").append(i + 1).append(". 付 ").append(itemLabel(st.def.buy()));
+            if (st.def.buyB() != null) sb.append(" + ").append(itemLabel(st.def.buyB()));
+            sb.append(" → 得 ").append(itemLabel(st.def.sell()))
+                    .append("（已售 ").append(st.uses).append("/").append(st.def.maxUses()).append("）")
+                    .append(" 價格:好感-50=").append(Economy.adjustedPrice(st.def.buy().count(), -50))
+                    .append("/0=").append(Economy.adjustedPrice(st.def.buy().count(), 0))
+                    .append("/50=").append(Economy.adjustedPrice(st.def.buy().count(), 50));
+        }
+        return sb.toString();
+    }
+
+    // ---- Merchant 介面（原生村民交易，防刷沿用原版 MerchantMenu）----
+    @Override public void setTradingPlayer(Player player) { this.tradingPlayer = player; }
+    @Override public Player getTradingPlayer() { return tradingPlayer; }
+
+    @Override
+    public MerchantOffers getOffers() {
+        if (currentOffers == null || offersOwner != tradingPlayer) {
+            offersOwner = tradingPlayer;
+            int affinity = tradingPlayer == null ? 0 : getAffinity(tradingPlayer.getUUID());
+            currentOffers = buildOffers(affinity);
+        }
+        return currentOffers;
+    }
+
+    @Override public void overrideOffers(MerchantOffers offers) { this.currentOffers = offers; }
+
+    /** 成交唯一入口：扣庫存、交易好感（每天最多 +3）、林好送糖（好感≥30，每天最多 3 次）。 */
+    @Override
+    public void notifyTrade(MerchantOffer offer) {
+        // 審查第 4 項競態：死亡/打烊/好感拒絕時成交不給好感與 bonus
+        if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade || isPriest()
+                || (tradingPlayer != null && Economy.refusesTrade(getAffinity(tradingPlayer.getUUID())))) {
+            LOGGER.warn("[MyNPC] trade notify blocked (state) npc={}", data.name);
+            if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
+            setTradingPlayer(null);
+            return;
+        }
+        offer.increaseUses();
+        TradeState matched = offerStates.get(offer);
+        if (matched != null) matched.uses = offer.getUses();
+        Player buyer = tradingPlayer;
+        LOGGER.info("[MyNPC] trade done npc={} buyer={} result={} uses={}/{}",
+                data.name, buyer == null ? "?" : buyer.getGameProfile().getName(),
+                offer.getResult().getHoverName().getString(), offer.getUses(), offer.getMaxUses());
+        if (buyer instanceof ServerPlayer sp) {
+            if (dailyCount(sp.getUUID(), "trade") < 3) {
+                bumpDaily(sp.getUUID(), "trade");
+                addAffinity(sp.getUUID(), 1, "trade");
+                gainGrowthXp(Growth.XP_TRADE, "trade");
+            }
+            emotionEvent("trade");
+            if (bonusItem != null && getAffinity(sp.getUUID()) >= bonusAffinity
+                    && dailyCount(sp.getUUID(), "bonus") < 3) {
+                bumpDaily(sp.getUUID(), "bonus");
+                ItemStack bonus = stackOf(bonusItem);
+                if (!bonus.isEmpty()) {
+                    if (!sp.getInventory().add(bonus)) sp.drop(bonus, false);
+                    sp.sendSystemMessage(Component.literal(
+                            "<" + data.name + "> 老客人了，多送你 " + itemLabel(bonusItem) + "。"));
+                    LOGGER.info("[MyNPC] trade bonus npc={} player={} item={}", data.name,
+                            sp.getGameProfile().getName(), bonusItem.item());
+                }
+            }
+        }
+    }
+
+    @Override
+    public void notifyTradeUpdated(ItemStack stack) {
+        if (!this.level().isClientSide) {
+            this.makeSound(stack.isEmpty() ? SoundEvents.VILLAGER_NO : SoundEvents.VILLAGER_YES);
+        }
+    }
+
+    @Override public int getVillagerXp() { return 0; }
+    @Override public void overrideXp(int xp) { }
+    @Override public boolean showProgressBar() { return false; }
+    @Override public SoundEvent getNotifyTradeSound() { return SoundEvents.VILLAGER_YES; }
+    @Override public boolean isClientSide() { return this.level().isClientSide; }
+
+
+    /** 輕量裝備：原版物品穿好、不掉落；武器/盔甲數值走原版屬性。裝備存原版 NBT。 */
+    public String applyEquipment(java.util.Map<String, String> equipment) {
+        StringBuilder sb = new StringBuilder();
+        equipment.forEach((slot, itemId) -> {
+            String msg = equipSlot(slot, itemId);
+            if (!msg.isBlank()) sb.append(slot).append('=').append(msg).append(' ');
+        });
+        LOGGER.info("[MyNPC] equipment applied npc={} {}", data.name, sb.toString().strip());
+        return sb.toString().strip();
+    }
+
+    public String equipSlot(String slot, String itemId) {
+        net.minecraft.world.entity.EquipmentSlot eq = switch (slot == null ? "" : slot.toLowerCase()) {
+            case "mainhand" -> net.minecraft.world.entity.EquipmentSlot.MAINHAND;
+            case "offhand" -> net.minecraft.world.entity.EquipmentSlot.OFFHAND;
+            case "head" -> net.minecraft.world.entity.EquipmentSlot.HEAD;
+            case "chest" -> net.minecraft.world.entity.EquipmentSlot.CHEST;
+            case "legs" -> net.minecraft.world.entity.EquipmentSlot.LEGS;
+            case "feet" -> net.minecraft.world.entity.EquipmentSlot.FEET;
+            default -> null;
+        };
+        if (eq == null) return "";
+        if (itemId == null || itemId.isBlank() || "none".equalsIgnoreCase(itemId)) {
+            this.setItemSlot(eq, ItemStack.EMPTY);
+            return "none";
+        }
+        Item item = itemOf(new EconomyPreset.ItemDef(itemId, 1));
+        if (item == null) {
+            LOGGER.warn("[MyNPC] equipment item not found npc={} slot={} item={}", data.name, slot, itemId);
+            return "";
+        }
+        this.setItemSlot(eq, new ItemStack(item));
+        this.setDropChance(eq, 0.0F);
+        return itemId;
+    }
+
+
+    /** 玩家給裝備：判定物品該穿哪欄。盔甲走原版欄位、盾副手、近戰武器/工具主手；弓弩拒絕（遠程 AI 未做）。 */
+    public static net.minecraft.world.entity.EquipmentSlot equipmentSlotFor(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        net.minecraft.world.entity.EquipmentSlot armor = stack.getEquipmentSlot();
+        if (armor != null && armor.isArmor()) return armor;
+        if (stack.is(Items.SHIELD)) return net.minecraft.world.entity.EquipmentSlot.OFFHAND;
+        if (stack.is(net.minecraft.tags.ItemTags.SWORDS) || stack.is(net.minecraft.tags.ItemTags.AXES)
+                || stack.is(net.minecraft.tags.ItemTags.PICKAXES) || stack.is(net.minecraft.tags.ItemTags.SHOVELS)
+                || stack.is(net.minecraft.tags.ItemTags.HOES) || stack.is(Items.TRIDENT) || stack.is(Items.MACE)) {
+            return net.minecraft.world.entity.EquipmentSlot.MAINHAND;
+        }
+        return null;
+    }
+
+    public static boolean isRangedWeapon(ItemStack stack) {
+        return stack != null && (stack.is(Items.BOW) || stack.is(Items.CROSSBOW));
+    }
+
+    /**
+     * 換裝核心（server）：offered 拆 1 件穿上（保留附魔/名稱等全部組件），
+     * 舊裝備原封不動回傳給呼叫端還玩家。不可穿回 null 且不動任何東西。
+     */
+    public ItemStack swapEquipment(ItemStack offered) {
+        net.minecraft.world.entity.EquipmentSlot slot = equipmentSlotFor(offered);
+        if (slot == null || this.level().isClientSide) return null;
+        ItemStack incoming = offered.split(1);
+        ItemStack old = this.getItemBySlot(slot);
+        this.setItemSlot(slot, incoming);
+        this.setDropChance(slot, 0.0F);
+        LOGGER.info("[MyNPC] equipment swapped npc={} slot={} new={} old={}",
+                data.name, slot.getName(),
+                BuiltInRegistries.ITEM.getKey(incoming.getItem()),
+                old.isEmpty() ? "none" : BuiltInRegistries.ITEM.getKey(old.getItem()));
+        return old;
+    }
+
+    /** 玩家蹲下手持裝備右鍵換裝：舊裝備還玩家（背包滿就掉地上），私訊告知。 */
+    public String giveEquipment(ServerPlayer player) {
+        ItemStack held = player.getMainHandItem();
+        if (isRangedWeapon(held)) {
+            return data.name + "：弓弩我還不會用，先不用給我。（遠程武器之後才支援）";
+        }
+        net.minecraft.world.entity.EquipmentSlot slot = equipmentSlotFor(held);
+        if (slot == null) return "";
+        String itemName = held.getHoverName().getString();
+        ItemStack old = swapEquipment(held);
+        if (old == null) return "";
+        if (!old.isEmpty()) {
+            if (!player.getInventory().add(old)) player.drop(old, false);
+        }
+        emotionEvent("trade");
+        return data.name + "：謝了，" + itemName + " 我穿上了。"
+                + (old.isEmpty() ? "" : "（舊的還你）");
+    }
+
+    // ================= 7d 僱傭 =================
+    public boolean isHired() { return employerUuid != null && paidUntilGameTime > 0; }
+    public UUID getEmployerUuid() { return employerUuid; }
+    public long getPaidUntilGameTime() { return paidUntilGameTime; }
+    public EconomyPreset.HireDef getHireDef() { return hireDef; }
+    public String getProfessionId() { return professionId; }
+    public String getTemplateId() { return templateId; }
+    public void setTemplateId(String id) { this.templateId = id == null ? "" : id; }
+    public java.util.List<Relations.Edge> getRelations() { return java.util.List.copyOf(relations); }
+    public java.util.List<String> getKnownFactIds() { return java.util.List.copyOf(knownFactIds); }
+
+    /** 1.5 生成當下把模板關係邊複製進活體（pending 等對方生成再綁 UUID）。 */
+    public void applyRelationPresets(java.util.List<RelationPreset> presets,
+                                     java.util.function.Function<String, String> nameOfTemplate) {
+        relations.clear();
+        for (RelationPreset r : presets) {
+            if (relations.size() >= Relations.MAX_EDGES) break;
+            relations.add(new Relations.Edge("", r.to(),
+                    nameOfTemplate == null ? "" : nameOfTemplate.apply(r.to()),
+                    r.affinity(), r.type(), r.tags(), r.note(), List.of(), false));
+        }
+        if (!this.level().isClientSide && !relations.isEmpty()) {
+            LOGGER.info("[MyNPC] relations applied npc={} template={} edges={}",
+                    data.name, templateId, relations.size());
+        }
+    }
+
+    /** 綁定 pending 邊（對方生成/載入時呼叫）；已綁的不動，認 UUID 不認名字。 */
+    public int bindPendingRelations(String otherTemplateId, UUID otherUuid, String otherName) {
+        int bound = 0;
+        for (int i = 0; i < relations.size(); i++) {
+            Relations.Edge e = relations.get(i);
+            if (e.pending() && e.toTemplateId().equals(otherTemplateId)
+                    && !otherUuid.equals(this.getUUID())) {
+                relations.set(i, e.bind(otherUuid.toString(), otherName));
+                bound++;
+            }
+        }
+        return bound;
+    }
+
+    public Relations.Edge relationTo(UUID otherUuid) {
+        for (Relations.Edge e : relations) {
+            if (e.toUuid().equals(otherUuid.toString())) return e;
+        }
+        return null;
+    }
+
+    public Relations.Edge relationToTemplate(String otherTemplateId) {
+        for (Relations.Edge e : relations) {
+            if (e.toTemplateId().equals(otherTemplateId)) return e;
+        }
+        return null;
+    }
+
+    /** 關係好感增減唯一入口（夾限 -100~100＋log，比照玩家 addAffinity）。 */
+    public int addRelationAffinity(UUID otherUuid, int delta, String reason) {
+        for (int i = 0; i < relations.size(); i++) {
+            Relations.Edge e = relations.get(i);
+            if (e.toUuid().equals(otherUuid.toString())) {
+                relations.set(i, e.withFactorDelta("事件調整", delta));
+                int after = relations.get(i).affinity();
+                LOGGER.info("[MyNPC] relation affinity npc={} to={} delta={} after={} reason={}",
+                        data.name, e.toName(), delta, after, reason);
+                return after;
+            }
+        }
+        return 0;
+    }
+
+    public boolean setRelationAffinity(UUID otherUuid, int value) {
+        for (int i = 0; i < relations.size(); i++) {
+            if (relations.get(i).toUuid().equals(otherUuid.toString())) {
+                relations.set(i, relations.get(i).withAffinity(value));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void upsertRelation(Relations.Edge edge) {
+        for (int i = 0; i < relations.size(); i++) {
+            Relations.Edge e = relations.get(i);
+            boolean same = (!edge.toUuid().isBlank() && e.toUuid().equals(edge.toUuid()))
+                    || (!edge.toTemplateId().isBlank() && e.toTemplateId().equals(edge.toTemplateId()));
+            if (same) { relations.set(i, edge); return; }
+        }
+        if (relations.size() < Relations.MAX_EDGES) relations.add(edge);
+    }
+
+    public boolean removeRelation(UUID otherUuid) {
+        return relations.removeIf(e -> e.toUuid().equals(otherUuid.toString()));
+    }
+
+    public void markRelationGone(UUID otherUuid) {
+        for (int i = 0; i < relations.size(); i++) {
+            Relations.Edge e = relations.get(i);
+            if (e.toUuid().equals(otherUuid.toString()) && !e.gone()) {
+                relations.set(i, e.withGone(true));
+            }
+        }
+    }
+
+    /** 聽說一條事實：記 id（上限 16）＋掛到對應關係邊的 knownFacts。 */
+    public void learnFact(String factId, String subjectUuid) {
+        if (!knownFactIds.contains(factId)) {
+            knownFactIds.add(factId);
+            while (knownFactIds.size() > Relations.MAX_KNOWN_FACTS) knownFactIds.remove(0);
+        }
+        for (int i = 0; i < relations.size(); i++) {
+            if (relations.get(i).toUuid().equals(subjectUuid)) {
+                relations.set(i, relations.get(i).withFact(factId));
+            }
+        }
+    }
+
+    public String relationInfo() {
+        if (relations.isEmpty()) return data.name + " 沒有關係邊（自訂 NPC 或模板沒寫關係）";
+        StringBuilder sb = new StringBuilder(data.name + " 的關係（" + relations.size() + " 條）：");
+        for (Relations.Edge e : relations) {
+            sb.append("\n- ").append(e.toName().isBlank() ? e.toTemplateId() : e.toName())
+                    .append(" 好感=").append(e.affinity())
+                    .append(" 類型=").append(e.type())
+                    .append(" 標籤=").append(e.tags())
+                    .append(e.pending() ? " [pending]" : "")
+                    .append(e.gone() ? " [已離開]" : "")
+                    .append(" 已知事實=").append(e.knownFacts().size());
+        }
+        return sb.toString();
+    }
+
+    /** 1.5 社交台詞（打招呼/迴避）：走閒置台詞同一發送路徑（附近 16 格、不廣播）。 */
+    public String sayRelationLine(ServerLevel level, String line) {
+        return sayLine(level, line);
+    }
+    public void setProfessionId(String id, int radius) {
+        professionId = id == null ? "" : id;
+        activityRadius = Math.max(8, Math.min(256, radius));
+    }
+    public Entity employerEntity() {
+        if (employerUuid == null || !(this.level() instanceof ServerLevel sl)) return null;
+        return sl.getEntity(employerUuid);
+    }
+    /** 折扣後價格（好感分段，程式算，AI 不碰）。 */
+    public int hirePrice(UUID playerId) {
+        if (hireDef == null) return 0;
+        boolean affPrice = !(this.level() instanceof ServerLevel sl)
+                || RelationService.rule(sl, "affinityPrice");
+        int base = affPrice ? Economy.adjustedPrice(hireDef.price().count(), getAffinity(playerId))
+                : hireDef.price().count();
+        return Math.max(1, (int) Math.round(base * Traits.hirePriceMult(traits)));
+    }
+    public String hireOfferLine(UUID playerId) {
+        if (!canHire || hireDef == null) return data.name + "：我不接僱傭。";
+        String line = hireLines.getOrDefault("offer", "護衛一趟 {price}，{minutes} 分鐘。先付，路上不加價，提前解僱不退錢。");
+        return data.name + "：" + line.replace("{price}", itemLabel(new EconomyPreset.ItemDef(hireDef.price().item(), hirePrice(playerId))))
+                .replace("{minutes}", String.valueOf(hireDef.durationMinutes()))
+                + "（手拿綠寶石蹲下右鍵付費）";
+    }
+    private String hireLine(String key, String fallback) {
+        String v = hireLines.get(key);
+        return v == null || v.isBlank() ? fallback : v;
+    }
+    /** 付費前檢查（server 六道）：回 null=可付費，否則拒絕台詞。不扣物品。 */
+    public String hireRefusal(UUID playerId, int hiresOfPlayer) {
+        if (!canHire || hireDef == null || !hireDef.valid()) return hireLine("refuse", "不接。");
+        if (isHired() && !employerUuid.equals(playerId)) return hireLine("busy", "我已經有僱主了。");
+        if (isHired() && employerUuid.equals(playerId) && (!hireDef.renewable() || renewalsUsed >= hireDef.maxRenewals()))
+            return "我得休息，改天再談。";
+        if (!isHired() && hiresOfPlayer >= 2) return "你已經僱了兩個人，我就不湊熱鬧了。";
+        if (getAffinity(playerId) < hireDef.minAffinity()) return hireLine("refuse", "不接你的活。");
+        if (getPatience(playerId) * 100 <= patienceMax * hireDef.refuseAtPatiencePercent())
+            return hireLine("refuse", "現在沒力氣接活，改天再說。");
+        if (isSleepPhase()) return "打烊了，明早來。";
+        if (isWeak()) return "我剛回來，身體還沒好，改天再談。";
+        return null;
+    }
+    /** 成立/續約合約（付費已由呼叫端扣完或 grant 免費）。 */
+    public String startContract(UUID playerId, long durationTicks, int paidCount) {
+        if (!(this.level() instanceof ServerLevel sl)) return "現在不行。";
+        long now = sl.getGameTime();
+        boolean renew = isHired() && employerUuid.equals(playerId);
+        employerUuid = playerId;
+        paidUntilGameTime = Math.max(paidUntilGameTime, now) + durationTicks;
+        if (renew) renewalsUsed++; else renewalsUsed = 0;
+        totalPaid += paidCount;
+        expiringWarned = false;
+        employerHitCount = 0;
+        setBehavior(Behavior.FOLLOW, playerId);
+        emotionEvent("hire-start");
+        LOGGER.info("[MyNPC] hire started npc={} employer={} paid={} until={} renew={} renewals={}",
+                data.name, playerId, paidCount, paidUntilGameTime, renew, renewalsUsed);
+        return data.name + "：" + hireLine("accept", "成交。跟緊我，別亂跑。")
+                + "（合約成立：" + data.name + "護衛你約 " + Math.max(1, durationTicks / 1200)
+                + " 分鐘，付 " + paidCount + " 顆綠寶石）";
+    }
+    /** 手拿指定物品蹲下右鍵付費：檢查全過才扣，檢查與扣除同一方法（防競態）。 */
+    public String tryHire(ServerPlayer player, int hiresOfPlayer) {
+        String refusal = hireRefusal(player.getUUID(), hiresOfPlayer);
+        if (refusal != null) {
+            LOGGER.info("[MyNPC] hire refused npc={} player={} reason={}", data.name, player.getGameProfile().getName(), refusal);
+            return data.name + "：" + refusal;
+        }
+        Item priceItem = itemOf(hireDef.price());
+        int price = hirePrice(player.getUUID());
+        ItemStack hand = player.getMainHandItem();
+        if (priceItem == null || !hand.is(priceItem) || hand.getCount() < price) {
+            return hireOfferLine(player.getUUID()) + "（你手上要拿足夠的綠寶石）";
+        }
+        hand.shrink(price);
+        return startContract(player.getUUID(), hireDef.durationMinutes() * 1200L, price);
+    }
+    /** 結清合約：到期好感+3（每日上限防刷）、解僱/死亡不退錢。 */
+    public String endContract(String reason) {
+        if (!isHired()) return "沒有進行中的合約。";
+        UUID employer = employerUuid;
+        employerUuid = null;
+        paidUntilGameTime = -1;
+        renewalsUsed = 0;
+        expiringWarned = false;
+        setBehavior(defaultBehavior(data.profession), null);
+        if ("expire".equals(reason)) {
+            if (dailyCount(employer, "hire") < 1) {
+                bumpDaily(employer, "hire");
+                addAffinity(employer, 3, "hire-complete");
+            }
+            gainGrowthXp(Growth.XP_HIRE_COMPLETE, "hire-complete");
+            pinMemory("第 " + gameDay() + " 天，我護衛玩家一趟，結清了");
+            if (this.level() instanceof ServerLevel sl) {
+                RelationService.recordEvent(sl, "hire", 1, employer, this, 1,
+                        "玩家僱了" + data.name + "護衛一趟，結清了");
+            }
+        }
+        LOGGER.info("[MyNPC] hire ended npc={} employer={} reason={} totalPaid={}", data.name, employer, reason, totalPaid);
+        String line = switch (reason) {
+            case "expire" -> hireLine("expire", "時間到，結清了。");
+            case "dismiss" -> hireLine("dismiss", "行，提前結清。錢不退，這是規矩。");
+            default -> "合約結束。";
+        };
+        return data.name + "：" + line;
+    }
+    public String hireInfo() {
+        if (!canHire || hireDef == null) return data.name + " 不可僱傭（canHire=" + canHire + "）";
+        long now = this.level() instanceof ServerLevel sl ? sl.getGameTime() : 0;
+        return data.name + " 僱傭：價格=" + hireDef.price().count() + " " + hireDef.price().item()
+                + " 時長=" + hireDef.durationMinutes() + "分 combat=" + hireDef.combat()
+                + (isHired() ? " 合約中 employer=" + employerUuid + " 剩餘約" + Math.max(0, (paidUntilGameTime - now) / 1200)
+                        + "分 續約=" + renewalsUsed + "/" + hireDef.maxRenewals() + " 累計付=" + totalPaid
+                        : " 無合約");
+    }
+    /** 合約 tick（每秒）：到期前 1 分鐘提醒、到期結清（時間差結算，區塊卸載回來一次結清）。 */
+    private void contractTick(ServerLevel level) {
+        if (!isHired()) return;
+        long now = level.getGameTime();
+        if (now >= paidUntilGameTime) {
+            UUID employer = employerUuid;
+            String msg = endContract("expire");
+            Entity e = level.getEntity(employer);
+            if (e instanceof ServerPlayer sp) sp.sendSystemMessage(Component.literal(ChatService.sanitize(msg, 300)));
+            return;
+        }
+        if (!expiringWarned && paidUntilGameTime - now <= 1200) {
+            expiringWarned = true;
+            Entity e = level.getEntity(employerUuid);
+            if (e instanceof ServerPlayer sp) {
+                sp.sendSystemMessage(Component.literal("<" + ChatService.sanitize(data.name, 32) + "> "
+                        + ChatService.sanitize(hireLine("expiring", "時間快到了，要續就現在講。"), 200)));
+            }
+            LOGGER.info("[MyNPC] hire expiring soon npc={} employer={}", data.name, employerUuid);
+        }
+    }
+    /** 數某玩家目前僱了幾隻（上限 2，呼叫端掃已載入 NPC）。 */
+    public static int countHires(ServerLevel level, UUID playerId) {
+        int n = 0;
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof CustomNpc npc && npc.isHired() && playerId.equals(npc.employerUuid)) n++;
+        }
+        return n;
+    }
+
+    // ---- 交付任務 ----
+    private EconomyPreset.QuestDef questById(String questId) {
+        for (EconomyPreset.QuestDef q : questPool) if (q.id().equals(questId)) return q;
+        return null;
+    }
+
+    /** 任務鏈解鎖：無前置，或前置已完成（completedQuests 有紀錄）。 */
+    public boolean questUnlocked(UUID playerId, EconomyPreset.QuestDef q) {
+        return !q.hasRequires() || completedQuests.containsKey(playerId + "|" + q.requiresQuestId());
+    }
+    public boolean questCompleted(UUID playerId, String questId) {
+        return completedQuests.containsKey(playerId + "|" + questId);
+    }
+
+    public String questStatus(UUID playerId) {
+        if (!hasQuests()) return data.name + " 沒有委託（模板沒寫 questPool）";
+        ActiveQuest active = activeQuests.get(playerId);
+        if (active != null) {
+            EconomyPreset.QuestDef q = questById(active.questId());
+            if (q != null) {
+                return "進行中委託「" + q.title() + "」：帶來 " + itemLabel(q.need())
+                        + "，獎勵 " + itemLabel(q.reward()) + "＋好感 " + q.affinity()
+                        + "。帶齊後打 /mynpc quest " + data.name + " turnin，或對話說「帶來了」";
+            }
+        }
+        StringBuilder sb = new StringBuilder(data.name + " 的委託池：");
+        for (EconomyPreset.QuestDef q : questPool) {
+            long ready = questCooldowns.getOrDefault(playerId + "|" + q.id(), -1L);
+            String state;
+            if (!questUnlocked(playerId, q)) {
+                EconomyPreset.QuestDef pre = questById(q.requiresQuestId());
+                state = "（未解鎖，先完成「" + (pre == null ? q.requiresQuestId() : pre.title()) + "」）";
+            } else if (ready > gameDay()) {
+                state = "（冷卻中，還剩 " + (ready - gameDay()) + " 天）";
+            } else {
+                state = questCompleted(playerId, q.id()) ? "（已完成過，可再接）" : "（可接）";
+            }
+            sb.append("\n- 「").append(q.title()).append("」帶來 ").append(itemLabel(q.need()))
+                    .append(" → ").append(itemLabel(q.reward())).append("＋好感 ").append(q.affinity())
+                    .append(q.hasNext() ? "（任務鏈，後續還有）" : "")
+                    .append(state);
+        }
+        return sb.toString();
+    }
+
+    /** 審查第 1 項：任務操作距離 ≤8 格＋同維度（主控台模擬 player=null 跳過）。 */
+    public String questDistanceRefusal(ServerPlayer player) {
+        if (player == null) return null;
+        if (player.level() != this.level() || this.distanceToSqr(player) > 64.0D) {
+            LOGGER.info("[MyNPC] quest refused (distance) npc={} player={}", data.name, player.getGameProfile().getName());
+            return data.name + "：走近一點再說，我聽不到。";
+        }
+        return null;
+    }
+
+    /** 接任務：冷卻已過的輪替挑（不永遠第一筆）；好感 ≤-30 拒絕；一人同時一筆。 */
+    public String acceptQuest(UUID playerId) {
+        if (!hasQuests()) return data.name + "：我現在沒什麼要幫忙的。";
+        if (Economy.refusesQuest(getAffinity(playerId))) {
+            LOGGER.info("[MyNPC] quest refused (affinity) npc={} affinity={}",
+                    data.name, getAffinity(playerId));
+            return data.name + "：不想託你。";
+        }
+        if (activeQuests.containsKey(playerId)) {
+            return "你已經有進行中的委託了，先做完或取消（/mynpc quest " + data.name + " cancel）";
+        }
+        java.util.List<EconomyPreset.QuestDef> available = new java.util.ArrayList<>();
+        for (EconomyPreset.QuestDef q : questPool) {
+            long ready = questCooldowns.getOrDefault(playerId + "|" + q.id(), -1L);
+            if (ready <= gameDay() && questUnlocked(playerId, q)) available.add(q);
+        }
+        if (!available.isEmpty()) {
+            EconomyPreset.QuestDef q = available.get((int) Math.floorMod(gameDay() + dailyCount(playerId, "questAccept"), available.size()));
+            bumpDaily(playerId, "questAccept");
+            activeQuests.put(playerId, new ActiveQuest(q.id(), gameDay()));
+            LOGGER.info("[MyNPC] quest accepted npc={} quest={} player={} day={}",
+                    data.name, q.id(), playerId, gameDay());
+            return data.name + "：「" + q.title() + "」——幫我帶來 " + itemLabel(q.need())
+                    + "，獎勵 " + itemLabel(q.reward()) + "。帶齊回來找我。";
+        }
+        return data.name + "：最近沒什麼缺的，過幾天再問。";
+    }
+
+    public String cancelQuest(UUID playerId) {
+        ActiveQuest removed = activeQuests.remove(playerId);
+        if (removed == null) return "你沒有進行中的委託。";
+        addAffinity(playerId, -2, "quest-cancel");
+        LOGGER.info("[MyNPC] quest cancelled npc={} quest={} player={}",
+                data.name, removed.questId(), playerId);
+        return data.name + "：……算了，我自己想辦法。（好感 -2）";
+    }
+
+    /**
+     * 交任務（真玩家）：Server 驗背包、扣物品、發獎勵、加好感、寫冷卻、釘選記憶。
+     * 物品只認 id 不認附魔名稱（設計簡化）。
+     */
+    public String turnInQuest(ServerPlayer player) {
+        ActiveQuest active = activeQuests.get(player.getUUID());
+        if (active == null) return "你沒有進行中的委託，先打 /mynpc quest " + data.name + " accept";
+        EconomyPreset.QuestDef q = questById(active.questId());
+        if (q == null) { activeQuests.remove(player.getUUID()); return "委託資料不見了，已取消。"; }
+        Item needItem = itemOf(q.need());
+        if (needItem == null || itemOf(q.reward()) == null) return "委託物品不存在，請管理員檢查模板。（不扣你的物品）";
+        int have = 0;
+        for (ItemStack stack : player.getInventory().items) {
+            if (stack.is(needItem)) have += stack.getCount();
+        }
+        if (player.getOffhandItem().is(needItem)) have += player.getOffhandItem().getCount();
+        if (have < q.need().count()) {
+            return data.name + "：還不夠，要 " + itemLabel(q.need()) + "，你只有 " + have + " 個。";
+        }
+        int remaining = q.need().count();
+        if (player.getOffhandItem().is(needItem) && remaining > 0) {
+            int take = Math.min(remaining, player.getOffhandItem().getCount());
+            player.getOffhandItem().shrink(take);
+            remaining -= take;
+        }
+        for (ItemStack stack : player.getInventory().items) {
+            if (remaining <= 0) break;
+            if (stack.is(needItem)) {
+                int take = Math.min(remaining, stack.getCount());
+                stack.shrink(take);
+                remaining -= take;
+            }
+        }
+        ItemStack reward = stackOf(q.reward());
+        if (!reward.isEmpty() && !player.getInventory().add(reward)) player.drop(reward, false);
+        return finishQuest(player.getUUID(), q, true);
+    }
+
+    /** 交任務（主控台模擬驗證）：同狀態機，跳過背包扣發（無真玩家時測管線）。 */
+    public String turnInQuestSimulated(UUID playerId) {
+        ActiveQuest active = activeQuests.get(playerId);
+        if (active == null) return "沒有進行中的委託（模擬）";
+        EconomyPreset.QuestDef q = questById(active.questId());
+        if (q == null) { activeQuests.remove(playerId); return "委託資料不見了（模擬）"; }
+        return finishQuest(playerId, q, false);
+    }
+
+    private String finishQuest(UUID playerId, EconomyPreset.QuestDef q, boolean realInventory) {
+        activeQuests.remove(playerId);
+        completedQuests.put(playerId + "|" + q.id(), gameDay());
+        questCooldowns.put(playerId + "|" + q.id(), gameDay() + Math.max(1, q.cooldownDays()));
+        int gainToday = dailyCount(playerId, "questAffinity");
+        int gain = Math.max(0, Math.min(q.affinity(), 10 - gainToday));
+        for (int i = 0; i < gain; i++) bumpDaily(playerId, "questAffinity");
+        int after = addAffinity(playerId, gain, "quest:" + q.id());
+        gainGrowthXp(Growth.XP_QUEST, "quest:" + q.id());
+        emotionEvent("quest-complete");
+        pinMemory("第 " + gameDay() + " 天，玩家幫我完成「" + q.title() + "」，帶來 "
+                + itemLabel(q.need()) + "，我很感謝");
+        LOGGER.info("[MyNPC] quest completed npc={} quest={} player={} affinity={} realInventory={}",
+                data.name, q.id(), playerId, after, realInventory);
+        // 1.5 八卦：任務完成是程式事件，寫結構化事實（聊天吹牛不算，防投毒）
+        if (this.level() instanceof ServerLevel sl) {
+            RelationService.recordEvent(sl, "quest", 1, playerId, this, 2,
+                    "玩家幫" + data.name + "完成了委託「" + q.title() + "」");
+        }
+        String msg = data.name + "：太好了，謝謝你！這是說好的 " + itemLabel(q.reward())
+                + "。（好感 +" + gain + "，現在 " + after + "）";
+        // 任務鏈：有下一段就自動接上（不吃冷卻，玩家不用再問一次）
+        if (q.hasNext()) {
+            EconomyPreset.QuestDef next = questById(q.nextQuestId());
+            if (next != null) {
+                activeQuests.put(playerId, new ActiveQuest(next.id(), gameDay()));
+                LOGGER.info("[MyNPC] quest chain advanced npc={} from={} to={} player={}",
+                        data.name, q.id(), next.id(), playerId);
+                msg += "\n" + data.name + "：對了，還有一件事——「" + next.title()
+                        + "」，幫我帶來 " + itemLabel(next.need()) + "，獎勵 "
+                        + itemLabel(next.reward()) + "。";
+            } else {
+                LOGGER.warn("[MyNPC] quest chain next missing npc={} quest={} next={}",
+                        data.name, q.id(), q.nextQuestId());
+            }
+        }
+        return msg;
+    }
+
+    public void setNpcName(String name) {
+        applyData(new NpcData(data.id, name, data.profession, data.personaPrompt,
+                data.worldId, data.skinId, data.formatVersion, data.idleLines));
+    }
+
+    /** 1.0 編輯：改人設（寫回 NBT 由 addAdditionalSaveData 統一處理）。 */
+    public void setPersona(String persona) {
+        applyData(new NpcData(data.id, data.name, data.profession,
+                persona == null ? "" : persona, data.worldId, data.skinId,
+                data.formatVersion, data.idleLines));
+    }
+
+    /** 1.0 編輯：改外觀（SynchedEntityData 同步 client）。 */
+    public void setSkinId(int skinId) {
+        applyData(new NpcData(data.id, data.name, data.profession, data.personaPrompt,
+                data.worldId, skinId, data.formatVersion, data.idleLines));
+    }
+
+    /** 1.0 編輯：改職業，行為跟著換成新職業預設、水域成本重算。 */
+    public void setProfession(String profession) {
+        String prof = profession == null ? "" : profession.strip();
+        applyData(new NpcData(data.id, data.name, prof, data.personaPrompt,
+                data.worldId, data.skinId, data.formatVersion, data.idleLines));
+        if (!"雇傭兵".equals(prof)) {
+            this.setPathfindingMalus(PathType.WATER, 8.0F);
+            this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
+        }
+        setBehavior(defaultBehavior(prof), null);
+    }
+
+    public void setWorldId(String worldId) {
+        applyData(new NpcData(data.id, data.name, data.profession, data.personaPrompt,
+                worldId == null ? "" : worldId, data.skinId, data.formatVersion, data.idleLines));
+    }
+
+    /** 套用角色資料；第一次套用（生成時）依職業給預設行為、家點=生成位置。 */
+    public void applyData(NpcData newData) {
+        this.data = newData;
+        this.entityData.set(NPC_NAME, data.name);
+        this.entityData.set(SKIN_ID, data.skinId);
+        if (!data.name.isEmpty()) {
+            this.setCustomName(Component.literal(data.name));
+            this.setCustomNameVisible(true);
+        }
+        applyWaterMalus();
+        if (behavior == null) {
+            behavior = defaultBehavior(data.profession);
+            if (homePos == null) homePos = this.blockPosition();
+            if (!this.level().isClientSide && !data.name.isBlank()) {
+                LOGGER.info("[MyNPC] behavior default npc={} profession={} behavior={} home={} waterMalus={}",
+                        data.name, data.profession, behavior, homePos.toShortString(), getWaterMalus());
+            }
+        }
+    }
+
+    /** 職業預設行為：守衛巡邏、商人守攤、雇傭兵待命、旅人遊走、村民作息。 */
+    public static Behavior defaultBehavior(String profession) {
+        return switch (profession == null ? "" : profession) {
+            case "守衛" -> Behavior.PATROL;
+            case "商人" -> Behavior.HOME;
+            case "雇傭兵" -> Behavior.STAY;
+            case "神秘旅人" -> Behavior.WANDER;
+            case "村民" -> Behavior.SCHEDULE;
+            default -> Behavior.STAY;
+        };
+    }
+
+    /** 設定行為（白名單驗證在呼叫端；這裡只接受 enum）。STAY 把目前位置定為守崗點。 */
+    public void setBehavior(Behavior newBehavior, UUID target) {
+        if (newBehavior == null) return;
+        this.behavior = newBehavior;
+        this.followTarget = newBehavior == Behavior.FOLLOW ? target : null;
+        if (newBehavior == Behavior.STAY) homePos = this.blockPosition();
+        if (homePos == null) homePos = this.blockPosition();
+        this.getNavigation().stop();
+        this.decisionCooldown = 0;
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] behavior set npc={} behavior={} home={} followTarget={}",
+                    data.name, behavior, homePos.toShortString(), followTarget);
+        }
+    }
+
+    public void setFollowTarget(UUID playerId) {
+        if (playerId == null) setBehavior(Behavior.STAY, null);
+        else setBehavior(Behavior.FOLLOW, playerId);
+    }
+
+    public String getMemorySummary() { return memorySummary; }
+    public String getMemoryHistoryJson() { return memoryHistoryJson; }
+
+    public void setMemory(String summary, String historyJson) {
+        this.memorySummary = summary == null ? "" : summary;
+        this.memoryHistoryJson = historyJson == null ? "" : historyJson;
+    }
+
+    public void beginConversation(UUID playerId) {
+        this.conversingWith = playerId;
+        this.conversationDeadlineTick = this.level().getGameTime() + 600L; // talkingLock 30 秒，每句話刷新，逾時/走遠雙重釋放
+        this.getNavigation().stop();
+    }
+
+    public void endConversation(UUID playerId) {
+        if (playerId != null && playerId.equals(this.conversingWith)) {
+            this.conversingWith = null;
+            LOGGER.info("[MyNPC] conversation ended npc={} behavior={}", data.name, getBehavior());
+        }
+    }
+
+    public boolean isConversing() { return conversingWith != null; }
+
+    @Override
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        // 1.6.1 只認主手：雙手各觸發一次會讓交易/對話介面閃現消失
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (!this.level().isClientSide && player instanceof ServerPlayer serverPlayer) {
+            // 7d 僱傭付費：手拿綠寶石＋蹲下右鍵（防誤觸：沒拿不扣）；OP 空手蹲下仍開編輯。
+            if (player.isShiftKeyDown() && canHire && hireDef != null
+                    && player.getMainHandItem().is(itemOf(hireDef.price()) == null ? Items.AIR : itemOf(hireDef.price()))) {
+                String msg = tryHire(serverPlayer, countHires((ServerLevel) this.level(), serverPlayer.getUUID()));
+                ChatService.startConversation(serverPlayer, this);
+                ChatService.replyPrivate(serverPlayer, this, ChatService.sanitize(msg, 300));
+                return InteractionResult.SUCCESS;
+            }
+            // 1.8.1 成書傳記憶：手持成書（不蹲下）右鍵 = 讀給他聽，寫進釘選記憶。
+            if (!player.isShiftKeyDown()
+                    && com.example.mynpc.platform.book.MemoryBookService
+                            .isReadableBook(player.getMainHandItem())) {
+                String msg = com.example.mynpc.platform.book.MemoryBookService
+                        .readBookToNpc(serverPlayer, this, player.getMainHandItem());
+                ChatService.startConversation(serverPlayer, this);
+                ChatService.replyPrivate(serverPlayer, this, ChatService.sanitize(msg, 300));
+                return InteractionResult.SUCCESS;
+            }
+            // 玩家給裝備：蹲下＋手持武器/盔甲/盾右鍵 = 換裝（舊裝備還玩家）。
+            // 空手或拿其他東西蹲下右鍵仍是編輯介面，不衝突。
+            if (player.isShiftKeyDown()
+                    && (equipmentSlotFor(player.getMainHandItem()) != null
+                        || isRangedWeapon(player.getMainHandItem()))) {
+                String msg = giveEquipment(serverPlayer);
+                if (!msg.isBlank()) {
+                    serverPlayer.sendSystemMessage(Component.literal(ChatService.sanitize(msg, 300)));
+                }
+                return InteractionResult.SUCCESS;
+            }
+            // 1.0 編輯：Shift+右鍵開編輯介面（需 OP 2）；一般右鍵聊天。
+            if (player.isShiftKeyDown()) {
+                if (serverPlayer.hasPermissions(2)) {
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(serverPlayer,
+                            new com.example.mynpc.platform.network.OpenEditGuiPayload(
+                                    this.getUUID().toString(), data.name, data.personaPrompt, data.skinId,
+                                    com.example.mynpc.platform.spawn.AdvancedOptions.toJson(this),
+                                    com.example.mynpc.platform.chat.ChatService.canUseAiEnrich()));
+                } else {
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "編輯 NPC 需要 OP 權限（單人模式請開作弊）"));
+                }
+                return InteractionResult.SUCCESS;
+            }
+            // 1.6.1 右鍵一律開對話 GUI；商人在 GUI 內按「交易」開交易介面，避免衝突閃退。
+            // D1：睡覺中右鍵先警告、再右鍵吵醒、同晚第二次拒絕（設計 3.3）。
+            String wakeLine = wakeCheck(serverPlayer.getUUID());
+            if (wakeLine != null) {
+                ChatService.startConversation(serverPlayer, this);
+                ChatService.replyPrivate(serverPlayer, this,
+                        "<" + ChatService.sanitize(data.name, 32) + "> "
+                                + ChatService.sanitize(wakeLine, 200));
+                return InteractionResult.SUCCESS;
+            }
+            ChatService.startConversation(serverPlayer, this);
+            return InteractionResult.SUCCESS;
+        }
+        return super.mobInteract(player, hand);
+    }
+
+    /** D1：被攻擊扣耐心 30、情緒轉害怕（設計 1.2）；睡著被打自動醒。 */
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        // 法則：可死亡關閉=NPC 無敵（虛空等穿透無敵的傷害除外）
+        if (!this.level().isClientSide && amount > 0 && this.level() instanceof ServerLevel sl
+                && !RelationService.rule(sl, "canDie")
+                && !source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return false;
+        }
+        // 7d 誤傷寬容：僱主誤傷免傷，3 秒內連打 3 下才算蓄意（解約+好感-15）
+        if (!this.level().isClientSide && amount > 0 && isHired()
+                && source.getEntity() instanceof Player attacker
+                && attacker.getUUID().equals(employerUuid)) {
+            long now = this.level().getGameTime();
+            if (now - employerHitWindowTick > 60) { employerHitWindowTick = now; employerHitCount = 0; }
+            employerHitCount++;
+            if (employerHitCount < 3) {
+                LOGGER.info("[MyNPC] hire friendly fire tolerated npc={} hits={}", data.name, employerHitCount);
+                return false;
+            }
+            endContract("attacked");
+            addAffinity(attacker.getUUID(), -15, "hurt-employer");
+            pinMemory("曾被僱主攻擊，合約解除");
+        }
+        boolean hurt = super.hurt(source, amount);
+        if (hurt && !this.level().isClientSide && amount > 0) {
+            if (this.isSleeping()) this.stopSleeping();
+            awakenedUntilTick = this.level().getGameTime() + 6000;
+            UUID attackerId = source.getEntity() instanceof Player pl ? pl.getUUID() : null;
+            drainPatience(attackerId, Depth.COST_HURT, "hurt");
+            emotionEvent("hurt");
+            if (source.getEntity() instanceof Player attacker && !attacker.getUUID().equals(employerUuid)) {
+                addAffinity(attacker.getUUID(), Traits.attackAffinityPenalty(traits), "hurt");
+                pinMemory("曾被玩家攻擊，心裡有疙瘩");
+                // 1.5 八卦：攻擊是大事，熱度高（同玩家同天只傳一條，防刷在事實表）
+                if (this.level() instanceof ServerLevel sl) {
+                    RelationService.recordEvent(sl, "attack", -1, attacker.getUUID(), this, 3,
+                            "玩家攻擊了" + data.name);
+                }
+            }
+        }
+        return hurt;
+    }
+
+    @Override
+    public void die(DamageSource cause) {
+        if (!this.level().isClientSide && isHired()) {
+            UUID employer = employerUuid;
+            endContract("death");
+            if (this.level() instanceof ServerLevel sl && sl.getEntity(employer) instanceof ServerPlayer sp) {
+                sp.sendSystemMessage(Component.literal("（" + data.name + " 死了，合約解除，錢不退）"));
+            }
+        }
+        // 1.5 關係網：死亡是全村大事，事實＋名冊/關係邊標 gone（邊保留不刪）
+        if (!this.level().isClientSide && this.level() instanceof ServerLevel sl) {
+            UUID killer = cause.getEntity() instanceof Player pl ? pl.getUUID() : new UUID(0, 0);
+            RelationService.recordEvent(sl, "death", -1, killer, this, 3,
+                    data.name + "死了");
+            com.example.mynpc.platform.revive.ReviveService.onDeath(sl, this, cause);
+            RelationService.onNpcGone(sl, this);
+        }
+        // 審查第 4 項：死亡關交易介面清鎖
+        if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
+        setTradingPlayer(null);
+        super.die(cause);
+    }
+
+    /** H2：外部移除（/kill、discard 等非死亡路徑）也要標 gone；卸載/換維度不算。 */
+    @Override
+    public void remove(RemovalReason reason) {
+        if (!this.level().isClientSide && this.level() instanceof ServerLevel sl
+                && (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)) {
+            RelationService.onNpcGone(sl, this);
+            ChatService.onNpcRemoved(this);
+            LOGGER.info("[MyNPC] npc removed externally npc={} reason={} registry=gone", data.name, reason);
+        }
+        super.remove(reason);
+    }
+
+    @Override
+    public boolean doHurtTarget(Entity target) {
+        boolean wasAlive = target instanceof LivingEntity le0 && le0.isAlive();
+        boolean hit = super.doHurtTarget(target);
+        if (hit && wasAlive && target instanceof Monster
+                && target instanceof LivingEntity le1 && !le1.isAlive()) {
+            gainGrowthXp(Growth.XP_KILL_MONSTER, "kill-monster");
+        }
+        if (hit && !this.level().isClientSide) {
+            LOGGER.info("[MyNPC] npc attack npc={} target={} targetHp={}",
+                    data.name, target.getName().getString(),
+                    target instanceof LivingEntity le ? le.getHealth() : -1);
+        }
+        return hit;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level().isClientSide || !(this.level() instanceof ServerLevel serverLevel)) return;
+        // 1.6.1 對話停步：停下、看著玩家；逾時/玩家離開/走太遠自動結束恢復
+        if (conversingWith != null && this.getTarget() == null) {
+            Entity talker = serverLevel.getEntity(conversingWith);
+            if (talker == null || !talker.isAlive()
+                    || this.level().getGameTime() > conversationDeadlineTick
+                    || this.distanceToSqr(talker) > 144.0D) {
+                if (talker instanceof ServerPlayer sp) ChatService.stopConversation(sp);
+                else conversingWith = null;
+            } else {
+                this.getNavigation().stop();
+                this.getLookControl().setLookAt(talker, 30.0F, 30.0F);
+            }
+        }
+        LivingEntity combat = this.getTarget();
+        if (combat != null && "守衛".equals(data.profession) && homePos != null
+                && combat.distanceToSqr(Vec3.atCenterOf(homePos)) > 20.0D * 20.0D) {
+            this.setTarget(null);
+            combat = null;
+        }
+        if (combat == null && --decisionCooldown <= 0) {
+            decisionCooldown = 10;
+            acquireTarget(serverLevel);
+        }
+        waterFearTick(serverLevel);
+        fireFearTick(serverLevel);
+        maybeIdleLine(serverLevel);
+        depthTick(serverLevel);
+        // 1.5 總名冊同步（每 5 秒錯開）＋社交互動檢查（每秒錯開，零 API）
+        long gt = serverLevel.getGameTime();
+        int offset = Math.floorMod(this.getUUID().hashCode(), 100);
+        if (gt % 100 == offset) RelationService.syncRegistry(serverLevel, this);
+        if (gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
+        if (serverLevel.getGameTime() % 20 == 0) contractTick(serverLevel);
+        // 審查第 4/6 項：交易中狀態變化關介面（死亡/打烊/好感拒絕/走遠/玩家已關介面清鎖）
+        if (tradingPlayer != null) {
+            // 開介面後 1 秒寬限：封包/選單同步未完成時 menuGone 不誤關（閃退主因之一）
+            boolean menuGone = serverLevel.getGameTime() - tradeOpenedTick > 20
+                    && tradingPlayer instanceof ServerPlayer sp2
+                    && !(sp2.containerMenu instanceof net.minecraft.world.inventory.MerchantMenu);
+            if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade || isPriest()
+                    || Economy.refusesTrade(getAffinity(tradingPlayer.getUUID()))
+                    || tradingPlayer.isRemoved() || this.distanceToSqr(tradingPlayer) > 144.0D || menuGone) {
+                if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
+                setTradingPlayer(null);
+                currentOffers = null;
+                offerStates.clear();
+                LOGGER.info("[MyNPC] trade closed (state) npc={} menuGone={}", data.name, menuGone);
+            }
+        }
+    }
+
+    /** 主動索敵：守衛掃崗哨 16 格、跟隨中掃自己 12 格內的敵對生物（原生 MeleeAttackGoal 負責追打）。 */
+    private void acquireTarget(ServerLevel level) {
+        boolean guard = "守衛".equals(data.profession) && homePos != null;
+        if (!guard && behavior != Behavior.FOLLOW) return;
+        if (isHired() && (hireDef == null || !hireDef.combat())) return;
+        Monster nearest = null;
+        double best = Double.MAX_VALUE;
+        for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(isHired() ? 24.0D : 16.0D))) {
+            if (!m.isAlive() || !shouldAttack(m)) continue;
+            double d = this.distanceToSqr(m);
+            if (d < best) { best = d; nearest = m; }
+        }
+        if (nearest != null) {
+            this.setTarget(nearest);
+            LOGGER.info("[MyNPC] npc target acquired npc={} target={} dist={}",
+                    data.name, nearest.getName().getString(), Math.sqrt(best));
+        }
+    }
+
+    /** 行為 Goal：每 0.5 秒依行為狀態下移動令；有戰鬥目標時讓給 MeleeAttackGoal。 */
+    private class BehaviorGoal extends Goal {
+        private int cooldown = 0;
+        BehaviorGoal() {
+            this.setFlags(java.util.EnumSet.of(Goal.Flag.MOVE));
+        }
+        @Override public boolean canUse() {
+            return !CustomNpc.this.level().isClientSide
+                    && CustomNpc.this.getTarget() == null
+                    && !CustomNpc.this.isConversing()
+                    && CustomNpc.this.tradingPlayer == null
+                    && getBehavior() != Behavior.NONE;
+        }
+        @Override public boolean canContinueToUse() { return canUse(); }
+        @Override public void tick() {
+            if (--cooldown <= 0) {
+                cooldown = 10;
+                if (CustomNpc.this.level() instanceof ServerLevel sl) runBehavior(sl);
+            }
+        }
+    }
+
+    private void runBehavior(ServerLevel level) {
+        Behavior b = getBehavior();
+        // D1 作息覆蓋層（設計 3.1）：跟隨/戰鬥優先於作息，其餘到點切換。
+        if (b != Behavior.FOLLOW && this.getTarget() == null) {
+            Depth.Phase phase = currentPhase();
+            if (phase == Depth.Phase.SLEEP) {
+                if (scheduleTimeout(level, phase)) return;
+                sleepBehavior(level);
+                return;
+            }
+            if (phase == Depth.Phase.REST) {
+                if (this.isSleeping()) this.stopSleeping();
+                if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 36.0D) {
+                    if (scheduleTimeout(level, phase)) return;
+                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                            homePos.getZ() + 0.5D, 1.0D);
+                    return;
+                }
+                scheduleMoveSinceTick = -1;
+                strollNear(homePos, 6);
+                return;
+            }
+            if (this.isSleeping()) this.stopSleeping();
+        }
+        if (b == Behavior.SCHEDULE) {
+            long dayTime = level.getDayTime() % 24000L;
+            boolean night = dayTime >= 12000L;
+            if (night || level.isThundering()) {
+                b = Behavior.HOME;
+            } else {
+                strollNear(homePos, 12);
+                return;
+            }
+        }
+        switch (b) {
+            case FOLLOW -> {
+                Entity target = followTarget == null ? null : level.getEntity(followTarget);
+                if (target == null) {
+                    // 跨維度/下線：原地待命，計時照走（合約到期照結清）
+                    this.getNavigation().stop();
+                } else {
+                    double dist = this.distanceTo(target);
+                    int keep = isHired() && hireDef != null ? hireDef.followDistance() : 3;
+                    // 距離傳送照狼：>16 格傳送到僱主身邊（不傳進水裡，保人設）
+                    if (isHired() && hireDef != null && hireDef.teleportCatchUp() && dist > 16.0D
+                            && !target.isInWater()) {
+                        this.teleportTo(target.getX() + 1.0D, target.getY(), target.getZ() + 1.0D);
+                        LOGGER.info("[MyNPC] hire teleport catchup npc={} dist={}", data.name, (int) dist);
+                    } else if (dist > keep) {
+                        this.getNavigation().moveTo(target, dist > 10 ? 1.3D : 1.0D);
+                    } else {
+                        this.getNavigation().stop();
+                    }
+                }
+            }
+            case STAY, HOME -> {
+                if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 4.0D) {
+                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                            homePos.getZ() + 0.5D, 1.0D);
+                } else {
+                    this.getNavigation().stop();
+                }
+            }
+            case PATROL -> strollNear(homePos, 8);
+            case WANDER -> strollNear(this.blockPosition(), 24);
+            default -> { }
+        }
+    }
+
+    /**
+     * 作息尋路逾時保底（組長調整 4）：往家走超過 12 秒還沒到，
+     * 沒玩家在 32 格內看著就傳送就位，有人看就原地休息不硬走。
+     * 回傳 true 表示本輪不用再下移動令。
+     */
+    private boolean scheduleTimeout(ServerLevel level, Depth.Phase phase) {
+        if (homePos == null || this.distanceToSqr(Vec3.atCenterOf(homePos)) <= 9.0D) {
+            scheduleMoveSinceTick = -1;
+            scheduleGaveUpPhase = null;
+            return false;
+        }
+        if (scheduleGaveUpPhase == phase) {
+            this.getNavigation().stop();
+            return true;
+        }
+        long now = level.getGameTime();
+        if (scheduleMoveSinceTick < 0) {
+            scheduleMoveSinceTick = now;
+            return false;
+        }
+        if (now - scheduleMoveSinceTick < 240) return false;
+        scheduleMoveSinceTick = -1;
+        if (level.getNearestPlayer(this, 32.0D) == null) {
+            this.teleportTo(homePos.getX() + 0.5D, homePos.getY(), homePos.getZ() + 0.5D);
+            LOGGER.info("[MyNPC] schedule teleport home npc={} phase={}", data.name, phase);
+        } else {
+            scheduleGaveUpPhase = phase;
+            this.getNavigation().stop();
+            LOGGER.info("[MyNPC] schedule path timeout, rest in place npc={} phase={}", data.name, phase);
+            return true;
+        }
+        return false;
+    }
+
+    /** 睡覺：回家，附近有空床就躺、沒有就站定休息（設計 3.2 三步保底不卡）。 */
+    private void sleepBehavior(ServerLevel level) {
+        if (this.isSleeping()) return;
+        if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
+            this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    homePos.getZ() + 0.5D, 1.0D);
+            return;
+        }
+        this.getNavigation().stop();
+        BlockPos bed = findBed(level);
+        if (bed != null) {
+            this.startSleeping(bed);
+            LOGGER.info("[MyNPC] sleeping npc={} bed={}", data.name, bed.toShortString());
+        }
+    }
+
+    private BlockPos findBed(ServerLevel level) {
+        BlockPos center = this.blockPosition();
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-4, -1, -4), center.offset(4, 1, 4))) {
+            BlockState state = level.getBlockState(pos);
+            if (state.is(BlockTags.BEDS) && !state.getValue(BedBlock.OCCUPIED)) {
+                return pos.immutable();
+            }
+        }
+        return null;
+    }
+
+    private void strollNear(BlockPos center, int radius) {
+        if (center == null || !this.getNavigation().isDone()) return;
+        if (this.random.nextInt(3) == 0) return;
+        BlockPos target = center.offset(
+                this.random.nextInt(radius * 2 + 1) - radius, 0,
+                this.random.nextInt(radius * 2 + 1) - radius);
+        this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
+    }
+
+
+    /** 怕水判定：弱點 water>=2，或凱模板（舊存檔沒 WeaknessWater 時保底）。 */
+    public boolean fearsWater() {
+        // 只認弱點等級：成長克服到 1 級以下就真的不怕了（凱模板舊存檔在載入時補 WeaknessWater=3）
+        return weaknessWater >= 2;
+    }
+
+    private void applyWaterMalus() {
+        if (fearsWater()) {
+            this.setPathfindingMalus(PathType.WATER, 100.0F);
+            this.setPathfindingMalus(PathType.WATER_BORDER, 50.0F);
+        } else if (getWaterMalus() >= 50.0F) {
+            // 編輯取消怕水時解除封鎖（凱模板保底 fearsWater 恆真，不受影響）
+            this.setPathfindingMalus(PathType.WATER, 8.0F);
+            this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
+        }
+    }
+
+    public int getWeaknessFire() { return weaknessFire; }
+    public boolean fearsFire() { return weaknessFire >= 2; }
+
+    /** 有效弱點多選字串（等級>=2）：water,fire,thunder,dark 子集，編輯預填用。 */
+    public String weaknessString() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (fearsWater()) out.add("water");
+        if (fearsFire()) out.add("fire");
+        if (weaknessThunder >= 2) out.add("thunder");
+        if (weaknessDark >= 2) out.add("dark");
+        return String.join(",", out);
+    }
+
+    /** GUI 多選套用：選中=3 級、未選=0。只在封包有帶 weaknesses 欄位時呼叫。 */
+    public void setWeaknesses(String csv) {
+        java.util.Set<String> sel = new java.util.HashSet<>();
+        if (csv != null) for (String t : csv.split(",")) sel.add(t.strip().toLowerCase());
+        weaknessWater = sel.contains("water") ? 3 : 0;
+        weaknessFire = sel.contains("fire") ? 3 : 0;
+        weaknessThunder = sel.contains("thunder") ? 3 : 0;
+        weaknessDark = sel.contains("dark") ? 3 : 0;
+        applyWaterMalus();
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] weaknesses set npc={} water={} fire={} thunder={} dark={}",
+                    data.name, weaknessWater, weaknessFire, weaknessThunder, weaknessDark);
+        }
+    }
+
+    /**
+     * 怕火可見表現：附近有火/岩漿/營火/岩漿塊或著火實體（或自己著火）時
+     * 害怕情緒＋往遠離方向移動。比照怕水：每 10 tick 錯開掃描（不每 tick 掃），
+     * 半徑依等級（2級=4格、3級=5格、4級=6格）；戰鬥/睡覺/對話中不打斷移動。
+     */
+    private void fireFearTick(ServerLevel level) {
+        if (!fearsFire() || this.getTarget() != null || this.isSleeping()) return;
+        long now = level.getGameTime();
+        if (now % 10 != Math.floorMod(this.getUUID().hashCode(), 10)) return;
+        int radius = 2 + Math.min(4, weaknessFire);
+        BlockPos center = this.blockPosition();
+        Vec3 nearest = null;
+        double best = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.betweenClosed(
+                center.offset(-radius, -1, -radius), center.offset(radius, 2, radius))) {
+            BlockState state = level.getBlockState(pos);
+            boolean hot = state.is(net.minecraft.world.level.block.Blocks.FIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE)
+                    || state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
+                    || level.getFluidState(pos).is(net.minecraft.tags.FluidTags.LAVA);
+            if (!hot) continue;
+            double d = this.distanceToSqr(Vec3.atCenterOf(pos));
+            if (d < best) { best = d; nearest = Vec3.atCenterOf(pos); }
+        }
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class,
+                this.getBoundingBox().inflate(radius),
+                e -> e != this && e.isOnFire() && e.isAlive())) {
+            double d = this.distanceToSqr(e);
+            if (d < best) { best = d; nearest = e.position(); }
+        }
+        boolean selfBurning = this.isOnFire();
+        if (nearest == null && !selfBurning) return;
+        double dist = selfBurning ? 0.0D : Math.sqrt(best);
+        if (dist > radius) return;
+        setEmotion(Depth.Emotion.SCARED,
+                dist <= 2.5D ? 3 : Math.min(3, weaknessFire), "fire-near");
+        if (nearest != null) this.getLookControl().setLookAt(nearest);
+        if (!isConversing() && nearest != null && now >= nextFireFleeTick) {
+            nextFireFleeTick = now + 20; // 逃跑重下令冷卻 1 秒，免每掃描抖動
+            Vec3 away = this.position().subtract(nearest);
+            away = new Vec3(away.x, 0, away.z);
+            if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
+            away = away.normalize().scale(radius + 2.0D);
+            this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.15D);
+        }
+        if (now >= nextFireLineTick && level.getNearestPlayer(this, 16.0D) != null) {
+            nextFireLineTick = now + 600; // 台詞冷卻 30 秒
+            String[] lines = {"火、火太近了……離遠一點說話。",
+                    "別靠那邊！燒到衣服怎麼辦。",
+                    "我站這邊就好，那邊太熱了。"};
+            sayLine(level, lines[this.random.nextInt(lines.length)]);
+            LOGGER.info("[MyNPC] fire fear npc={} dist={} selfBurning={} radius={} emotion={}/{}",
+                    data.name, String.format("%.1f", dist), selfBurning, radius, emotion, emotionIntensity);
+        }
+    }
+
+    /** 聊天提到水/河/游泳：情緒害怕（回傳 true 讓 ChatService 在 prompt 加緊張註記）。 */
+    public boolean onWaterMention() {
+        if (!fearsWater()) return false;
+        setEmotion(Depth.Emotion.SCARED, 2, "water-mention");
+        return true;
+    }
+
+    /**
+     * 1.6.1 怕水可見表現：靠近水邊停步後退、冷汗粒子、台詞、情緒害怕。
+     * 每 10 tick 掃半徑 4 格水方塊；戰鬥中不打斷戰鬥。
+     */
+    private void waterFearTick(ServerLevel level) {
+        if (!fearsWater() || this.getTarget() != null || this.isSleeping()) return;
+        long now = level.getGameTime();
+        if (now % 10 != Math.floorMod(this.getUUID().hashCode(), 10)) return;
+        BlockPos center = this.blockPosition();
+        BlockPos nearest = null;
+        double best = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-4, -1, -4), center.offset(4, 1, 4))) {
+            if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER)) {
+                double d = this.distanceToSqr(Vec3.atCenterOf(pos));
+                if (d < best) { best = d; nearest = pos.immutable(); }
+            }
+        }
+        boolean inWater = this.isInWater();
+        if (nearest == null && !inWater) return;
+        double dist = inWater ? 0.0D : Math.sqrt(best);
+        if (dist > 4.0D) return;
+        // 冷汗粒子（頭頂落水滴＋濺水）
+        if (now >= nextWaterParticleTick) {
+            nextWaterParticleTick = now + 10;
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.FALLING_WATER,
+                    this.getX(), this.getY() + 2.1D, this.getZ(), 6, 0.3D, 0.1D, 0.3D, 0.0D);
+            level.sendParticles(net.minecraft.core.particles.ParticleTypes.SPLASH,
+                    this.getX(), this.getY() + 1.6D, this.getZ(), 4, 0.35D, 0.2D, 0.35D, 0.0D);
+        }
+        if (dist <= 2.5D) {
+            setEmotion(Depth.Emotion.SCARED, 3, "water-near");
+            // 停步＋後退：往遠離水的方向走 3 格（對話中只停步不後退，免得離開玩家）
+            this.getNavigation().stop();
+            if (!isConversing() && nearest != null) {
+                Vec3 away = this.position().subtract(Vec3.atCenterOf(nearest));
+                if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
+                away = away.normalize().scale(3.0D);
+                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.1D);
+            }
+            this.getLookControl().setLookAt(Vec3.atCenterOf(nearest == null ? center : nearest));
+            if (now >= nextWaterLineTick && level.getNearestPlayer(this, 16.0D) != null) {
+                nextWaterLineTick = now + 600; // 台詞冷卻 30 秒
+                String[] lines = {"……到這裡就好。橋在那邊，走橋。",
+                        "戰術上我負責岸邊。你們先過，我掩護。",
+                        "別推我。……我自己會繞過去。"};
+                sayLine(level, lines[this.random.nextInt(lines.length)]);
+                LOGGER.info("[MyNPC] water fear npc={} dist={} inWater={} emotion={}/{} malus={}",
+                        data.name, String.format("%.1f", dist), inWater, emotion, emotionIntensity, getWaterMalus());
+            }
+        } else {
+            setEmotion(Depth.Emotion.SCARED, 2, "water-close");
+        }
+    }
+
+    /** 閒置台詞：附近 12 格有玩家、冷卻到（至少間隔 60 秒）才冒一句進聊天欄。 */
+    private void maybeIdleLine(ServerLevel level) {
+        if (data.idleLines.isEmpty()) return;
+        long now = level.getGameTime();
+        if (nextIdleTick < 0) {
+            nextIdleTick = now + 200;
+            return;
+        }
+        if (now < nextIdleTick) return;
+        if (level.getNearestPlayer(this, 12.0D) == null) return;
+        sayIdleLine(level);
+    }
+
+    /** 講一句閒置台詞並重置冷卻（60~120 秒）。/mynpc idle 測試指令也走這裡。 */
+    public String sayIdleLine(ServerLevel level) {
+        // D1：情緒強烈時優先講情緒台詞（設計 1.2 閒置台詞依情緒選）。
+        String emotionLine = emotionIntensity >= 2 ? emotionLine(emotion.name()) : "";
+        if (!emotionLine.isBlank() && this.random.nextBoolean()) {
+            return sayLine(level, emotionLine);
+        }
+        if (data.idleLines.isEmpty()) return "";
+        String line = data.idleLines.get(this.random.nextInt(data.idleLines.size()));
+        return sayLine(level, line);
+    }
+
+    private String sayLine(ServerLevel level, String line) {
+        // 私人台詞：只給 16 格內最近的一位玩家，不再附近廣播；對話中不插話。
+        // 台詞過濾換行防冒充。
+        if (!isConversing()) {
+            Component msg = Component.literal(
+                    "<" + com.example.mynpc.platform.chat.ChatService.sanitize(data.name, 32) + "> "
+                            + com.example.mynpc.platform.chat.ChatService.sanitize(line, 200));
+            net.minecraft.world.entity.player.Player nearest = level.getNearestPlayer(this, 16.0D);
+            if (nearest instanceof net.minecraft.server.level.ServerPlayer sp) {
+                sp.sendSystemMessage(msg);
+            }
+        }
+        nextIdleTick = level.getGameTime() + (Traits.has(traits, "chatty") ? 600 : 1200) + this.random.nextInt(1200);
+        LOGGER.info("[MyNPC] idle line npc={} line={} cooldownTicks>={}", data.name, line, 1200);
+        return line;
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt("FormatVersion", data.formatVersion);
+        tag.putString("NpcName", data.name);
+        tag.putString("Profession", data.profession);
+        tag.putString("Persona", data.personaPrompt);
+        tag.putInt("SkinId", data.skinId);
+        tag.putString("NpcId", data.id);
+        tag.putString("WorldId", data.worldId);
+        tag.putString("MemorySummary", memorySummary);
+        tag.putString("MemoryHistory", memoryHistoryJson);
+        tag.putString("Behavior", getBehavior().name());
+        if (homePos != null) {
+            tag.putInt("HomeX", homePos.getX());
+            tag.putInt("HomeY", homePos.getY());
+            tag.putInt("HomeZ", homePos.getZ());
+        }
+        tag.putString("FollowTarget", followTarget == null ? "" : followTarget.toString());
+        tag.putString("IdleLines", String.join("\n", data.idleLines));
+        // D1 深度狀態
+        tag.putInt("Patience", patience);
+        tag.putInt("PatienceMax", patienceMax);
+        tag.putInt("Temperament", temperament);
+        tag.putString("Emotion", emotion.name());
+        tag.putInt("EmotionIntensity", emotionIntensity);
+        CompoundTag sched = new CompoundTag();
+        sched.putInt("WorkStart", schedule.workStart());
+        sched.putInt("WorkEnd", schedule.workEnd());
+        sched.putInt("RestStart", schedule.restStart());
+        sched.putInt("RestEnd", schedule.restEnd());
+        sched.putInt("SleepStart", schedule.sleepStart());
+        sched.putInt("SleepEnd", schedule.sleepEnd());
+        tag.put("Schedule", sched);
+        tag.putInt("WeaknessThunder", weaknessThunder);
+        tag.putInt("WeaknessDark", weaknessDark);
+        tag.putInt("WeaknessWater", weaknessWater);
+        tag.putInt("WeaknessFire", weaknessFire);
+        tag.putInt("GrowthXp", growthXp);
+        tag.putInt("GrowthWeaknessReductions", growthWeaknessReductions);
+        CompoundTag lines = new CompoundTag();
+        emotionLines.forEach(lines::putString);
+        tag.put("EmotionLines", lines);
+        CompoundTag aff = new CompoundTag();
+        affinity.forEach((k, v) -> aff.putInt(k.toString(), v));
+        tag.put("Affinity", aff);
+        tag.putLong("LastUpdateGameTime", lastUpdateGameTime);
+        tag.putString("PinnedMemories", String.join("\n", pinnedMemories));
+        // 第七步：交易/任務/秘密存 NBT（活體狀態跟存檔走）
+        ListTag tradesTag = new ListTag();
+        for (TradeState st : tradeStates) {
+            CompoundTag t = new CompoundTag();
+            t.putString("BuyItem", st.def.buy().item());
+            t.putInt("BuyCount", st.def.buy().count());
+            if (st.def.buyB() != null) {
+                t.putString("BuyBItem", st.def.buyB().item());
+                t.putInt("BuyBCount", st.def.buyB().count());
+            }
+            t.putString("SellItem", st.def.sell().item());
+            t.putInt("SellCount", st.def.sell().count());
+            t.putInt("MaxUses", st.def.maxUses());
+            t.putInt("Uses", st.uses);
+            t.putString("Restock", st.def.restock());
+            tradesTag.add(t);
+        }
+        tag.put("Trades", tradesTag);
+        tag.putLong("LastRestockDay", lastRestockDay);
+        ListTag questsTag = new ListTag();
+        for (EconomyPreset.QuestDef q : questPool) {
+            CompoundTag t = new CompoundTag();
+            t.putString("Id", q.id());
+            t.putString("NeedItem", q.need().item());
+            t.putInt("NeedCount", q.need().count());
+            t.putString("RewardItem", q.reward().item());
+            t.putInt("RewardCount", q.reward().count());
+            t.putInt("Affinity", q.affinity());
+            t.putInt("CooldownDays", q.cooldownDays());
+            t.putString("Title", q.title());
+            t.putString("RequiresQuestId", q.requiresQuestId());
+            t.putString("NextQuestId", q.nextQuestId());
+            questsTag.add(t);
+        }
+        tag.put("QuestPool", questsTag);
+        ListTag activeTag = new ListTag();
+        activeQuests.forEach((playerId, aq) -> {
+            CompoundTag t = new CompoundTag();
+            t.putString("Player", playerId.toString());
+            t.putString("QuestId", aq.questId());
+            t.putLong("AcceptedDay", aq.acceptedDay());
+            activeTag.add(t);
+        });
+        tag.put("ActiveQuests", activeTag);
+        CompoundTag cdTag = new CompoundTag();
+        questCooldowns.forEach(cdTag::putLong);
+        tag.put("QuestCooldowns", cdTag);
+        CompoundTag doneTag = new CompoundTag();
+        completedQuests.forEach(doneTag::putLong);
+        tag.put("CompletedQuests", doneTag);
+        ListTag secretsTag = new ListTag();
+        for (EconomyPreset.SecretDef secret : secrets) {
+            CompoundTag t = new CompoundTag();
+            t.putString("Topic", secret.topic());
+            t.putString("Truth", secret.truth());
+            t.putInt("RevealAffinity", secret.revealAffinity());
+            t.putString("Evade", secret.evade());
+            secretsTag.add(t);
+        }
+        tag.put("Secrets", secretsTag);
+        CompoundTag dailyTag = new CompoundTag();
+        dailyCounters.forEach(dailyTag::putInt);
+        tag.put("DailyCounters", dailyTag);
+        tag.putBoolean("CanTrade", canTrade);
+        tag.putBoolean("CanHire", canHire);
+        tag.putString("FactionId", factionId);
+        tag.putBoolean("CanRevive", canRevive);
+        tag.putInt("ReviveCostTier", reviveCostTier);
+        tag.putBoolean("PermanentDeath", permanentDeath);
+        tag.putInt("ReviveCount", reviveCount);
+        tag.putLong("WeakUntil", weakUntilGameTime);
+        tag.putLong("ReviveReady", reviveReadyGameTime);
+        tag.putLong("LastDeathDay", lastDeathDay);
+        CompoundTag pat = new CompoundTag();
+        patienceByPlayer.forEach((k, v) -> { if (v < patienceMax) pat.putInt(k.toString(), v); });
+        tag.put("PatienceByPlayer", pat);
+        tag.putString("ProfessionId", professionId);
+        tag.putInt("ActivityRadius", activityRadius);
+        if (hireDef != null) {
+            CompoundTag h = new CompoundTag();
+            h.putString("PriceItem", hireDef.price().item());
+            h.putInt("PriceCount", hireDef.price().count());
+            h.putInt("DurationMinutes", hireDef.durationMinutes());
+            h.putBoolean("Renewable", hireDef.renewable());
+            h.putInt("MaxRenewals", hireDef.maxRenewals());
+            h.putBoolean("Combat", hireDef.combat());
+            h.putInt("FollowDistance", hireDef.followDistance());
+            h.putBoolean("TeleportCatchUp", hireDef.teleportCatchUp());
+            h.putInt("MinAffinity", hireDef.minAffinity());
+            h.putInt("RefuseAtPatiencePercent", hireDef.refuseAtPatiencePercent());
+            tag.put("HireDef", h);
+            CompoundTag hl = new CompoundTag();
+            hireLines.forEach(hl::putString);
+            tag.put("HireLines", hl);
+        }
+        if (isHired()) {
+            CompoundTag c = new CompoundTag();
+            c.putString("Employer", employerUuid.toString());
+            c.putLong("PaidUntil", paidUntilGameTime);
+            c.putInt("RenewalsUsed", renewalsUsed);
+            c.putInt("TotalPaid", totalPaid);
+            tag.put("Contract", c);
+        }
+        tag.putString("TemplateId", templateId);
+        tag.putString("Traits", String.join(",", traits));
+        tag.put("Relations", NpcRegistryData.edgesToTag(relations));
+        net.minecraft.nbt.ListTag knownTag = new net.minecraft.nbt.ListTag();
+        knownFactIds.forEach(id -> knownTag.add(net.minecraft.nbt.StringTag.valueOf(id)));
+        tag.put("KnownFactIds", knownTag);
+        if (bonusItem != null) {
+            tag.putString("BonusItem", bonusItem.item());
+            tag.putInt("BonusCount", bonusItem.count());
+            tag.putInt("BonusAffinity", bonusAffinity);
+        }
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        // 1.8.1 舊存檔相容：先集中 normalize（缺欄位補預設/clamp/去重/舊格式轉換），再解析。
+        NpcNormalize.Report normalizeReport = NpcNormalize.normalizeEntityTag(tag);
+        if (normalizeReport.total() > 0 && !this.level().isClientSide) {
+            LOGGER.info("[MyNPC] normalize npc={} fixes={} {}",
+                    tag.getString("NpcName"), normalizeReport.total(), normalizeReport);
+        }
+        super.readAdditionalSaveData(tag);
+        int formatVersion = tag.contains("FormatVersion")
+                ? tag.getInt("FormatVersion") : NpcData.CURRENT_FORMAT_VERSION;
+        String id = tag.contains("NpcId") ? tag.getString("NpcId") : data.id;
+        String idle = tag.getString("IdleLines");
+        List<String> idleLines = idle.isBlank() ? List.of() : List.of(idle.split("\n"));
+        if (tag.contains("HomeX")) {
+            homePos = new BlockPos(tag.getInt("HomeX"), tag.getInt("HomeY"), tag.getInt("HomeZ"));
+        }
+        if (tag.contains("Behavior")) {
+            try {
+                behavior = Behavior.valueOf(tag.getString("Behavior"));
+            } catch (IllegalArgumentException e) {
+                behavior = null;
+            }
+        }
+        String follow = tag.getString("FollowTarget");
+        // 1.1：壞掉的 FollowTarget 不讓實體載入崩潰（審查第 16 項）。
+        try {
+            followTarget = follow.isBlank() ? null : UUID.fromString(follow);
+        } catch (IllegalArgumentException e) {
+            followTarget = null;
+            LOGGER.warn("[MyNPC] FollowTarget 損壞已忽略 npc={} value={}", data.name, follow);
+        }
+        applyData(new NpcData(id, tag.getString("NpcName"), tag.getString("Profession"),
+                tag.getString("Persona"), tag.getString("WorldId"),
+                tag.getInt("SkinId"), formatVersion, idleLines));
+        // D1 深度狀態還原（舊存檔缺欄位給預設，不爆）
+        patienceMax = tag.contains("PatienceMax") ? Math.max(10, Math.min(120, tag.getInt("PatienceMax"))) : 60; // 含特質 delta 的合法範圍
+        patience = tag.contains("Patience")
+                ? Math.max(0, Math.min(patienceMax, tag.getInt("Patience"))) : patienceMax;
+        temperament = tag.contains("Temperament") ? tag.getInt("Temperament") : 2;
+        try {
+            emotion = Depth.Emotion.valueOf(tag.getString("Emotion"));
+        } catch (IllegalArgumentException e) {
+            emotion = Depth.Emotion.CALM;
+        }
+        emotionIntensity = Math.max(0, Math.min(4, tag.getInt("EmotionIntensity")));
+        if (emotionIntensity == 0) emotion = Depth.Emotion.CALM;
+        if (tag.contains("Schedule")) {
+            CompoundTag sc = tag.getCompound("Schedule");
+            schedule = new Depth.Schedule(sc.getInt("WorkStart"), sc.getInt("WorkEnd"),
+                    sc.getInt("RestStart"), sc.getInt("RestEnd"),
+                    sc.getInt("SleepStart"), sc.getInt("SleepEnd")).clamped();
+        }
+        weaknessThunder = tag.getInt("WeaknessThunder");
+        weaknessDark = tag.getInt("WeaknessDark");
+        weaknessWater = tag.getInt("WeaknessWater");
+        weaknessFire = Math.max(0, Math.min(4, tag.getInt("WeaknessFire"))); // 舊存檔缺欄位=0
+        weaknessThunder = Math.max(0, Math.min(4, tag.getInt("WeaknessThunder")));
+        weaknessDark = Math.max(0, Math.min(4, tag.getInt("WeaknessDark")));
+        weaknessWater = Math.max(0, Math.min(4, tag.getInt("WeaknessWater")));
+        // 舊存檔凱沒有 WeaknessWater 欄位（normalize 補 0 前先看原始標記）：
+        // 若成長還沒克服過且水弱點為 0，視為舊檔補回招牌怕水 3 級。
+        growthXp = Growth.clampXp(tag.getInt("GrowthXp"));
+        growthWeaknessReductions = Math.max(0, Math.min(2, tag.getInt("GrowthWeaknessReductions")));
+        if (("mercenary_kai".equals(tag.getString("TemplateId")) || "mercenary_kai".equals(id))
+                && weaknessWater == 0 && growthWeaknessReductions == 0 && growthXp == 0) {
+            weaknessWater = 3;
+        }
+        applyWaterMalus();
+        applyGrowthAttributes();
+        // 耐心上限含成長加成（舊存檔存的是當時上限，重算避免重複疊加：
+        // 只在等級加成大於已存上限與基礎差時補上，保守取 max）
+        patienceMax = Math.max(patienceMax,
+                Math.min(120, 20 + Growth.patienceMaxBonus(getGrowthLevel())));
+        if (tag.contains("EmotionLines")) {
+            CompoundTag lines = tag.getCompound("EmotionLines");
+            java.util.Map<String, String> map = new java.util.LinkedHashMap<>();
+            for (String key : lines.getAllKeys()) map.put(key, lines.getString(key));
+            emotionLines = java.util.Map.copyOf(map);
+        }
+        affinity.clear();
+        if (tag.contains("Affinity")) {
+            CompoundTag aff = tag.getCompound("Affinity");
+            for (String key : aff.getAllKeys()) {
+                try {
+                    affinity.put(UUID.fromString(key),
+                            Math.max(-100, Math.min(100, aff.getInt(key))));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        lastUpdateGameTime = tag.contains("LastUpdateGameTime")
+                ? tag.getLong("LastUpdateGameTime") : -1;
+        pinnedMemories.clear();
+        String pinned = tag.getString("PinnedMemories");
+        if (!pinned.isBlank()) {
+            for (String line : pinned.split("\n")) {
+                if (!line.isBlank() && pinnedMemories.size() < 5) pinnedMemories.add(line);
+            }
+        }
+        // 第七步還原（舊存檔缺欄位=空，不爆）
+        tradeStates.clear();
+        if (tag.contains("Trades")) {
+            for (Tag el : tag.getList("Trades", Tag.TAG_COMPOUND)) {
+                CompoundTag t = (CompoundTag) el;
+                EconomyPreset.ItemDef buyB = t.contains("BuyBItem")
+                        ? new EconomyPreset.ItemDef(t.getString("BuyBItem"), t.getInt("BuyBCount")) : null;
+                EconomyPreset.TradeDef def = new EconomyPreset.TradeDef(
+                        new EconomyPreset.ItemDef(t.getString("BuyItem"), t.getInt("BuyCount")),
+                        buyB,
+                        new EconomyPreset.ItemDef(t.getString("SellItem"), t.getInt("SellCount")),
+                        t.getInt("MaxUses"), t.getString("Restock")).clamped();
+                tradeStates.add(new TradeState(def, Math.max(0, t.getInt("Uses"))));
+            }
+        }
+        lastRestockDay = tag.contains("LastRestockDay") ? tag.getLong("LastRestockDay") : -1;
+        java.util.List<EconomyPreset.QuestDef> loadedQuests = new java.util.ArrayList<>();
+        if (tag.contains("QuestPool")) {
+            for (Tag el : tag.getList("QuestPool", Tag.TAG_COMPOUND)) {
+                CompoundTag t = (CompoundTag) el;
+                loadedQuests.add(new EconomyPreset.QuestDef(t.getString("Id"),
+                        new EconomyPreset.ItemDef(t.getString("NeedItem"), t.getInt("NeedCount")),
+                        new EconomyPreset.ItemDef(t.getString("RewardItem"), t.getInt("RewardCount")),
+                        t.getInt("Affinity"), t.getInt("CooldownDays"),
+                        t.getString("Title"), t.getString("RequiresQuestId"),
+                        t.getString("NextQuestId")).clamped());
+            }
+        }
+        questPool = java.util.List.copyOf(loadedQuests);
+        activeQuests.clear();
+        if (tag.contains("ActiveQuests")) {
+            for (Tag el : tag.getList("ActiveQuests", Tag.TAG_COMPOUND)) {
+                CompoundTag t = (CompoundTag) el;
+                try {
+                    activeQuests.put(UUID.fromString(t.getString("Player")),
+                            new ActiveQuest(t.getString("QuestId"), t.getLong("AcceptedDay")));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        questCooldowns.clear();
+        if (tag.contains("QuestCooldowns")) {
+            CompoundTag cd = tag.getCompound("QuestCooldowns");
+            for (String key : cd.getAllKeys()) questCooldowns.put(key, cd.getLong(key));
+        }
+        completedQuests.clear();
+        if (tag.contains("CompletedQuests")) {
+            CompoundTag done = tag.getCompound("CompletedQuests");
+            for (String key : done.getAllKeys()) completedQuests.put(key, done.getLong(key));
+        }
+        java.util.List<EconomyPreset.SecretDef> loadedSecrets = new java.util.ArrayList<>();
+        if (tag.contains("Secrets")) {
+            for (Tag el : tag.getList("Secrets", Tag.TAG_COMPOUND)) {
+                CompoundTag t = (CompoundTag) el;
+                loadedSecrets.add(new EconomyPreset.SecretDef(t.getString("Topic"),
+                        t.getString("Truth"), t.getInt("RevealAffinity"),
+                        t.getString("Evade")).clamped());
+            }
+        }
+        secrets = java.util.List.copyOf(loadedSecrets);
+        dailyCounters.clear();
+        if (tag.contains("DailyCounters")) {
+            CompoundTag daily = tag.getCompound("DailyCounters");
+            for (String key : daily.getAllKeys()) dailyCounters.put(key, daily.getInt(key));
+        }
+        canTrade = tag.contains("CanTrade") ? tag.getBoolean("CanTrade") : !tradeStates.isEmpty();
+        canHire = tag.getBoolean("CanHire");
+        factionId = com.example.mynpc.core.Factions.sanitize(tag.getString("FactionId"));
+        canRevive = tag.getBoolean("CanRevive");
+        reviveCostTier = tag.contains("ReviveCostTier") ? Math.max(1, Math.min(3, tag.getInt("ReviveCostTier"))) : 1;
+        permanentDeath = tag.getBoolean("PermanentDeath");
+        reviveCount = Math.max(0, tag.getInt("ReviveCount"));
+        weakUntilGameTime = tag.contains("WeakUntil") ? tag.getLong("WeakUntil") : -1;
+        reviveReadyGameTime = tag.contains("ReviveReady") ? tag.getLong("ReviveReady") : -1;
+        lastDeathDay = tag.contains("LastDeathDay") ? tag.getLong("LastDeathDay") : -1;
+        bonusItem = tag.contains("BonusItem")
+                ? new EconomyPreset.ItemDef(tag.getString("BonusItem"), tag.getInt("BonusCount")) : null;
+        bonusAffinity = tag.getInt("BonusAffinity");
+        patienceByPlayer.clear();
+        if (tag.contains("PatienceByPlayer")) {
+            CompoundTag pat = tag.getCompound("PatienceByPlayer");
+            for (String key : pat.getAllKeys()) {
+                if (patienceByPlayer.size() >= 64) break;
+                try { patienceByPlayer.put(UUID.fromString(key), Math.max(0, Math.min(patienceMax, pat.getInt(key)))); }
+                catch (IllegalArgumentException ignored) { }
+            }
+        }
+        if (patienceByPlayer.isEmpty() && tag.contains("Patience")) {
+            patienceByPlayer.put(new UUID(0, 0), patience);
+        }
+        syncGlobalPatience();
+        professionId = tag.getString("ProfessionId");
+        activityRadius = Math.max(8, Math.min(256, tag.contains("ActivityRadius") ? tag.getInt("ActivityRadius") : 32));
+        hireDef = null;
+        hireLines = java.util.Map.of();
+        if (tag.contains("HireDef")) {
+            CompoundTag h = tag.getCompound("HireDef");
+            EconomyPreset.HireDef loaded = new EconomyPreset.HireDef(
+                    new EconomyPreset.ItemDef(h.getString("PriceItem"), h.getInt("PriceCount")),
+                    h.getInt("DurationMinutes"), h.getBoolean("Renewable"), h.getInt("MaxRenewals"),
+                    h.getBoolean("Combat"), h.getInt("FollowDistance"), h.getBoolean("TeleportCatchUp"),
+                    h.getInt("MinAffinity"), h.getInt("RefuseAtPatiencePercent")).clamped();
+            if (loaded.valid() && itemOf(loaded.price()) != null) hireDef = loaded;
+        }
+        if (tag.contains("HireLines")) {
+            CompoundTag hl = tag.getCompound("HireLines");
+            java.util.Map<String, String> map = new java.util.LinkedHashMap<>();
+            for (String key : hl.getAllKeys()) map.put(key, hl.getString(key).substring(0, Math.min(200, hl.getString(key).length())));
+            hireLines = java.util.Map.copyOf(map);
+        }
+        employerUuid = null;
+        paidUntilGameTime = -1;
+        if (tag.contains("Contract") && hireDef != null) {
+            CompoundTag c = tag.getCompound("Contract");
+            try {
+                employerUuid = UUID.fromString(c.getString("Employer"));
+                paidUntilGameTime = c.getLong("PaidUntil");
+                renewalsUsed = Math.max(0, c.getInt("RenewalsUsed"));
+                totalPaid = Math.max(0, c.getInt("TotalPaid"));
+                if (paidUntilGameTime <= 0) { employerUuid = null; paidUntilGameTime = -1; }
+            } catch (IllegalArgumentException ignored) { employerUuid = null; paidUntilGameTime = -1; }
+        }
+        templateId = tag.getString("TemplateId");
+        String traitStr = tag.getString("Traits");
+        setTraits(traitStr.isBlank() ? java.util.List.of() : java.util.List.of(traitStr.split(",")));
+        relations.clear();
+        relations.addAll(NpcRegistryData.edgesFromTag(tag.getList("Relations", Tag.TAG_COMPOUND)));
+        knownFactIds.clear();
+        for (Tag factTag : tag.getList("KnownFactIds", Tag.TAG_STRING)) {
+            if (knownFactIds.size() >= Relations.MAX_KNOWN_FACTS) break;
+            knownFactIds.add(factTag.getAsString());
+        }
+        memorySummary = tag.getString("MemorySummary");
+        memoryHistoryJson = tag.getString("MemoryHistory");
+        if (!this.level().isClientSide && !data.name.isBlank()) {
+            LOGGER.info("[MyNPC] behavior restored npc={} behavior={} home={} followTarget={} idleLines={}",
+                    data.name, getBehavior(),
+                    homePos == null ? "null" : homePos.toShortString(), followTarget, idleLines.size());
+        }
+    }
+
+    @Override
+    public boolean isPersistenceRequired() {
+        return true;
+    }
+}

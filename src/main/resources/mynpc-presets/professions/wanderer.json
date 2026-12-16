@@ -1,0 +1,35 @@
+{
+  "formatVersion": 1,
+  "id": "wanderer",
+  "name": "旅人",
+  "defaultBehavior": "WANDER",
+  "activityRadius": 128,
+  "depth": {
+    "patienceMax": 55,
+    "temperament": 1,
+    "growthRate": 1,
+    "grudgeSensitivity": 0,
+    "skills": {
+      "perform": 2,
+      "intel": 2
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 16000,
+    "restStart": 16000,
+    "restEnd": 20000,
+    "sleepStart": 20000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "路還長，坐一下再走。",
+    "我去過很多地方，記得的不多。",
+    "別問我從哪來，問我去哪。"
+  ],
+  "trades": [],
+  "questPool": [],
+  "hire": null,
+  "hireLines": null
+}

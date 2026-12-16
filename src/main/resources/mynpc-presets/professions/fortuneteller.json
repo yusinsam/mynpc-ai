@@ -1,0 +1,49 @@
+{
+  "formatVersion": 1,
+  "id": "fortuneteller",
+  "name": "占卜師",
+  "defaultBehavior": "HOME",
+  "activityRadius": 16,
+  "depth": {
+    "patienceMax": 60,
+    "temperament": 2,
+    "growthRate": 1,
+    "grudgeSensitivity": 2,
+    "skills": {
+      "perform": 3,
+      "intel": 3,
+      "trade": 1
+    }
+  },
+  "schedule": {
+    "workStart": 4000,
+    "workEnd": 14000,
+    "restStart": 14000,
+    "restEnd": 16000,
+    "sleepStart": 16000,
+    "sleepEnd": 4000,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "來，坐下，手伸出來。",
+    "命運這種事，信則有。",
+    "今天的卦象……有點意思。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:paper",
+        "count": 1
+      },
+      "maxUses": 16,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [],
+  "hire": null,
+  "hireLines": null
+}

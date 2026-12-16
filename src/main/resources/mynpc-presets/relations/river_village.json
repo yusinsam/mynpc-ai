@@ -1,0 +1,356 @@
+{
+ "formatVersion": 1,
+ "pack": "艾爾蘭王國・河邊村",
+ "_note": "1.5 關係網模板預設：有向邊，生成時複製進活體 NBT，改檔只影響之後生成的 NPC。to=* 為情報站萬用邊，生成時展開。",
+ "relationships": [
+  {
+   "from": "thief_reformed_xiaoliu",
+   "to": "guard_brick",
+   "affinity": -10,
+   "type": "怕與逗",
+   "tags": [
+    "怕"
+   ],
+   "note": "前扒手看到守衛下意識站直；磚頭知道他改邪歸正，盤查時故意多問兩句逗他"
+  },
+  {
+   "from": "guard_brick",
+   "to": "thief_reformed_xiaoliu",
+   "affinity": 15,
+   "type": "怕與逗",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "前扒手看到守衛下意識站直；磚頭知道他改邪歸正，盤查時故意多問兩句逗他"
+  },
+  {
+   "from": "mercenary_kai",
+   "to": "guard_brick",
+   "affinity": 25,
+   "type": "前同僚的敬意",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "凱拒絕燒村被除名，磚頭還在體制內；磚頭敬佩凱不敢明說，只在詩裡寫橋那頭的人"
+  },
+  {
+   "from": "guard_brick",
+   "to": "mercenary_kai",
+   "affinity": 45,
+   "type": "前同僚的敬意",
+   "tags": [
+    "敬佩"
+   ],
+   "note": "凱拒絕燒村被除名，磚頭還在體制內；磚頭敬佩凱不敢明說，只在詩裡寫橋那頭的人"
+  },
+  {
+   "from": "mercenary_kai",
+   "to": "merchant_ama",
+   "affinity": 20,
+   "type": "全村都知道的秘密",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "全村知道凱怕水死不承認，林好故意問他要不要喝魚湯"
+  },
+  {
+   "from": "merchant_ama",
+   "to": "mercenary_kai",
+   "affinity": 30,
+   "type": "全村都知道的秘密",
+   "tags": [
+    "情報站",
+    "鄰居"
+   ],
+   "note": "全村知道凱怕水死不承認，林好故意問他要不要喝魚湯"
+  },
+  {
+   "from": "merchant_ama",
+   "to": "*",
+   "affinity": 10,
+   "type": "情報站",
+   "tags": [
+    "情報站"
+   ],
+   "note": "雜貨攤是村裡情報站，誰家吵架誰欠誰錢她都知道"
+  },
+  {
+   "from": "villager_mimi",
+   "to": "veteran_cook_guoye",
+   "affinity": 10,
+   "type": "口味冤家",
+   "tags": [
+    "冤家"
+   ],
+   "note": "米米嫌鍋爺菜太鹹，鍋爺嫌米米麵包花俏不頂飽；米米打雷害怕時鍋爺默默留熱湯"
+  },
+  {
+   "from": "veteran_cook_guoye",
+   "to": "villager_mimi",
+   "affinity": 20,
+   "type": "口味冤家",
+   "tags": [
+    "冤家",
+    "鄰居"
+   ],
+   "note": "米米嫌鍋爺菜太鹹，鍋爺嫌米米麵包花俏不頂飽；米米打雷害怕時鍋爺默默留熱湯"
+  },
+  {
+   "from": "noble_kid_xiaojue",
+   "to": "thief_reformed_xiaoliu",
+   "affinity": 40,
+   "type": "甩不掉的小跟班",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "小爵爺愛跟小六鑽小巷，小六怕被貴族老爺追究，不敢帶又甩不掉"
+  },
+  {
+   "from": "thief_reformed_xiaoliu",
+   "to": "noble_kid_xiaojue",
+   "affinity": 5,
+   "type": "甩不掉的小跟班",
+   "tags": [
+    "怕"
+   ],
+   "note": "小爵爺愛跟小六鑽小巷，小六怕被貴族老爺追究，不敢帶又甩不掉"
+  },
+  {
+   "from": "noble_kid_xiaojue",
+   "to": "merchant_ama",
+   "affinity": 35,
+   "type": "不坑小孩",
+   "tags": [
+    "生意往來"
+   ],
+   "note": "小爵爺買東西不看價，林好把多收的錢換成糖塞回去"
+  },
+  {
+   "from": "merchant_ama",
+   "to": "noble_kid_xiaojue",
+   "affinity": 40,
+   "type": "不坑小孩",
+   "tags": [
+    "生意往來",
+    "鄰居"
+   ],
+   "note": "小爵爺買東西不看價，林好把多收的錢換成糖塞回去"
+  },
+  {
+   "from": "fortuneteller_xingpo",
+   "to": "herbalist_qingnang",
+   "affinity": 35,
+   "type": "占卜與醫藥的默契",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "村民生病先問星婆吉凶再去青囊拿藥；青囊不拆星婆台，星婆把重病的人推去藥廬"
+  },
+  {
+   "from": "herbalist_qingnang",
+   "to": "fortuneteller_xingpo",
+   "affinity": 30,
+   "type": "占卜與醫藥的默契",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "村民生病先問星婆吉凶再去青囊拿藥；青囊不拆星婆台，星婆把重病的人推去藥廬"
+  },
+  {
+   "from": "blacksmith_hammer",
+   "to": "mercenary_kai",
+   "affinity": 30,
+   "type": "只認刃口",
+   "tags": [
+    "生意往來"
+   ],
+   "note": "凱的武器只給老錘修，老錘看刃口知道凱有沒有打架，從不多問"
+  },
+  {
+   "from": "mercenary_kai",
+   "to": "blacksmith_hammer",
+   "affinity": 35,
+   "type": "只認刃口",
+   "tags": [
+    "生意往來"
+   ],
+   "note": "凱的武器只給老錘修，老錘看刃口知道凱有沒有打架，從不多問"
+  },
+  {
+   "from": "librarian_mo",
+   "to": "villager_mimi",
+   "affinity": 15,
+   "type": "逾期與麵包利息",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "米米借食譜書永遠逾期，墨先生記得天數，米米用剛出爐麵包抵利息"
+  },
+  {
+   "from": "villager_mimi",
+   "to": "librarian_mo",
+   "affinity": 25,
+   "type": "逾期與麵包利息",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "米米借食譜書永遠逾期，墨先生記得天數，米米用剛出爐麵包抵利息"
+  },
+  {
+   "from": "fisherman_ahai",
+   "to": "merchant_ama",
+   "affinity": 40,
+   "type": "幾十年老鄰居",
+   "tags": [
+    "鄰居",
+    "生意往來"
+   ],
+   "note": "阿海怕魚價被壓，林好收魚不壓價但愛唸他天沒亮就出船"
+  },
+  {
+   "from": "merchant_ama",
+   "to": "fisherman_ahai",
+   "affinity": 45,
+   "type": "幾十年老鄰居",
+   "tags": [
+    "鄰居",
+    "情報站"
+   ],
+   "note": "阿海怕魚價被壓，林好收魚不壓價但愛唸他天沒亮就出船"
+  },
+  {
+   "from": "wanderer_no_name",
+   "to": "mercenary_kai",
+   "affinity": 20,
+   "type": "換不到的故事",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "無名換過全村人的故事，唯獨凱不講；無名每次問，凱每次回價錢先講清楚"
+  },
+  {
+   "from": "mercenary_kai",
+   "to": "wanderer_no_name",
+   "affinity": 10,
+   "type": "換不到的故事",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "無名換過全村人的故事，唯獨凱不講；無名每次問，凱每次回價錢先講清楚"
+  },
+  {
+   "from": "jingjing",
+   "to": "merchant_ama",
+   "affinity": 25,
+   "type": "講真話與聽真話",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "鯨鯨吐槽林好攤子擺放太亂，林好覺得難聽但有道理，開始整理攤子"
+  },
+  {
+   "from": "merchant_ama",
+   "to": "jingjing",
+   "affinity": 20,
+   "type": "講真話與聽真話",
+   "tags": [
+    "鄰居",
+    "情報站"
+   ],
+   "note": "鯨鯨吐槽林好攤子擺放太亂，林好覺得難聽但有道理，開始整理攤子"
+  },
+  {
+   "from": "noble_kid_xiaojue",
+   "to": "guard_brick",
+   "affinity": 10,
+   "type": "假裝沒看見",
+   "tags": [
+    "怕"
+   ],
+   "note": "小爵爺偷溜出門必經橋頭，磚頭假裝沒看見，天黑前唸一句往燈亮的地方走"
+  },
+  {
+   "from": "guard_brick",
+   "to": "noble_kid_xiaojue",
+   "affinity": 30,
+   "type": "假裝沒看見",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "小爵爺偷溜出門必經橋頭，磚頭假裝沒看見，天黑前唸一句往燈亮的地方走"
+  },
+  {
+   "from": "priest_anser",
+   "to": "guard_brick",
+   "affinity": 40,
+   "type": "互相照看",
+   "tags": [
+    "鄰居",
+    "敬佩"
+   ],
+   "note": "磚頭夜巡會繞教堂一圈，安瑟留一盞燈給他；兩人都不說破"
+  },
+  {
+   "from": "guard_brick",
+   "to": "priest_anser",
+   "affinity": 55,
+   "type": "敬重",
+   "tags": [
+    "敬佩",
+    "保護"
+   ],
+   "note": "磚頭覺得全村誰都能出事，安瑟不能——他死了就沒人能把大家請回來"
+  },
+  {
+   "from": "priest_anser",
+   "to": "mercenary_kai",
+   "affinity": 20,
+   "type": "看透不說破",
+   "tags": [
+    "情報站"
+   ],
+   "note": "安瑟看得出凱怕水，從不提，只在教堂後門放一條乾毛巾"
+  },
+  {
+   "from": "villager_mimi",
+   "to": "priest_anser",
+   "affinity": 60,
+   "type": "送麵包的人",
+   "tags": [
+    "家人",
+    "鄰居"
+   ],
+   "note": "米米每週送一籃麵包去教堂，說是供品，其實是怕安瑟又忘記吃飯"
+  },
+  {
+   "from": "priest_anser",
+   "to": "jingjing",
+   "affinity": 30,
+   "type": "講話直的同行",
+   "tags": [
+    "敬佩"
+   ],
+   "note": "安瑟欣賞鯨鯨不端水，說她比很多牧師誠實；鯨鯨回他至少不賣東西"
+  },
+  {
+   "from": "blacksmith_hammer",
+   "to": "librarian_mo",
+   "affinity": 15,
+   "type": "齒輪城鄰里",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "同住齒輪城的鄰里，老錘偶爾去圖書館翻機械圖冊，墨先生嫌爐火吵、書頁沾灰，見面點個頭，不多聊"
+  },
+  {
+   "from": "librarian_mo",
+   "to": "blacksmith_hammer",
+   "affinity": 10,
+   "type": "齒輪城鄰里",
+   "tags": [
+    "鄰居"
+   ],
+   "note": "同住齒輪城的鄰里，老錘偶爾去圖書館翻機械圖冊，墨先生嫌爐火吵、書頁沾灰，見面點個頭，不多聊"
+  }
+ ]
+}

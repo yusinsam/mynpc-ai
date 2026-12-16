@@ -1,0 +1,44 @@
+# MyNPC AI
+
+Minecraft Java 版 AI NPC 模組：玩家自創有身分、個性、記憶與自主行為的 NPC，AI 依玩家寫的世界觀與人設扮演。
+
+- Minecraft **1.21.1** / NeoForge / Java **21**
+- 目前版本：1.9 beta（未經真機完整驗證的功能標 beta）
+- NPC 大腦：Google Gemini API（沒填金鑰時自動用離線 Mock 回覆）
+
+## 功能
+
+- GUI 創建/編輯 NPC：職業、外觀、特質、勢力、弱點全選單，可自訂
+- 9 種職業：商人、雇傭兵、守衛、村民、牧師（復活）、鐵匠、藥師、占卜師、旅人
+- 對話、記憶、好感、耐心、情緒、作息、關係網、八卦、勢力
+- 交易（商人夜間打烊）、僱傭（綠寶石）、交付任務與任務鏈、成長換裝、遠程武器
+- 上帝視角：所有 NPC 清單、關係圖、年表、世界法則開關
+- 31 隻預設 NPC、成書傳記憶、AI 完善角色
+
+## 安裝（玩家）
+
+1. 裝 Java 21 與 NeoForge 1.21.1（注意不是 1.21.10、不是 Forge）。
+2. 把 jar 放進 `.minecraft/mods/`（只放 jar，不要放整個資料夾）。
+3. 進一次世界，自動產生 `config/mynpc.properties`。
+4. 到 Google AI Studio 申請 Gemini API 金鑰，填在 `gemini.api.key=` 後面，存檔後 `/mynpc reload`。
+5. 遊戲內按 **N** 開選單，一鍵體驗小隊先玩；右鍵 NPC 聊天，Shift+右鍵編輯。
+
+完整步驟見 [docs/下載者指南.md](docs/下載者指南.md) 與 [docs/使用者手冊.md](docs/使用者手冊.md)。
+
+> 金鑰只放自己電腦/伺服器，不要分享、不要提交到 GitHub。多人服金鑰放伺服器端，玩家看不到。
+> 建議開新世界或先備份存檔再試 beta。
+
+## 開發（從原始碼建置）
+
+```bash
+./gradlew build        # Windows: gradlew.bat build
+# 產出在 build/libs/
+./gradlew runClient    # 開開發用客戶端
+./gradlew runServer    # 開開發用伺服器
+```
+
+原始碼在 `src/main/java/com/example/mynpc/`，`core/` 是不依賴 Minecraft 的邏輯層，`platform/` 是 NeoForge 接線層。
+
+## 授權
+
+MIT，見 [LICENSE](LICENSE)。Minecraft 模組不可販售（EULA），本專案免費開源。

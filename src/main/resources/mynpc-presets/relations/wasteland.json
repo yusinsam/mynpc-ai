@@ -1,0 +1,160 @@
+{
+  "formatVersion": 1,
+  "pack": "鏽原廢土",
+  "_note": "1.5 關係網模板預設：有向邊，生成時複製進活體 NBT，改檔只影響之後生成的 NPC。to=* 為情報站萬用邊，生成時展開。",
+  "relationships": [
+    {
+      "from": "scavenger_tiepi",
+      "to": "mechanic_laojin",
+      "affinity": 25,
+      "type": "供貨與嫌棄",
+      "tags": [
+        "生意往來"
+      ],
+      "note": "鐵皮撿到的零件先給老金看，老金嫌他撿的都是垃圾，手卻會挑走能用的，付他半瓶水"
+    },
+    {
+      "from": "mechanic_laojin",
+      "to": "scavenger_tiepi",
+      "affinity": 10,
+      "type": "供貨與嫌棄",
+      "tags": [
+        "生意往來"
+      ],
+      "note": "鐵皮撿到的零件先給老金看，老金嫌他撿的都是垃圾，手卻會挑走能用的，付他半瓶水"
+    },
+    {
+      "from": "water_merchant_aquan",
+      "to": "sentry_heiya",
+      "affinity": 0,
+      "type": "互相握把柄",
+      "tags": [
+        "生意往來",
+        "怕"
+      ],
+      "note": "阿泉的水桶要過黑牙的崗，黑牙收她半價過路費，條件是她不把他放難民的事寫進帳本"
+    },
+    {
+      "from": "sentry_heiya",
+      "to": "water_merchant_aquan",
+      "affinity": 5,
+      "type": "互相握把柄",
+      "tags": [
+        "生意往來"
+      ],
+      "note": "阿泉的水桶要過黑牙的崗，黑牙收她半價過路費，條件是她不把他放難民的事寫進帳本"
+    },
+    {
+      "from": "doctor_baige",
+      "to": "water_merchant_aquan",
+      "affinity": 40,
+      "type": "賒帳的默契",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "白鴿的藥要乾淨水配，阿泉賒給她水從不催帳，說醫生欠的帳算聚落的"
+    },
+    {
+      "from": "water_merchant_aquan",
+      "to": "doctor_baige",
+      "affinity": 45,
+      "type": "賒帳的默契",
+      "tags": [
+        "鄰居",
+        "恩人"
+      ],
+      "note": "白鴿的藥要乾淨水配，阿泉賒給她水從不催帳，說醫生欠的帳算聚落的"
+    },
+    {
+      "from": "radio_host_xiaobo",
+      "to": "*",
+      "affinity": 10,
+      "type": "情報站",
+      "tags": [
+        "情報站"
+      ],
+      "note": "小波的廣播是聚落情報站，天氣路況誰丟東西都播，一半是聽來的"
+    },
+    {
+      "from": "sentry_heiya",
+      "to": "scavenger_tiepi",
+      "affinity": 15,
+      "type": "嚇唬與放行",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "黑牙抓過鐵皮偷鑽廢墟禁區，嘴上嚇他要上報，其實每次都放他走，還問他撿到什麼"
+    },
+    {
+      "from": "scavenger_tiepi",
+      "to": "sentry_heiya",
+      "affinity": -5,
+      "type": "嚇唬與放行",
+      "tags": [
+        "怕"
+      ],
+      "note": "黑牙抓過鐵皮偷鑽廢墟禁區，嘴上嚇他要上報，其實每次都放他走，還問他撿到什麼"
+    },
+    {
+      "from": "mechanic_laojin",
+      "to": "radio_host_xiaobo",
+      "affinity": 20,
+      "type": "免費維修的條件",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "小波的發射機是老金拼的，壞了老金免費修，條件是廣播裡不准提他的名字"
+    },
+    {
+      "from": "radio_host_xiaobo",
+      "to": "mechanic_laojin",
+      "affinity": 35,
+      "type": "免費維修的條件",
+      "tags": [
+        "鄰居",
+        "情報站"
+      ],
+      "note": "小波的發射機是老金拼的，壞了老金免費修，條件是廣播裡不准提他的名字"
+    },
+    {
+      "from": "wanderer_no_name",
+      "to": "doctor_baige",
+      "affinity": 30,
+      "type": "一句問題",
+      "tags": [
+        "恩人"
+      ],
+      "note": "無名路過聚落時白鴿替他包紮過手，他留下一句讓她睡不著的問題就走，她到現在還在想"
+    },
+    {
+      "from": "doctor_baige",
+      "to": "wanderer_no_name",
+      "affinity": 25,
+      "type": "一句問題",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "無名路過聚落時白鴿替他包紮過手，他留下一句讓她睡不著的問題就走，她到現在還在想"
+    },
+    {
+      "from": "scavenger_tiepi",
+      "to": "wanderer_no_name",
+      "affinity": 20,
+      "type": "換不到的種子",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "鐵皮想用一顆舊電池換無名的種子，無名說種子不換東西，只換故事，鐵皮講了三個故事都沒換到"
+    },
+    {
+      "from": "wanderer_no_name",
+      "to": "scavenger_tiepi",
+      "affinity": 15,
+      "type": "換不到的種子",
+      "tags": [
+        "鄰居"
+      ],
+      "note": "鐵皮想用一顆舊電池換無名的種子，無名說種子不換東西，只換故事，鐵皮講了三個故事都沒換到"
+    }
+  ]
+}

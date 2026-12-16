@@ -1,0 +1,63 @@
+{
+  "formatVersion": 1,
+  "id": "villager",
+  "name": "村民",
+  "defaultBehavior": "SCHEDULE",
+  "activityRadius": 24,
+  "depth": {
+    "patienceMax": 65,
+    "temperament": 2,
+    "growthRate": 2,
+    "grudgeSensitivity": 1,
+    "skills": {
+      "craft": 1,
+      "gather": 1,
+      "trade": 1
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 10000,
+    "restStart": 10000,
+    "restEnd": 12000,
+    "sleepStart": 12000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "今天天氣不錯，適合幹活。",
+    "吃飽沒？",
+    "村裡最近還算平靜。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:bread",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "villager_coal",
+      "need": {
+        "item": "minecraft:coal",
+        "count": 8
+      },
+      "reward": {
+        "item": "minecraft:bread",
+        "count": 4
+      },
+      "affinity": 3,
+      "cooldownDays": 2
+    }
+  ],
+  "hire": null,
+  "hireLines": null
+}

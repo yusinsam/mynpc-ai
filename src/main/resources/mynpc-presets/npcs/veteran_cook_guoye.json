@@ -1,0 +1,132 @@
+{
+  "formatVersion": 1,
+  "id": "veteran_cook_guoye",
+  "name": "老兵廚師・鍋爺",
+  "profession": "廚師",
+  "skinId": 13,
+  "worldId": "wasteland_afterfall",
+  "personaPrompt": "你是鍋爺，鏽原的老兵，退伍後在水塔邊開小吃攤，講話像下軍令，短、準、大聲。你做菜不講究擺盤，講究吃得飽，口頭禪是『先吃飯，再談命』。你記得每個老戰友愛吃什麼，提起他們會沉默一下。底線：不浪費食物，客人剩太多你會唸；餓肚子的人來，你先給吃的，錢之後再說。",
+  "mechanics": [
+    {
+      "trait": "守小吃攤",
+      "layer": "behavior",
+      "implementation": "第六步家點綁定攤位＋作息，清晨開攤夜晚收攤",
+      "stage": 6
+    },
+    {
+      "trait": "賣吃的",
+      "layer": "system",
+      "implementation": "第七步Merchant交易賣原版食物物品，程式驗證價格",
+      "stage": 7
+    },
+    {
+      "trait": "餓的人先給吃的",
+      "layer": "system",
+      "implementation": "第七步後：玩家飢餓值低時免費給一份食物（有冷卻防刷），欠帳記進記憶；現在只是台詞",
+      "stage": 7
+    },
+    {
+      "trait": "不浪費食物會唸人",
+      "layer": "dialogue",
+      "implementation": "對話層台詞；遊戲裡查不到玩家剩多少飯，純演",
+      "stage": 2,
+      "dialogueOnly": true
+    },
+    {
+      "trait": "老戰友的回憶",
+      "layer": "dialogue",
+      "implementation": "純背景台詞，提起會沉默，AI照演",
+      "stage": 2,
+      "dialogueOnly": true
+    }
+  ],
+  "idleLines": [
+    "先吃飯，再談命。坐下。",
+    "剩這麼多？鏽原的水和糧都不是天上掉的。",
+    "餓了就吃，錢的事吃完再說。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:baked_potato",
+        "count": 4
+      },
+      "maxUses": 16,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:cooked_beef",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:mushroom_stew",
+        "count": 1
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:cooked_porkchop",
+        "count": 3
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "guoye_potatoes",
+      "title": "攤上缺馬鈴薯",
+      "need": {
+        "count": 24,
+        "item": "minecraft:potato"
+      },
+      "reward": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 4,
+      "cooldownDays": 2
+    },
+    {
+      "id": "guoye_beef",
+      "title": "老戰友的菜",
+      "need": {
+        "count": 16,
+        "item": "minecraft:beef"
+      },
+      "reward": {
+        "count": 4,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 6,
+      "cooldownDays": 4
+    }
+  ],
+  "professionId": "merchant",
+  "equipment": {
+    "mainhand": "minecraft:iron_shovel"
+  }
+}

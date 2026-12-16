@@ -1,0 +1,1439 @@
+{
+ "description": "14 個範例 NPC 的深度系統預設值，依 docs/NPC深度設計.md 量表：patienceMax 20-100；temperament/技能/弱點/記仇敏感度/成長速度 0-4 級；作息用 Minecraft dayTime（0=清晨6點，6000=正午，12000=黃昏，18000=午夜）。模板預設，生成時複製進活體 NBT，改這裡不影響已生成的 NPC。",
+ "formatVersion": 1,
+ "npcs": {
+  "blacksmith_hammer": {
+   "emotionTendency": {
+    "dominant": "IRRITATED",
+    "temperament": 3
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 3,
+   "name": "鐵匠・老錘",
+   "patienceMax": 45,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 1000,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 1000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 60,
+     "topic": "不做淬毒武器的原因",
+     "truth": "年輕時打過一把刀，後來知道被拿去害人，從此只修農具和防身的傢伙",
+     "evade": "耳背？你說什麼我聽不清。年紀大了，爐火吵的。"
+    }
+   ],
+   "skills": {
+    "combat": 1,
+    "craft": 4,
+    "trade": 2
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "耳背常聽錯話（純台詞，dialogueOnly）",
+     "type": "custom"
+    },
+    {
+     "level": 1,
+     "note": "年紀大了不愛爬高，台詞提一句",
+     "type": "height"
+    }
+   ],
+   "traits": [
+    "veteran",
+    "quiet"
+   ]
+  },
+  "fisherman_ahai": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 2
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 2,
+   "name": "漁夫・阿海",
+   "patienceMax": 55,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 14000,
+    "restStart": 9000,
+    "sleepEnd": 23000,
+    "sleepStart": 14000,
+    "workEnd": 9000,
+    "workStart": 23000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 40,
+     "topic": "怕魚價被壓的原因",
+     "truth": "他欠商人一筆修船的錢還沒還清，魚價一壓他就更還不完",
+     "evade": "魚價？還行還行……商人壓價這種事，講了也沒用，喝茶喝茶。"
+    }
+   ],
+   "skills": {
+    "combat": 1,
+    "gather": 3,
+    "trade": 1
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "雷雨收網回家（程式讀天氣）",
+     "type": "thunder"
+    },
+    {
+     "level": 1,
+     "note": "在陸地站久了說腳下太穩不習慣（純台詞，dialogueOnly）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "content",
+    "chatty"
+   ]
+  },
+  "fortuneteller_xingpo": {
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 2
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 2,
+   "name": "占卜師・星婆",
+   "patienceMax": 60,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 16000,
+    "restStart": 14000,
+    "sleepEnd": 4000,
+    "sleepStart": 16000,
+    "workEnd": 14000,
+    "workStart": 4000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 70,
+     "topic": "占卜的真相",
+     "truth": "她根本不會占卜，靠的是看人臉色和記性，客人自己把答案說出來她再繞回去",
+     "evade": "我怎麼知道的？星星說的。至於星星怎麼知道的，你別問。"
+    }
+   ],
+   "skills": {
+    "intel": 3,
+    "perform": 3,
+    "trade": 1
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "住港口卻暈船，偏好待在岸上攤位",
+     "type": "water"
+    }
+   ],
+   "traits": [
+    "smart",
+    "cunning"
+   ]
+  },
+  "guard_brick": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 2,
+   "name": "守衛・磚頭",
+   "patienceMax": 70,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 0,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 50,
+     "topic": "寫詩",
+     "truth": "他偷偷寫詩，詩本藏在盾牌後面，寫的是站崗看到的人和天氣，怕被笑才藏",
+     "evade": "盾牌後面？什麼都沒有。那是……裝備，清單上有，你不用看。"
+    }
+   ],
+   "skills": {
+    "combat": 2,
+    "guard": 3,
+    "intel": 1
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "怕長官突襲檢查（純台詞，dialogueOnly；沒有長官系統）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "brave",
+    "honest"
+   ]
+  },
+  "herbalist_qingnang": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 1,
+   "name": "藥師・青囊",
+   "patienceMax": 85,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 0,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 50,
+     "topic": "不賣毒藥的原因",
+     "truth": "師父臨終交代的，山門裡出過用藥害人的事，她發過誓",
+     "evade": "我吃過了，你別擔心我。"
+    }
+   ],
+   "skills": {
+    "craft": 2,
+    "gather": 3,
+    "heal": 3
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "採草遇到敵對生物會後退，靠玩家或守衛",
+     "type": "monster"
+    },
+    {
+     "level": 1,
+     "note": "常忘記自己吃過飯沒有（純台詞，dialogueOnly）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "kind",
+    "smart"
+   ]
+  },
+  "jingjing": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 2
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 2,
+   "name": "鯨鯨",
+   "patienceMax": 50,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 14000,
+    "restStart": 12000,
+    "sleepEnd": 2000,
+    "sleepStart": 14000,
+    "workEnd": 12000,
+    "workStart": 2000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 40,
+     "topic": "為什麼幫賣家",
+     "truth": "她看過太多賣家被話術和繞路流程坑時間，講真話省時間是她自己定的規矩，不是誰交代的",
+     "evade": "我沒在偷懶，我在想事情。想事情跟發呆長得一樣，是你的問題。"
+    }
+   ],
+   "skills": {
+    "intel": 3,
+    "perform": 2,
+    "trade": 0
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "受不了端水和客套鋪墊，聽到就想吐槽（純台詞，dialogueOnly）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "chatty",
+    "smart"
+   ]
+  },
+  "librarian_mo": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 2,
+   "name": "圖書管理員・墨先生",
+   "patienceMax": 75,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 1000,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 1000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 60,
+     "topic": "禁書區",
+     "truth": "禁書區其實只有一本他自己年輕時寫的遊記，寫得太差不好意思給人看，才編了禁書的規矩",
+     "evade": "禁書區？規矩就是規矩，裡面有什麼不重要，重要的是你不能進去。借書去那邊排隊。"
+    }
+   ],
+   "skills": {
+    "craft": 1,
+    "intel": 3,
+    "perform": 1
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "討厭吵鬧和折書頁（純台詞，dialogueOnly）",
+     "type": "custom"
+    },
+    {
+     "level": 1,
+     "note": "眼力差，天黑看不清字",
+     "type": "dark"
+    }
+   ],
+   "traits": [
+    "honest",
+    "quiet"
+   ]
+  },
+  "mercenary_kai": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 3
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 3,
+   "name": "雇傭兵・凱",
+   "patienceMax": 40,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 14000,
+    "restStart": 12000,
+    "sleepEnd": 0,
+    "sleepStart": 14000,
+    "workEnd": 12000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 70,
+     "topic": "怕水的原因",
+     "truth": "小時候掉進河裡差點淹死，是被除名那年救的村民把他撈起來的，所以他欠那個村子一條命",
+     "evade": "過河？我負責岸邊，這是戰術。橋在那邊，走橋。"
+    },
+    {
+     "revealAffinity": 50,
+     "topic": "拒絕燒村的細節",
+     "truth": "他不只拒絕，還偷偷放走了村民，長官知道但沒證據，才用別的理由除名他",
+     "evade": "除名的事，軍令如山，沒什麼好講的。"
+    }
+   ],
+   "skills": {
+    "combat": 3,
+    "gather": 1,
+    "guard": 2
+   },
+   "weaknesses": [
+    {
+     "level": 3,
+     "note": "怕水死不承認，繞橋或停岸邊（第六步 malus=100 已實現）",
+     "type": "water"
+    }
+   ],
+   "traits": [
+    "grudging",
+    "veteran",
+    "quiet"
+   ]
+  },
+  "merchant_ama": {
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 1
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 1,
+   "name": "阿嬤商人・林好",
+   "patienceMax": 90,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 12000,
+    "restStart": 10000,
+    "sleepEnd": 0,
+    "sleepStart": 12000,
+    "workEnd": 10000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 30,
+     "topic": "鑰匙",
+     "truth": "鑰匙其實一直掛在攤子底下的釘子上，她每次找不到都是先慌、最後才想起來，怕人笑她老糊塗才不說",
+     "evade": "鑰匙喔？……我放哪了，我自己都想不起來，你問我也沒用啦。"
+    },
+    {
+     "revealAffinity": 60,
+     "topic": "攤子的由來",
+     "truth": "攤子是她亡夫留下的，四十年沒換過位置，是怕他回來找不到",
+     "evade": "攤子喔，開久了就捨不得換位置啦，吃飽沒？"
+    }
+   ],
+   "skills": {
+    "craft": 1,
+    "intel": 3,
+    "trade": 4
+   },
+   "weaknesses": [
+    {
+     "level": 1,
+     "note": "年紀大眼力差，天黑就不愛出門",
+     "type": "dark"
+    },
+    {
+     "level": 2,
+     "note": "記不住鑰匙放哪（純台詞，dialogueOnly）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "chatty",
+    "kind",
+    "smart"
+   ]
+  },
+  "noble_kid_xiaojue": {
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 4
+   },
+   "growthRate": 4,
+   "grudgeSensitivity": 2,
+   "name": "貴族小孩・小爵爺",
+   "patienceMax": 35,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 12000,
+    "restStart": 10000,
+    "sleepEnd": 2000,
+    "sleepStart": 12000,
+    "workEnd": 10000,
+    "workStart": 2000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 30,
+     "topic": "偷溜出門的路線",
+     "truth": "後花園牆邊有個狗洞，他就是從那裡鑽出來的，怕被父親堵掉才不說",
+     "evade": "家裡的事不能跟外人講！這是父親大人定的規矩，我才不會說呢。"
+    }
+   ],
+   "skills": {
+    "perform": 1
+   },
+   "weaknesses": [
+    {
+     "level": 3,
+     "note": "怕黑，天黑自動回家、不出門",
+     "type": "dark"
+    },
+    {
+     "level": 2,
+     "note": "見到敵對生物後退找大人",
+     "type": "monster"
+    }
+   ],
+   "traits": [
+    "greedy",
+    "dull"
+   ]
+  },
+  "thief_reformed_xiaoliu": {
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 3
+   },
+   "growthRate": 3,
+   "grudgeSensitivity": 3,
+   "name": "改邪歸正的盜賊・小六",
+   "patienceMax": 50,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 14000,
+    "restStart": 12000,
+    "sleepEnd": 1000,
+    "sleepStart": 14000,
+    "workEnd": 12000,
+    "workStart": 1000
+   },
+   "secrets": [
+    {
+     "revealAffinity": 60,
+     "topic": "被抓三次的細節",
+     "truth": "第三次是他自己故意被抓的，因為那陣子沒飯吃，牢裡至少有粥喝，這事他覺得丟臉不講",
+     "evade": "以前的事別提了，我現在金盆洗手，站直做人。你要送貨就說，不送我走了。"
+    }
+   ],
+   "skills": {
+    "combat": 1,
+    "gather": 1,
+    "intel": 2,
+    "perform": 1
+   },
+   "weaknesses": [
+    {
+     "level": 3,
+     "note": "怕守衛，見到守衛職業 NPC 就站定站直（關係網/行為層）",
+     "type": "person"
+    },
+    {
+     "level": 1,
+     "note": "夜裡巷子讓他想起以前，不愛走夜路",
+     "type": "dark"
+    }
+   ],
+   "traits": [
+    "cunning",
+    "timid"
+   ]
+  },
+  "veteran_cook_guoye": {
+   "emotionTendency": {
+    "dominant": "IRRITATED",
+    "temperament": 2
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 3,
+   "name": "老兵廚師・鍋爺",
+   "patienceMax": 55,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 0,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 70,
+     "topic": "老戰友",
+     "truth": "他記得每個老戰友愛吃什麼，是因為攤子上永遠留著一個空位和一副碗筷，等不會回來的人",
+     "evade": "我沒事，老傷而已。先吃飯，再談命——我的命不用談。"
+    }
+   ],
+   "skills": {
+    "combat": 2,
+    "craft": 3,
+    "heal": 1,
+    "trade": 2
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "受不了浪費食物，客人剩太多會唸（純台詞，dialogueOnly）",
+     "type": "custom"
+    },
+    {
+     "level": 1,
+     "note": "雷聲讓他想起戰場，會沉默一下",
+     "type": "thunder"
+    }
+   ],
+   "traits": [
+    "veteran",
+    "chatty"
+   ]
+  },
+  "villager_mimi": {
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 3
+   },
+   "growthRate": 3,
+   "grudgeSensitivity": 1,
+   "name": "村民・米米",
+   "patienceMax": 65,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 12000,
+    "restStart": 10000,
+    "sleepEnd": 0,
+    "sleepStart": 12000,
+    "workEnd": 10000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 40,
+     "topic": "半夜麵包店",
+     "truth": "她已經偷偷存了開店的錢，藏在麵粉袋底下，怕師傅知道會罵她好高騖遠",
+     "evade": "半夜麵包店只是夢啦，夢不用錢。先吃這塊，剛出爐的。"
+    }
+   ],
+   "skills": {
+    "craft": 2,
+    "gather": 1,
+    "trade": 2
+   },
+   "weaknesses": [
+    {
+     "level": 3,
+     "note": "怕打雷，打雷跑回室內烤爐旁（第六步已實現）",
+     "type": "thunder"
+    }
+   ],
+   "traits": [
+    "timid",
+    "kind"
+   ]
+  },
+  "wanderer_no_name": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 0,
+   "name": "神秘旅人・無名",
+   "patienceMax": 55,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 20000,
+    "restStart": 16000,
+    "sleepEnd": 0,
+    "sleepStart": 20000,
+    "workEnd": 16000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "revealAffinity": 80,
+     "topic": "來歷與種子",
+     "truth": "種子是他故鄉唯一帶出來的東西，故鄉已經不在了，他找的不是土，是能重新開始的地方",
+     "evade": "種子？口袋裡只有風。等找到對的土，你自然會知道。"
+    }
+   ],
+   "skills": {
+    "intel": 2,
+    "perform": 3
+   },
+   "weaknesses": [
+    {
+     "level": 2,
+     "note": "怕被留下來、怕有牽掛（純台詞，dialogueOnly；行為上是問一句就走）",
+     "type": "custom"
+    }
+   ],
+   "traits": [
+    "ruthless",
+    "quiet"
+   ]
+  },
+  "scavenger_tiepi": {
+   "name": "拾荒者・鐵皮",
+   "patienceMax": 60,
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 3
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0
+   },
+   "skills": {
+    "gather": 3,
+    "trade": 2,
+    "combat": 1
+   },
+   "weaknesses": [
+    {
+     "type": "dark",
+     "level": 3,
+     "note": "怕黑，夜晚回家點站定不進暗處（程式讀時間/光照）"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "為什麼不撿死人的東西",
+     "truth": "小時候撿過一個死者口袋裡的照片，照片裡的人跟他長得很像，從此不敢再撿",
+     "revealAffinity": 60
+    }
+   ],
+   "grudgeSensitivity": 2,
+   "growthRate": 3,
+   "traits": [
+    "brave",
+    "content"
+   ]
+  },
+  "water_merchant_aquan": {
+   "name": "水商・阿泉",
+   "patienceMax": 75,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 0,
+    "workEnd": 12000,
+    "restStart": 12000,
+    "restEnd": 14000,
+    "sleepStart": 14000,
+    "sleepEnd": 0
+   },
+   "skills": {
+    "trade": 4,
+    "intel": 2
+   },
+   "weaknesses": [
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "怕帳本被議會查（純台詞，dialogueOnly）"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "多倒的半杯水哪來",
+     "truth": "她把自己那份水扣下來補給老人，帳本上寫的是損耗，議會查到會罰她",
+     "revealAffinity": 70
+    }
+   ],
+   "grudgeSensitivity": 2,
+   "growthRate": 2,
+   "traits": [
+    "greedy",
+    "chatty"
+   ]
+  },
+  "mechanic_laojin": {
+   "name": "機械師・老金",
+   "patienceMax": 45,
+   "emotionTendency": {
+    "dominant": "IRRITATED",
+    "temperament": 3
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 1000,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 1000
+   },
+   "skills": {
+    "craft": 4,
+    "trade": 2,
+    "combat": 1
+   },
+   "weaknesses": [
+    {
+     "type": "custom",
+     "level": 2,
+     "note": "右手舊傷陰天會抖（純台詞，dialogueOnly）"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "不修鏽幫軍火的原因",
+     "truth": "年輕時修過一把槍，隔天那把槍打死了他鄰居，從此只修工具不修武器給幫派",
+     "revealAffinity": 70
+    }
+   ],
+   "grudgeSensitivity": 3,
+   "growthRate": 1,
+   "traits": [
+    "smart",
+    "quiet"
+   ]
+  },
+  "doctor_baige": {
+   "name": "流浪醫生・白鴿",
+   "patienceMax": 85,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0
+   },
+   "skills": {
+    "heal": 4,
+    "gather": 2,
+    "intel": 2
+   },
+   "weaknesses": [
+    {
+     "type": "monster",
+     "level": 2,
+     "note": "遇到敵對生物後退，靠玩家或哨兵"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "為什麼離開舊醫院",
+     "truth": "大停電那晚她在手術台邊守了一夜，病人還是沒救回來，她覺得留在一個地方救不了所有人",
+     "revealAffinity": 60
+    }
+   ],
+   "grudgeSensitivity": 1,
+   "growthRate": 2,
+   "traits": [
+    "kind",
+    "brave"
+   ]
+  },
+  "sentry_heiya": {
+   "name": "幫派哨兵・黑牙",
+   "patienceMax": 40,
+   "emotionTendency": {
+    "dominant": "IRRITATED",
+    "temperament": 3
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 4000,
+    "workEnd": 16000,
+    "restStart": 16000,
+    "restEnd": 18000,
+    "sleepStart": 18000,
+    "sleepEnd": 4000
+   },
+   "skills": {
+    "guard": 3,
+    "combat": 2,
+    "trade": 1
+   },
+   "weaknesses": [
+    {
+     "type": "monster",
+     "level": 2,
+     "note": "膽子不大，敵對生物太多先退回崗哨邊"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "放過難民的事",
+     "truth": "他放過的難民裡有他失散多年的妹妹，他沒認出來，是事後聽小波廣播才知道的",
+     "revealAffinity": 80
+    }
+   ],
+   "grudgeSensitivity": 3,
+   "growthRate": 2,
+   "traits": [
+    "ruthless",
+    "brave"
+   ]
+  },
+  "radio_host_xiaobo": {
+   "name": "收音機主播・小波",
+   "patienceMax": 65,
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 2
+   },
+   "schedule": {
+    "homePos": "spawn",
+    "workStart": 11000,
+    "workEnd": 15000,
+    "restStart": 15000,
+    "restEnd": 17000,
+    "sleepStart": 17000,
+    "sleepEnd": 5000
+   },
+   "skills": {
+    "intel": 3,
+    "perform": 3,
+    "trade": 1
+   },
+   "weaknesses": [
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "怕發射機壞掉沒人聽他說話（純台詞，dialogueOnly）"
+    }
+   ],
+   "secrets": [
+    {
+     "topic": "聽眾到底有幾個人",
+     "truth": "他其實不知道有沒有人在聽，發射機功率只夠半個聚落，他播的是給自己聽的",
+     "revealAffinity": 50
+    }
+   ],
+   "grudgeSensitivity": 1,
+   "growthRate": 2,
+   "traits": [
+    "chatty",
+    "smart"
+   ]
+  },
+  "priest_anser": {
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 1,
+   "name": "牧師・安瑟",
+   "patienceMax": 85,
+   "schedule": {
+    "homePos": "spawn",
+    "restEnd": 13000,
+    "restStart": 11000,
+    "sleepEnd": 0,
+    "sleepStart": 13000,
+    "workEnd": 11000,
+    "workStart": 0
+   },
+   "secrets": [
+    {
+     "evade": "聖光派我來哪，我就去哪。河邊村很好，真的。",
+     "revealAffinity": 70,
+     "topic": "為什麼年紀輕輕來河邊村",
+     "truth": "在王都大教堂主持復活時救回一個不該救的人，被調來邊境村莊，名義上是歷練"
+    }
+   ],
+   "skills": {
+    "combat": 0,
+    "heal": 3,
+    "info": 2
+   },
+   "weaknesses": [
+    {
+     "level": 1,
+     "note": "怕黑1級：夜晚不離教堂燈光範圍（台詞為主，行為只走作息回家）",
+     "type": "darkness"
+    }
+   ]
+  },
+  "lighthouse_laowu": {
+   "name": "守燈人・老霧",
+   "patienceMax": 70,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 2,
+   "skills": {
+    "guard": 3,
+    "intel": 2
+   },
+   "schedule": {
+    "workStart": 11000,
+    "workEnd": 13000,
+    "restStart": 13000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "上一任守燈人失蹤那晚",
+     "truth": "他那晚看見上一任提著燈走進霧裡，喊了沒回應——他自己定的規矩，他先犯了。老霧沒跟任何人說，怕鎮上人從此不敢守燈",
+     "evade": "那晚霧大。燈亮著，人沒了。就這樣。",
+     "revealAffinity": 70
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "darkness",
+     "level": 3,
+     "note": "怕黑3級：燈塔燈一滅就僵住，夜晚不離燈光範圍（行為走作息回家，僵住是台詞）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "耳背，霧鐘聲卻聽得比誰都清（純台詞）"
+    }
+   ],
+   "traits": [
+    "quiet",
+    "veteran",
+    "kind"
+   ]
+  },
+  "netmender_ayue": {
+   "name": "補網婆・阿月",
+   "patienceMax": 80,
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 3
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 1,
+   "skills": {
+    "craft": 3,
+    "info": 3,
+    "trade": 2
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 10000,
+    "restStart": 10000,
+    "restEnd": 12000,
+    "sleepStart": 12000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "她傳話的規矩",
+     "truth": "她年輕時傳錯一句話，害一對夫妻冷戰三年，從此只傳好話，壞話聽了就當沒聽見",
+     "evade": "我這嘴啊，只說好聽的。不好聽的，風吹走了。",
+     "revealAffinity": 40
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "thunder",
+     "level": 2,
+     "note": "怕打雷2級：雷雨天收攤回家（程式讀天氣）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "眼睛花，穿針要瞇半天（純台詞）"
+    }
+   ],
+   "traits": [
+    "kind",
+    "chatty",
+    "honest"
+   ]
+  },
+  "ferryman_dachuan": {
+   "name": "擺渡人・大川",
+   "patienceMax": 45,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 2
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 3,
+   "skills": {
+    "combat": 2,
+    "guard": 2,
+    "gather": 1
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "他為什麼不問來歷",
+     "truth": "他年輕時載過一個逃犯，問了來歷，後來被官府盤問差點坐牢，從此船上只談天氣和價錢",
+     "evade": "問那麼多幹嘛。船到岸，你我兩清。",
+     "revealAffinity": 55
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "custom",
+     "level": 2,
+     "note": "怕霧裡的喊聲2級：聽見不認識的聲音喊名字會停槳聽完才走（純台詞，行為只走跟隨/待命）"
+    },
+    {
+     "type": "water",
+     "level": 1,
+     "note": "不會游泳1級：落水只抓船沿（台詞為主）"
+    }
+   ],
+   "traits": [
+    "brave",
+    "quiet",
+    "honest"
+   ]
+  },
+  "saltmerchant_xiaoman": {
+   "name": "鹽商・小滿",
+   "patienceMax": 50,
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 3
+   },
+   "growthRate": 3,
+   "grudgeSensitivity": 3,
+   "skills": {
+    "trade": 4,
+    "intel": 3
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 10000,
+    "restStart": 10000,
+    "restEnd": 12000,
+    "sleepStart": 12000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "她爹鹽倉摻沙的事",
+     "truth": "她爹當年鹽裡摻沙被公會除名，家道中落，她拚命賺錢其實想替爹把欠漁民的錢還清，沒人知道",
+     "evade": "我家的事，不勞你操心。鹽要不要？",
+     "revealAffinity": 65
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "water",
+     "level": 3,
+     "note": "怕潮3級：鹽倉進水是命，雨天整天守倉（台詞+作息，淹水行為未實作）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "怕被說靠家裡，聽到就炸毛（純台詞）"
+    }
+   ],
+   "traits": [
+    "greedy",
+    "cunning",
+    "chatty"
+   ]
+  },
+  "fogreader_ling": {
+   "name": "霧占・鈴",
+   "patienceMax": 60,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 3,
+   "grudgeSensitivity": 1,
+   "skills": {
+    "intel": 3,
+    "perform": 2,
+    "trade": 1
+   },
+   "schedule": {
+    "workStart": 4000,
+    "workEnd": 12000,
+    "restStart": 12000,
+    "restEnd": 14000,
+    "sleepStart": 14000,
+    "sleepEnd": 4000,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "霧占的真相",
+     "truth": "她根本沒有神通，霧的流向是她跟老霧學的天氣觀察，占卜只是包裝，鎮上人信這個，她就順著演",
+     "evade": "霧說的。我只是翻譯。",
+     "revealAffinity": 60
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "person",
+     "level": 2,
+     "note": "怕人群2級：人多就退到霧裡，攤位只在鎮邊（站位+台詞）"
+    },
+    {
+     "type": "thunder",
+     "level": 1,
+     "note": "雷聲會打斷她聽霧（純台詞）"
+    }
+   ],
+   "traits": [
+    "smart",
+    "cunning",
+    "quiet"
+   ]
+  },
+  "innkeeper_hongmei": {
+   "name": "驛站老闆娘・紅梅",
+   "patienceMax": 85,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 2
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 2,
+   "skills": {
+    "trade": 3,
+    "craft": 2,
+    "heal": 1
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "她為什麼不趕暴風雪的客人",
+     "truth": "她年輕時在暴風雪夜被一家驛站趕出來，差點凍死在風口，是巴雪的爹把她背回來的，從此她的門雪夜不關",
+     "evade": "雪夜趕人，那是殺人。我不做。",
+     "revealAffinity": 50
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "fire",
+     "level": 3,
+     "note": "怕火3級：雪屋失火無處逃，廚房火源她親自盯，見明火靠近囤糧區會出聲制止（台詞+站位，遠離火行為待弱點選單實作）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "怕囤糧見底，半夜會起來數糧袋（純台詞）"
+    }
+   ],
+   "traits": [
+    "kind",
+    "chatty",
+    "brave"
+   ]
+  },
+  "guide_baxue": {
+   "name": "嚮導・巴雪",
+   "patienceMax": 55,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 2,
+   "skills": {
+    "combat": 2,
+    "guard": 3,
+    "gather": 2
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "他膝蓋的舊傷",
+     "truth": "他年輕時硬帶一隊商人闖暴風雪，雪崩埋了半隊，他挖人挖到膝蓋凍傷，從此天氣不對絕不硬上",
+     "evade": "舊傷。天氣冷就疼。沒什麼。",
+     "revealAffinity": 60
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "thunder",
+     "level": 2,
+     "note": "怕巨響2級：雷聲/爆炸聲會讓他立刻停步看雪坡（情緒+台詞）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "膝蓋舊傷，陡坡走得慢（純台詞）"
+    }
+   ],
+   "traits": [
+    "brave",
+    "quiet",
+    "veteran"
+   ]
+  },
+  "snowherbalist_dongqing": {
+   "name": "雪藥師・冬青",
+   "patienceMax": 80,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 1
+   },
+   "growthRate": 2,
+   "grudgeSensitivity": 1,
+   "skills": {
+    "heal": 3,
+    "gather": 3,
+    "trade": 2
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "她為什麼留在雪線",
+     "truth": "她在山下醫館誤診害死過一個病人，自我放逐到雪線，覺得這裡的人更需要她，也更不會有人提起那件事",
+     "evade": "山下人多。山上清靜，適合我。",
+     "revealAffinity": 70
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "darkness",
+     "level": 2,
+     "note": "怕黑2級：夜裡採藥迷過路，天黑不出驛站（作息回家）"
+    },
+    {
+     "type": "monster",
+     "level": 1,
+     "note": "怕狼群，採藥只走嚮導標過的路（台詞）"
+    }
+   ],
+   "traits": [
+    "kind",
+    "smart",
+    "honest"
+   ]
+  },
+  "farrier_tiezhu": {
+   "name": "釘掌匠・鐵柱",
+   "patienceMax": 50,
+   "emotionTendency": {
+    "dominant": "CALM",
+    "temperament": 2
+   },
+   "growthRate": 1,
+   "grudgeSensitivity": 3,
+   "skills": {
+    "craft": 4,
+    "combat": 1,
+    "trade": 2
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "他為什麼不二價",
+     "truth": "他年輕時貪便宜用薄鐵打馬掌，商隊在山路上掉掌翻車死了人，從此只用好鐵、只報實價",
+     "evade": "價就是這個價。鐵不會騙人。",
+     "revealAffinity": 55
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "water",
+     "level": 2,
+     "note": "怕冷水2級：淬火濺水會跳開，冬天不碰冰河（台詞+站位）"
+    },
+    {
+     "type": "custom",
+     "level": 1,
+     "note": "怕紅梅數糧袋的聲音，聽見就知道又要省吃（純台詞）"
+    }
+   ],
+   "traits": [
+    "quiet",
+    "honest",
+    "veteran"
+   ]
+  },
+  "postman_afeng": {
+   "name": "郵差・阿風",
+   "patienceMax": 65,
+   "emotionTendency": {
+    "dominant": "HAPPY",
+    "temperament": 4
+   },
+   "growthRate": 3,
+   "grudgeSensitivity": 1,
+   "skills": {
+    "intel": 2,
+    "perform": 2,
+    "gather": 1
+   },
+   "schedule": {
+    "workStart": 0,
+    "workEnd": 12000,
+    "restStart": 12000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+   },
+   "secrets": [
+    {
+     "topic": "那封沒送到的信",
+     "truth": "那封信是他寫給山下姑娘的，寫了三年不敢寄，假裝是收信人搬走，其實寄件人就是他自己",
+     "evade": "別人的信。我不能拆，也不能說。",
+     "revealAffinity": 45
+    }
+   ],
+   "weaknesses": [
+    {
+     "type": "monster",
+     "level": 3,
+     "note": "怕怪物3級：夜裡聽見狼叫就躲進驛站，絕不夜行（作息+情緒）"
+    },
+    {
+     "type": "darkness",
+     "level": 2,
+     "note": "怕黑2級：天黑前必進驛站（作息）"
+    }
+   ],
+   "traits": [
+    "chatty",
+    "brave",
+    "rookie"
+   ]
+  }
+ }
+}

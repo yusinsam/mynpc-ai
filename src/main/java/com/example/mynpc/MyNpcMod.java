@@ -1,0 +1,62 @@
+package com.example.mynpc;
+
+import com.example.mynpc.platform.config.PresetStore;
+import com.example.mynpc.platform.entity.CustomNpc;
+import com.example.mynpc.platform.registry.ModEntities;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import com.example.mynpc.platform.chat.ChatService;
+import net.neoforged.neoforge.common.NeoForge;
+import com.example.mynpc.platform.relation.RelationService;
+import net.minecraft.server.level.ServerLevel;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+
+@Mod(MyNpcMod.MOD_ID)
+public class MyNpcMod {
+    public static final String MOD_ID = "mynpc";
+
+    public MyNpcMod(IEventBus modEventBus, ModContainer modContainer) {
+        ModEntities.ENTITIES.register(modEventBus);
+        ChatService.ensureConfigFile(); // 1.6.1 首次啟動自動產生 mynpc.properties
+        modEventBus.addListener(this::onEntityAttributeCreation);
+        // 第五步：開服載入 config/mynpc/worlds + npcs（第一次自動釋出範例）。
+        NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) -> PresetStore.ensureLoaded());
+        // 1.1：伺服器停止清靜態狀態，單人重開世界不殘留舊記憶/鎖（審查第 13 項）。
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+            ChatService.clearStaticState();
+            PresetStore.clearCache();
+            RelationService.clearStaticState();
+            com.example.mynpc.platform.god.GodService.clearStaticState();
+        });
+        // 1.5 八卦每日結算掛 LevelTick（換日傳播一層，不依賴實體是否載入）
+        NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
+            if (event.getLevel() instanceof ServerLevel sl) {
+                RelationService.onLevelTick(sl);
+            }
+        });
+        // 1.7 新手引導：玩家進世界提示按 N（每次登入一句，不洗版）
+        NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) -> {
+                    if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                "【MyNPC】按 N 開選單創建 NPC，右鍵 NPC 聊天。第一次玩先按 N → 怎麼玩。"));
+                    }
+                });
+        // 1.5 NPC 載入（區塊回來/重啟）：綁 pending 邊＋套卸載期間待結算
+        NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent event) -> {
+            if (event.getLevel() instanceof ServerLevel sl
+                    && event.getEntity() instanceof CustomNpc npc) {
+                RelationService.onSpawn(sl, npc, false);
+            }
+        });
+    }
+
+    private void onEntityAttributeCreation(EntityAttributeCreationEvent event) {
+        event.put(ModEntities.NPC.get(), CustomNpc.createAttributes().build());
+    }
+}

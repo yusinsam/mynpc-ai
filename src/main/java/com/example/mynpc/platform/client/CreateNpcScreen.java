@@ -1,0 +1,591 @@
+package com.example.mynpc.platform.client;
+
+import com.example.mynpc.core.Factions;
+import com.example.mynpc.core.Traits;
+import com.example.mynpc.platform.network.CreateNpcPayload;
+import com.example.mynpc.platform.spawn.NpcSpawner;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 1.7 創建/編輯 NPC：三步內完成——1 填名字人設 2（可選）AI 幫我完善 3 按創建。
+ * 基本頁：名字、人設、外觀、職業；進階頁：特質多選（互斥自動擋）、耐心滑桿、
+ * 秘密、勢力。外觀（31 種）/職業/勢力都是點開列表直接選，不再循環點；
+ * 勢力列表另有「自訂」可打新勢力名，編碼成 factionId="custom:&lt;名稱&gt;"
+ * 沿用既有 extraJson 欄位送出（Server 端需放行 custom: 前綴才會真的存下）。
+ * 全部白話標籤＋說明行，新手不用打指令。
+ */
+public class CreateNpcScreen extends Screen {
+    private static final String[] SKIN_NAMES = {"林好風", "凱風", "磚頭風", "米米風", "無名風", "鯨鯨風",
+            "老錘風", "青囊風", "星婆風", "阿海風", "墨先生風", "小六風", "小爵爺風", "鍋爺風",
+            "鐵皮風", "阿泉風", "老金風", "白鴿風", "黑牙風", "小波風", "安瑟風",
+            "老霧風", "阿月風", "大川風", "小滿風", "鈴風", "紅梅風", "巴雪風", "冬青風", "鐵柱風", "阿風風"};
+    private static final String[][] PROFESSIONS = {
+            {"villager", "村民（作息生活）"}, {"merchant", "商人（開店交易）"},
+            {"mercenary", "雇傭兵（可僱傭護衛）"}, {"guard", "守衛（巡邏打怪）"},
+            {"wanderer", "旅人（到處遊走）"}, {"blacksmith", "鐵匠"}, {"herbalist", "藥師"},
+            {"fortuneteller", "占卜師"}, {"priest", "牧師（可復活別人）"}};
+    private static final String[] FACTION_IDS =
+            {"none", "river_village", "holy_church", "kingdom", "guild", "scavengers", "wasteland_gang"};
+
+    private final String editUuid;
+    private final boolean canUseAi;
+    // 狀態保存（init 重建/resize 不遺失）
+    private String name;
+    private String persona;
+    private int skinId;
+    private int professionIdx = 0;
+    private int factionIdx = 0;
+    private boolean customFaction = false;   // 目前選的是自訂勢力（非既有 7 個）
+    private String customFactionName = "";   // 已套用的自訂勢力名
+    private String customFactionDraft = "";  // 輸入框草稿，按「用這個勢力」才套用
+    private boolean factionCustomEditing = false; // 勢力頁是否展開自訂輸入框
+    private int patience = 65;
+    private String secretTopic = "";
+    private String secretEvade = "";
+    private final Set<String> selectedTraits = new LinkedHashSet<>();
+    private final Set<String> selectedWeaknesses = new LinkedHashSet<>(); // water/fire/thunder/dark，行為弱點多選
+    private boolean advancedPage = false;
+    private boolean professionPage = false;
+    private boolean skinPage = false;
+    private boolean factionPage = false;
+    private String statusLine = "";
+    private boolean aiWaiting = false;
+    private int aiWaitTicks = 0;
+    private String backupPersona;
+    private String backupTopic;
+    private String backupEvade;
+
+    // 1.8.1 版面：面板高度由內容算出再置中，Scale2/3/4 同一套公式不重疊。
+    private int layPanelTop, layTitleY, layContentY, layStatusY, layBottomY, layPanelBottom;
+    private int layX, layContentW, layH, layGap;
+    private String label1 = "", label2 = "";
+    private int label1Y, label2Y;
+
+    private EditBox nameBox;
+    private EditBox personaBox;
+    private EditBox secretBox;
+    private EditBox factionBox;
+    private Button confirmButton;
+    private Button aiButton;
+
+    public CreateNpcScreen(boolean canUseAi) {
+        this(null, "", "", 0, "", canUseAi);
+    }
+
+    public CreateNpcScreen(String editUuid, String name, String persona, int skinId,
+                           String extraJson, boolean canUseAi) {
+        super(Component.literal(editUuid == null ? "創建 NPC" : "編輯 NPC"));
+        this.editUuid = editUuid;
+        this.canUseAi = canUseAi;
+        this.name = name == null ? "" : name;
+        this.persona = persona == null ? "" : persona;
+        this.skinId = Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, skinId));
+        parseExtra(extraJson);
+    }
+
+    private void parseExtra(String json) {
+        if (json == null || json.isBlank()) return;
+        try {
+            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+            String prof = o.has("professionId") ? o.get("professionId").getAsString() : "";
+            for (int i = 0; i < PROFESSIONS.length; i++) {
+                if (PROFESSIONS[i][0].equals(prof)) professionIdx = i;
+            }
+            if (o.has("traits") && o.get("traits").isJsonArray()) {
+                for (var el : o.getAsJsonArray("traits")) {
+                    if (el.isJsonPrimitive()) selectedTraits.add(el.getAsString());
+                }
+            }
+            if (o.has("weaknesses") && o.get("weaknesses").isJsonPrimitive()) {
+                for (String w : o.get("weaknesses").getAsString().split(",")) {
+                    if (!w.isBlank()) selectedWeaknesses.add(w.strip());
+                }
+            }
+            if (o.has("patience")) patience = Math.max(20, Math.min(100, o.get("patience").getAsInt()));
+            if (o.has("secretTopic")) secretTopic = o.get("secretTopic").getAsString();
+            if (o.has("secretEvade")) secretEvade = o.get("secretEvade").getAsString();
+            String faction = o.has("factionId") ? o.get("factionId").getAsString() : "none";
+            boolean knownFaction = false;
+            for (int i = 0; i < FACTION_IDS.length; i++) {
+                if (FACTION_IDS[i].equals(faction)) { factionIdx = i; knownFaction = true; }
+            }
+            if (!knownFaction && faction != null && !faction.isBlank()) {
+                // 自訂勢力：本畫面編碼為 custom:<名稱>；裸字串也當自訂名接住（相容舊存檔）
+                customFaction = true;
+                customFactionName = faction.startsWith("custom:")
+                        ? faction.substring("custom:".length()).strip() : faction.strip();
+                customFactionDraft = customFactionName;
+                if (customFactionName.isBlank()) customFaction = false;
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void saveBoxes() {
+        if (nameBox != null) name = nameBox.getValue();
+        if (personaBox != null) persona = personaBox.getValue();
+        if (secretBox != null) secretTopic = secretBox.getValue();
+        // 只在自訂輸入框還開著時讀，避免離開勢力頁後舊框覆寫草稿
+        if (factionBox != null && factionPage && factionCustomEditing) {
+            customFactionDraft = factionBox.getValue();
+        }
+    }
+
+    private int contentHeight() {
+        int h = layH, g = layGap;
+        if (professionPage) return 11 + 3 * (h + g) - g + g + h;
+        if (skinPage) return 11 + 8 * (h + g) - g + g + h; // 31 skin / 4 欄 = 8 列
+        if (factionPage) return 11 + 4 * (h + g) - g + g
+                + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
+        if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + 11 + h + g + h; // +弱點列
+        return 11 + h + g + 11 + h + g + h + g + h + g + h;
+    }
+
+    private void computeLayout() {
+        layH = this.height >= 340 ? 20 : 18;
+        layGap = this.height >= 340 ? 6 : 4;
+        int panelW = Math.min(360, this.width - 16);
+        layContentW = panelW - 28;
+        layX = this.width / 2 - layContentW / 2;
+        int panelH = 18 + contentHeight() + 26 + 4 + layH + 6;
+        if (panelH > this.height - 8) { // 極小視窗再縮一級，寧可擠也不要疊
+            layH = 16; layGap = 3;
+            panelH = 18 + contentHeight() + 26 + 4 + layH + 6;
+        }
+        layPanelTop = Math.max(4, (this.height - panelH) / 2);
+        layTitleY = layPanelTop + 6;
+        layContentY = layPanelTop + 18;
+        layStatusY = layContentY + contentHeight() + 4;
+        layBottomY = layStatusY + 26 + 4;
+        layPanelBottom = layBottomY + layH + 6;
+    }
+
+    @Override
+    protected void init() {
+        saveBoxes();
+        computeLayout();
+        if (skinPage) initSkin();
+        else if (professionPage) initProfession();
+        else if (factionPage) initFaction();
+        else if (!advancedPage) initBasic();
+        else initAdvanced();
+        int cx = this.width / 2;
+        confirmButton = Button.builder(
+                Component.literal(editUuid == null ? "✔ 創建（就這樣）" : "✔ 存檔修改"), b -> confirm())
+                .bounds(cx - 103, layBottomY, 130, layH).build();
+        addRenderableWidget(confirmButton);
+        addRenderableWidget(Button.builder(Component.literal("取消"), b -> onClose())
+                .bounds(cx + 33, layBottomY, 70, layH).build());
+        updateConfirmState();
+    }
+
+    private void initBasic() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "① 名字"; label1Y = y; y += 11;
+        nameBox = new EditBox(font, x + 30, y, w - 60, h, Component.literal("名字"));
+        nameBox.setMaxLength(NpcSpawner.MAX_NAME_LENGTH);
+        nameBox.setHint(Component.literal("例如：阿珍"));
+        nameBox.setValue(name);
+        addRenderableWidget(nameBox); y += h + g;
+        label2 = "② 他是怎樣的人（一句話也行，之後可改）"; label2Y = y; y += 11;
+        personaBox = new EditBox(font, x, y, w, h, Component.literal("人設"));
+        personaBox.setMaxLength(NpcSpawner.MAX_PERSONA_LENGTH);
+        personaBox.setHint(Component.literal("一句話也行：怕水的雇傭兵，講話很直"));
+        personaBox.setValue(persona);
+        addRenderableWidget(personaBox); y += h + g;
+        int aiW = backupPersona != null ? w - 116 : Math.min(220, w);
+        aiButton = Button.builder(Component.literal(aiWaiting ? "AI 思考中…"
+                        : canUseAi ? "✨ AI 幫我完善人設" : "✨ AI 完善（需先填金鑰）"), b -> askAi())
+                .bounds(x, y, aiW, h).build();
+        aiButton.active = canUseAi && !aiWaiting;
+        addRenderableWidget(aiButton);
+        if (backupPersona != null) {
+            addRenderableWidget(Button.builder(Component.literal("還原我的原稿"), b -> {
+                        persona = backupPersona; secretTopic = backupTopic; secretEvade = backupEvade;
+                        backupPersona = null; statusLine = "已還原你寫的版本。";
+                        rebuildWidgets();
+                    }).bounds(x + aiW + 6, y, 110, h).build());
+        }
+        y += h + g;
+        label2 = "弱點（真的會躲：怕水繞岸、怕火遠離火）"; label2Y = y; y += 11;
+        String[][] weaks = {{"water","怕水"},{"fire","怕火"},{"thunder","怕打雷"},{"dark","怕黑"}};
+        int weakW = (w - 18) / 4;
+        for (int i = 0; i < weaks.length; i++) {
+            String wid = weaks[i][0];
+            addRenderableWidget(Button.builder(Component.literal(
+                    (selectedWeaknesses.contains(wid) ? "✔ " : "") + weaks[i][1]), b -> {
+                        if (!selectedWeaknesses.remove(wid)) selectedWeaknesses.add(wid);
+                        saveBoxes(); rebuildWidgets();
+                    }).bounds(x + i * (weakW + 6), y, weakW, h).build());
+        }
+        y += h + g;
+        int half = (w - 6) / 2;
+        // 外觀：點開列表直接選（不再循環點 21 次，比照職業選單）
+        addRenderableWidget(Button.builder(skinLabel(), b -> {
+                    saveBoxes(); skinPage = true; rebuildWidgets();
+                }).bounds(x, y, half, h).build());
+        // 職業：點開列表直接選（不再循環點九次）
+        addRenderableWidget(Button.builder(professionLabel(), b -> {
+                    saveBoxes(); professionPage = true; rebuildWidgets();
+                }).bounds(x + half + 6, y, w - half - 6, h).build());
+        y += h + g;
+        addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
+                    saveBoxes(); advancedPage = true; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        setInitialFocus(nameBox);
+    }
+
+    /** 職業列表頁：全部 9 種一次攤開，點哪個選哪個，選完回基本頁。 */
+    private void initProfession() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "選職業（點一個就好）"; label1Y = y; label2 = ""; y += 11;
+        int colW = (w - 12) / 3;
+        for (int i = 0; i < PROFESSIONS.length; i++) {
+            final int idx = i;
+            int bx = x + (i % 3) * (colW + 6);
+            int by = y + (i / 3) * (h + g);
+            addRenderableWidget(Button.builder(Component.literal(
+                            (idx == professionIdx ? "✔ " : "") + PROFESSIONS[idx][1]), b -> {
+                        professionIdx = idx;
+                        professionPage = false;
+                        statusLine = "職業選好了：" + PROFESSIONS[idx][1] + "。";
+                        rebuildWidgets();
+                    }).bounds(bx, by, colW, h).build());
+        }
+        y += 3 * (h + g) - g + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改職業）"), b -> {
+                    professionPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    /** 外觀列表頁：31 種 skin 全部攤開（4 欄 × 8 列），點哪個選哪個，選完回基本頁。 */
+    private void initSkin() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "選外觀（點一個就好）"; label1Y = y; label2 = ""; y += 11;
+        int colW = (w - 18) / 4;
+        int count = Math.min(SKIN_NAMES.length, NpcSpawner.SKIN_COUNT);
+        for (int i = 0; i < count; i++) {
+            final int idx = i;
+            int bx = x + (i % 4) * (colW + 6);
+            int by = y + (i / 4) * (h + g);
+            addRenderableWidget(Button.builder(Component.literal(
+                            (idx == skinId ? "✔ " : "") + SKIN_NAMES[idx]), b -> {
+                        skinId = idx;
+                        skinPage = false;
+                        statusLine = "外觀選好了：" + SKIN_NAMES[idx] + "。";
+                        rebuildWidgets();
+                    }).bounds(bx, by, colW, h).build());
+        }
+        y += 6 * (h + g) - g + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改外觀）"), b -> {
+                    skinPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    /**
+     * 勢力列表頁：既有 7 勢力＋「✏ 自訂…」共 8 格（2 欄 × 4 列）。
+     * 點既有勢力直接套用回進階頁；點自訂展開輸入框，打好按「用這個勢力」
+     * 才套用（草稿與已套用分開，返回不改原本選擇）。
+     */
+    private void initFaction() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "選勢力（點一個就好，也可以自訂）"; label1Y = y; label2 = ""; y += 11;
+        int colW = (w - 6) / 2;
+        for (int i = 0; i < FACTION_IDS.length; i++) {
+            final int idx = i;
+            int bx = x + (i % 2) * (colW + 6);
+            int by = y + (i / 2) * (h + g);
+            addRenderableWidget(Button.builder(Component.literal(
+                            (!customFaction && idx == factionIdx ? "✔ " : "")
+                                    + Factions.name(FACTION_IDS[idx])), b -> {
+                        factionIdx = idx;
+                        customFaction = false;
+                        factionCustomEditing = false;
+                        factionPage = false;
+                        statusLine = "勢力選好了：" + Factions.name(FACTION_IDS[idx]) + "。";
+                        rebuildWidgets();
+                    }).bounds(bx, by, colW, h).build());
+        }
+        int customIdx = FACTION_IDS.length; // 第 8 格
+        addRenderableWidget(Button.builder(Component.literal(
+                        (customFaction ? "✔ " : "") + "✏ 自訂勢力…"), b -> {
+                    saveBoxes();
+                    if (customFaction && !factionCustomEditing) {
+                        customFactionDraft = customFactionName;
+                    }
+                    factionCustomEditing = true;
+                    statusLine = "打一個新勢力名字，例如：鯨魚幫。";
+                    rebuildWidgets();
+                }).bounds(x + (customIdx % 2) * (colW + 6), y + (customIdx / 2) * (h + g),
+                        colW, h).build());
+        y += 4 * (h + g) - g + g;
+        if (factionCustomEditing) {
+            factionBox = new EditBox(font, x, y, w - 116, h, Component.literal("自訂勢力名"));
+            factionBox.setMaxLength(16);
+            factionBox.setHint(Component.literal("新勢力名字（最多 16 字）"));
+            factionBox.setValue(customFactionDraft);
+            addRenderableWidget(factionBox);
+            addRenderableWidget(Button.builder(Component.literal("用這個勢力"), b -> {
+                        saveBoxes();
+                        if (applyCustomFactionDraft()) {
+                            factionPage = false;
+                            factionCustomEditing = false;
+                        }
+                        rebuildWidgets();
+                    }).bounds(x + w - 110, y, 110, h).build());
+            setInitialFocus(factionBox);
+            y += h + g;
+        }
+        addRenderableWidget(Button.builder(Component.literal("← 回進階設定（不改勢力）"), b -> {
+                    saveBoxes();
+                    factionCustomEditing = false;
+                    factionPage = false;
+                    rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    /** 把自訂勢力草稿套用為目前選擇；空白回 false 並提示（不動原本選擇）。 */
+    private boolean applyCustomFactionDraft() {
+        String clean = customFactionDraft == null ? ""
+                : customFactionDraft.strip().replace("|", "").strip();
+        if (clean.isBlank()) {
+            statusLine = "勢力名字不能空，先打一個名字，或選上面的現成勢力。";
+            return false;
+        }
+        customFaction = true;
+        customFactionName = clean;
+        customFactionDraft = clean;
+        statusLine = "勢力選好了：" + clean + "（自訂）。";
+        return true;
+    }
+
+    private void initAdvanced() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "特質（最多 4 個，每個都會影響他的行為）"; label1Y = y; y += 11;
+        List<Traits.Trait> all = new ArrayList<>(Traits.ALL.values());
+        int colW = (w - 18) / 4;
+        for (int i = 0; i < all.size(); i++) {
+            Traits.Trait t = all.get(i);
+            int bx = x + (i % 4) * (colW + 6);
+            int by = y + (i / 4) * (h + g);
+            addRenderableWidget(Button.builder(traitLabel(t), b -> {
+                        if (selectedTraits.contains(t.id())) {
+                            selectedTraits.remove(t.id());
+                        } else if (selectedTraits.contains(t.opposite())) {
+                            statusLine = "「" + t.name() + "」和已選的「"
+                                    + Traits.ALL.get(t.opposite()).name() + "」互相矛盾，先取消那個。";
+                        } else if (selectedTraits.size() >= 4) {
+                            statusLine = "特質最多選 4 個，太多就沒個性了。";
+                        } else {
+                            selectedTraits.add(t.id());
+                            statusLine = "";
+                        }
+                        rebuildWidgets();
+                    }).bounds(bx, by, colW, h).build());
+        }
+        y += 4 * (h + g) - g + g;
+        addRenderableWidget(new AbstractSliderButton(x, y, w, h,
+                patienceLabel(), (patience - 20) / 80.0) {
+            @Override protected void updateMessage() { setMessage(patienceLabel()); }
+            @Override protected void applyValue() {
+                patience = 20 + (int) Math.round(this.value * 80);
+            }
+        });
+        y += h + g;
+        label2 = "秘密（好感夠高他才會說）"; label2Y = y; y += 11;
+        secretBox = new EditBox(font, x, y, w, h, Component.literal("秘密"));
+        secretBox.setMaxLength(60);
+        secretBox.setHint(Component.literal("他不想說的事（可留空），例如：為什麼離開王都"));
+        secretBox.setValue(secretTopic);
+        addRenderableWidget(secretBox);
+        y += h + g;
+        int half = (w - 6) / 2;
+        // 勢力：點開列表選（既有 7 個＋自訂輸入），不再循環點
+        addRenderableWidget(Button.builder(factionLabel(), b -> {
+                    saveBoxes(); factionPage = true; rebuildWidgets();
+                }).bounds(x, y, half, h).build());
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+                    saveBoxes(); advancedPage = false; rebuildWidgets();
+                }).bounds(x + half + 6, y, w - half - 6, h).build());
+    }
+
+    private Component skinLabel() {
+        return Component.literal("外觀：" + SKIN_NAMES[skinId] + " ▼");
+    }
+
+    private Component professionLabel() {
+        return Component.literal("職業：" + PROFESSIONS[professionIdx][1] + " ▼");
+    }
+
+    private Component factionLabel() {
+        String shown = customFaction && !customFactionName.isBlank()
+                ? customFactionName : Factions.name(FACTION_IDS[factionIdx]);
+        return Component.literal("勢力：" + shown + " ▼");
+    }
+
+    private Component traitLabel(Traits.Trait t) {
+        return Component.literal((selectedTraits.contains(t.id()) ? "✔ " : "") + t.name());
+    }
+
+    private Component patienceLabel() {
+        String desc = patience < 40 ? "脾氣急" : patience < 70 ? "普通" : "很有耐心";
+        return Component.literal("耐心：" + patience + "（" + desc + "，拖動調整）");
+    }
+
+    private void askAi() {
+        saveBoxes();
+        if (name.isBlank() && persona.isBlank()) {
+            statusLine = "先寫一點東西：至少填名字，或寫一句他是怎樣的人。";
+            return;
+        }
+        backupPersona = persona;
+        backupTopic = secretTopic;
+        backupEvade = secretEvade;
+        aiWaiting = true;
+        aiWaitTicks = 0;
+        statusLine = "AI 正在幫你完善，幾秒就好…";
+        JsonObject draft = new JsonObject();
+        draft.addProperty("name", name);
+        draft.addProperty("profession", PROFESSIONS[professionIdx][1]);
+        draft.addProperty("persona", persona);
+        draft.addProperty("secretTopic", secretTopic);
+        PacketDistributor.sendToServer(
+                new com.example.mynpc.platform.network.PersonaPayloads.Request(draft.toString()));
+        rebuildWidgets();
+    }
+
+    /** Server 回填（畫面已關會被 handler 丟棄）。 */
+    public void applyRefined(String resultJson, boolean ok) {
+        aiWaiting = false;
+        try {
+            JsonObject o = JsonParser.parseString(resultJson).getAsJsonObject();
+            if (!ok) {
+                statusLine = o.has("error") ? o.get("error").getAsString() : "AI 完善失敗，再試一次。";
+                backupPersona = null;
+            } else {
+                if (o.has("persona")) persona = o.get("persona").getAsString();
+                if (o.has("secretTopic")) secretTopic = o.get("secretTopic").getAsString();
+                if (o.has("secretEvade")) secretEvade = o.get("secretEvade").getAsString();
+                if (o.has("suggestedPatience")) {
+                    patience = Math.max(20, Math.min(100, o.get("suggestedPatience").getAsInt()));
+                }
+                if (o.has("traits") && o.get("traits").isJsonArray()) {
+                    selectedTraits.clear();
+                    for (var el : o.getAsJsonArray("traits")) {
+                        if (el.isJsonPrimitive()) selectedTraits.add(el.getAsString());
+                    }
+                }
+                statusLine = "AI 完善好了，看一下，不喜歡按「還原我的原稿」。";
+            }
+        } catch (Exception e) {
+            statusLine = "AI 回的格式怪怪的，再按一次。你的草稿還在。";
+            backupPersona = null;
+        }
+        rebuildWidgets();
+    }
+
+    private String extraJson() {
+        JsonObject o = new JsonObject();
+        o.addProperty("professionId", PROFESSIONS[professionIdx][0]);
+        JsonArray arr = new JsonArray();
+        selectedTraits.forEach(arr::add);
+        o.add("traits", arr);
+        o.addProperty("patience", patience);
+        o.addProperty("secretTopic", secretTopic);
+        o.addProperty("secretEvade", secretEvade);
+        // 自訂勢力沿用既有 factionId 字串欄位，custom: 前綴與既有 id 區隔
+        o.addProperty("weaknesses", String.join(",", selectedWeaknesses));
+        o.addProperty("factionId", customFaction && !customFactionName.isBlank()
+                ? "custom:" + customFactionName : FACTION_IDS[factionIdx]);
+        return o.toString();
+    }
+
+    private void confirm() {
+        saveBoxes();
+        // 在勢力頁打了自訂名就直接按創建：先套用草稿，不要默默丟掉
+        if (factionPage && factionCustomEditing
+                && customFactionDraft != null && !customFactionDraft.isBlank()) {
+            applyCustomFactionDraft();
+        }
+        if (name.isBlank()) {
+            statusLine = "名字不能空，先幫他取個名字。";
+            advancedPage = false; professionPage = false;
+            skinPage = false; factionPage = false; factionCustomEditing = false;
+            rebuildWidgets();
+            return;
+        }
+        if (editUuid == null) {
+            PacketDistributor.sendToServer(new CreateNpcPayload(name.strip(), persona.strip(),
+                    skinId, extraJson()));
+        } else {
+            PacketDistributor.sendToServer(new com.example.mynpc.platform.network.EditNpcPayload(
+                    editUuid, name.strip(), persona.strip(), skinId, extraJson()));
+        }
+        onClose();
+    }
+
+    private void updateConfirmState() {
+        if (confirmButton != null) {
+            String current = nameBox != null ? nameBox.getValue() : name;
+            confirmButton.active = !current.isBlank();
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        updateConfirmState();
+        if (aiWaiting && ++aiWaitTicks > 20 * 40) {
+            aiWaiting = false;
+            statusLine = "等太久了，AI 可能忙。你的草稿還在，再按一次試試。";
+            rebuildWidgets();
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        computeLayout();
+        int cx = this.width / 2;
+        int panelW = Math.min(360, this.width - 16);
+        g.fill(cx - panelW / 2, layPanelTop, cx + panelW / 2, layPanelBottom, 0xB0000000);
+        super.render(g, mouseX, mouseY, partialTick);
+        g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
+                : factionPage ? "選勢力" : title.getString(), cx, layTitleY, 0xFFFFFF);
+        if (!label1.isBlank()) g.drawString(font, label1, layX, label1Y, 0xA0A0A0);
+        if (!label2.isBlank()) g.drawString(font, label2, layX, label2Y, 0xA0A0A0);
+        if (!statusLine.isBlank()) {
+            // 狀態行最多兩行、寬度夾在面板內，不壓到底部按鈕
+            String rest = statusLine;
+            int y = layStatusY;
+            for (int i = 0; i < 2 && !rest.isEmpty(); i++) {
+                String part = font.plainSubstrByWidth(rest, layContentW);
+                if (part.isEmpty()) part = rest.substring(0, 1);
+                rest = rest.substring(part.length());
+                if (i == 1 && !rest.isEmpty()) part = part + "…";
+                g.drawCenteredString(font, part, cx, y, 0xFFD75E);
+                y += 11;
+            }
+        }
+    }
+
+    @Override
+    public boolean isPauseScreen() { return false; }
+}

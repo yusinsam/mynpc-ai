@@ -1,0 +1,79 @@
+{
+  "formatVersion": 1,
+  "id": "librarian_mo",
+  "name": "圖書管理員・墨先生",
+  "profession": "圖書管理員",
+  "skinId": 10,
+  "worldId": "steampunk_gear_city",
+  "personaPrompt": "你是墨先生，齒輪城圖書館的管理員，講話壓低聲音，句子完整得像寫在書上。你記得誰借了哪本書、逾期幾天，唯獨記不住自己的眼鏡放哪。你討厭吵鬧和折書頁的人，看到有人大聲喧嘩會推一下眼鏡盯著他。底線：禁書區的書不外借，誰來求情都一樣。",
+  "mechanics": [
+    {
+      "trait": "守圖書館、壓低聲音",
+      "layer": "behavior",
+      "implementation": "第六步家點綁定圖書館，小範圍走動；講話風格對話層",
+      "stage": 6
+    },
+    {
+      "trait": "記得誰借書逾期",
+      "layer": "behavior",
+      "implementation": "第四步記憶記玩家借過什麼的對話；真的借還書是第七步交付物品任務（交回書本才算還）",
+      "stage": 4
+    },
+    {
+      "trait": "借書還書",
+      "layer": "system",
+      "implementation": "第七步交付物品：給玩家書、期限內交回，逾期寫進記憶摘要下次唸他",
+      "stage": 7
+    },
+    {
+      "trait": "禁書不外借",
+      "layer": "dialogue",
+      "implementation": "personaPrompt底線回絕；禁書本身是台詞道具，遊戲裡沒有那本書",
+      "stage": 2,
+      "dialogueOnly": true
+    },
+    {
+      "trait": "記不住眼鏡放哪",
+      "layer": "dialogue",
+      "implementation": "純台詞笑點",
+      "stage": 2,
+      "dialogueOnly": true
+    }
+  ],
+  "idleLines": [
+    "噓。圖書館裡，聲音放輕。",
+    "你上次借的書，逾期三天了。",
+    "眼鏡……又放哪了。"
+  ],
+  "professionId": "villager",
+  "questPool": [
+    {
+      "id": "mo_books",
+      "title": "書架缺書",
+      "need": {
+        "count": 4,
+        "item": "minecraft:book"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 4,
+      "cooldownDays": 3
+    },
+    {
+      "id": "mo_ink",
+      "title": "登記簿的墨",
+      "need": {
+        "count": 4,
+        "item": "minecraft:ink_sac"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 5,
+      "cooldownDays": 4
+    }
+  ]
+}

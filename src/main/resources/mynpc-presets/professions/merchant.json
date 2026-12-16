@@ -1,0 +1,86 @@
+{
+  "formatVersion": 1,
+  "id": "merchant",
+  "name": "商人",
+  "defaultBehavior": "HOME",
+  "activityRadius": 16,
+  "depth": {
+    "patienceMax": 80,
+    "temperament": 1,
+    "growthRate": 1,
+    "grudgeSensitivity": 1,
+    "skills": {
+      "trade": 3,
+      "intel": 2
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 10000,
+    "restStart": 10000,
+    "restEnd": 12000,
+    "sleepStart": 12000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "來看看，價格都寫清楚了。",
+    "喊貴沒關係，慢慢挑。",
+    "今天貨齊，缺什麼跟我說。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:apple",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:torch",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:bread",
+        "count": 3
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "merchant_wheat",
+      "need": {
+        "item": "minecraft:wheat",
+        "count": 16
+      },
+      "reward": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "affinity": 3,
+      "cooldownDays": 2
+    }
+  ],
+  "hire": null,
+  "hireLines": null
+}

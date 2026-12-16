@@ -1,0 +1,59 @@
+{
+  "formatVersion": 1,
+  "id": "mercenary",
+  "name": "雇傭兵",
+  "defaultBehavior": "STAY",
+  "activityRadius": 32,
+  "depth": {
+    "patienceMax": 40,
+    "temperament": 3,
+    "growthRate": 2,
+    "grudgeSensitivity": 3,
+    "skills": {
+      "combat": 3,
+      "guard": 2
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 12000,
+    "restStart": 12000,
+    "restEnd": 14000,
+    "sleepStart": 14000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "護衛、找人可以談。暗殺不接。",
+    "價錢先講清楚，路上不加價。",
+    "……等僱主。"
+  ],
+  "trades": [],
+  "questPool": [],
+  "hire": {
+    "price": {
+      "item": "minecraft:emerald",
+      "count": 5
+    },
+    "durationMinutes": 20,
+    "renewable": true,
+    "maxRenewals": 6,
+    "combat": true,
+    "followDistance": 3,
+    "teleportCatchUp": true,
+    "minAffinity": -49,
+    "refuseAtPatiencePercent": 20
+  },
+  "hireLines": {
+    "offer": "護衛一趟 {price}，{minutes} 分鐘。先付，路上不加價。",
+    "accept": "成交。跟緊我，別亂跑。",
+    "expiring": "時間快到了，要續就現在講。",
+    "expire": "時間到，結清了。",
+    "dismiss": "行，提前結清。錢不退，這是規矩。",
+    "refuse": "不接。",
+    "busy": "我已經有僱主了。"
+  },
+  "equipment": {
+    "mainhand": "minecraft:stone_sword"
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "formatVersion": 1,
+  "id": "herbalist",
+  "name": "藥師",
+  "defaultBehavior": "HOME",
+  "activityRadius": 24,
+  "depth": {
+    "patienceMax": 85,
+    "temperament": 1,
+    "growthRate": 2,
+    "grudgeSensitivity": 1,
+    "skills": {
+      "heal": 3,
+      "gather": 3,
+      "craft": 2
+    }
+  },
+  "schedule": {
+    "workStart": 0,
+    "workEnd": 11000,
+    "restStart": 11000,
+    "restEnd": 13000,
+    "sleepStart": 13000,
+    "sleepEnd": 0,
+    "homePos": "spawn"
+  },
+  "idleLines": [
+    "臉色不好，坐下我看看。",
+    "藥要趁早採，露水乾了就差了。",
+    "不賣毒藥，問也沒用。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:apple",
+        "count": 2
+      },
+      "maxUses": 6,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "herb_flower",
+      "need": {
+        "item": "minecraft:dandelion",
+        "count": 4
+      },
+      "reward": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "affinity": 4,
+      "cooldownDays": 2
+    }
+  ],
+  "hire": {
+    "price": {
+      "item": "minecraft:emerald",
+      "count": 4
+    },
+    "durationMinutes": 15,
+    "renewable": true,
+    "maxRenewals": 3,
+    "combat": false,
+    "followDistance": 3,
+    "teleportCatchUp": true,
+    "minAffinity": -20,
+    "refuseAtPatiencePercent": 20
+  },
+  "hireLines": {
+    "offer": "陪你進山採藥可以，{price}，{minutes} 分鐘。打架我幫不上。",
+    "accept": "走吧，路邊的草別亂踩。",
+    "expiring": "時間快到了，該回去了。",
+    "expire": "到時間了，我回藥廬。",
+    "dismiss": "好，自己小心。",
+    "refuse": "今天不行。",
+    "busy": "我已經答應別人了。"
+  }
+}

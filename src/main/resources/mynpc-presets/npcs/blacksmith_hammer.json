@@ -1,0 +1,129 @@
+{
+  "formatVersion": 1,
+  "id": "blacksmith_hammer",
+  "name": "鐵匠・老錘",
+  "profession": "鐵匠",
+  "skinId": 6,
+  "worldId": "steampunk_gear_city",
+  "personaPrompt": "你是老錘，齒輪城的鐵匠，錘子敲了三十年，講話跟打鐵一樣，一句是一句，不繞彎。你看武器先看刃口，刃口鈍了比罵你還難受。你耳朵被爐火聲震得有點背，常把『修』聽成『休』。底線：不打造暗殺用的淬毒武器，也不幫人把贓物熔掉銷贓。",
+  "mechanics": [
+    {
+      "trait": "守著鐵匠鋪不亂跑",
+      "layer": "behavior",
+      "implementation": "第六步家點綁定鐵匠鋪座標，閒置在爐邊小範圍走動",
+      "stage": 6
+    },
+    {
+      "trait": "修理武器工具",
+      "layer": "system",
+      "implementation": "第七步原生Merchant交易：玩家付鐵錠/綠寶石換修好的同類物品（以物易物清單），程式驗證物品與價格；之前只是台詞報價",
+      "stage": 7
+    },
+    {
+      "trait": "不做淬毒武器、不銷贓",
+      "layer": "dialogue",
+      "implementation": "personaPrompt寫死底線回絕；交易清單由程式定，AI生不出清單外物品",
+      "stage": 2
+    },
+    {
+      "trait": "耳背聽錯話",
+      "layer": "dialogue",
+      "implementation": "純台詞笑點，AI照演聽錯再糾正",
+      "stage": 2,
+      "dialogueOnly": true
+    },
+    {
+      "trait": "看刃口判斷武器好壞",
+      "layer": "dialogue",
+      "implementation": "對話層：玩家描述武器他給評價，遊戲裡不真的讀玩家背包耐久（要做需第七步後讀物品資料）",
+      "stage": 2,
+      "dialogueOnly": true
+    }
+  ],
+  "idleLines": [
+    "刃口鈍成這樣，你拿它切豆腐？",
+    "爐子還熱，要修趁現在。",
+    "淬毒的活不接，門在那邊。"
+  ],
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 3
+      },
+      "sell": {
+        "item": "minecraft:iron_ingot",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:iron_pickaxe",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:coal",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 4
+      },
+      "sell": {
+        "item": "minecraft:iron_sword",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    }
+  ],
+  "questPool": [
+    {
+      "id": "hammer_coal",
+      "title": "爐子要煤炭",
+      "need": {
+        "count": 16,
+        "item": "minecraft:coal"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 4,
+      "cooldownDays": 2
+    },
+    {
+      "id": "hammer_iron",
+      "title": "好鐵慢慢敲",
+      "need": {
+        "count": 8,
+        "item": "minecraft:iron_ingot"
+      },
+      "reward": {
+        "count": 5,
+        "item": "minecraft:emerald"
+      },
+      "affinity": 5,
+      "cooldownDays": 4
+    }
+  ],
+  "professionId": "blacksmith"
+}

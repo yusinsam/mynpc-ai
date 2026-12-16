@@ -1,0 +1,55 @@
+package com.example.mynpc.platform.client;
+
+import net.minecraft.client.Minecraft;
+
+/**
+ * 只在 Client 執行的封包處理。獨立成一個類別，
+ * 避免 dedicated server 載入到 Minecraft client 的東西。
+ */
+public final class ClientPayloadHandlers {
+    private ClientPayloadHandlers() {
+    }
+
+    public static void openCreateGui(boolean canUseAi) {
+        Minecraft.getInstance().setScreen(new CreateNpcScreen(canUseAi));
+    }
+
+    public static void personaResult(com.example.mynpc.platform.network.PersonaPayloads.Result payload) {
+        var mc = Minecraft.getInstance();
+        if (mc.screen instanceof CreateNpcScreen screen) {
+            screen.applyRefined(payload.resultJson(), payload.ok());
+        }
+    }
+
+    public static void openReviveList(String json) {
+        Minecraft.getInstance().setScreen(new ReviveScreen(json));
+    }
+
+    public static void openGod(String json) {
+        var mc = Minecraft.getInstance();
+        if (mc.screen instanceof GodScreen god) {
+            god.applySnapshot(json);
+        } else {
+            mc.setScreen(new GodScreen(json));
+        }
+    }
+
+    public static void openChatGui(com.example.mynpc.platform.network.ChatPayloads.Open payload) {
+        Minecraft.getInstance().setScreen(new ChatScreen(payload.npcUuid(), payload.npcName(),
+                payload.canTrade(), payload.canHire(), payload.canRevive(), payload.hirePrice(),
+                payload.tradeClosedReason()));
+    }
+
+    public static void chatReply(com.example.mynpc.platform.network.ChatPayloads.Reply payload) {
+        var mc = Minecraft.getInstance();
+        if (mc.screen instanceof ChatScreen chat && chat.npcUuid().equals(payload.npcUuid())) {
+            chat.addLine(payload.line());
+        }
+    }
+
+    public static void openEditGui(com.example.mynpc.platform.network.OpenEditGuiPayload payload) {
+        Minecraft.getInstance().setScreen(new CreateNpcScreen(
+                payload.npcUuid(), payload.name(), payload.persona(), payload.skinId(),
+                payload.extra(), payload.canUseAi()));
+    }
+}
