@@ -268,7 +268,7 @@ public final class ChatService {
             String exe = ClaudeCodeProvider.locateExecutable(p.getProperty("claudePath", ""));
             if (exe == null) {
                 // 找不到也照樣建立：對話時會回「找不到 Claude Code」的提示，而不是默默變 Mock。
-                exe = "claude";
+                exe = "/nonexistent/mynpc-claude-not-found";
                 LOGGER.warn("[MyNPC] 找不到 claude 執行檔，請安裝 Claude Code 或在 config/mynpc.properties 填 claudePath");
             }
             String cModel = p.getProperty("claudeModel", "").strip();
@@ -292,7 +292,7 @@ public final class ChatService {
                     p.getProperty("geminiCliPath", ""), p.getProperty("geminiCliNode", ""));
             if (launcher == null) {
                 // 找不到也照樣建立：對話時會回「找不到 Gemini CLI」的提示，而不是默默變 Mock。
-                launcher = List.of("gemini");
+                launcher = List.of("/nonexistent/mynpc-gemini-not-found");
                 LOGGER.warn("[MyNPC] 找不到 Gemini CLI，請用 npm install -g @google/gemini-cli 安裝，或在 config/mynpc.properties 填 geminiCliPath");
             }
             String gModel = p.getProperty("geminiCliModel", "").strip();
@@ -313,7 +313,7 @@ public final class ChatService {
             Properties p = guardConfig();
             String exe = AntigravityProvider.locateExecutable(p.getProperty("antigravityExe", ""));
             if (exe == null) {
-                exe = "language_server.exe";
+                exe = "/nonexistent/mynpc-antigravity-not-found";
                 LOGGER.warn("[MyNPC] 找不到 Antigravity 的 language_server.exe，請確認已安裝 Antigravity，或在 config/mynpc.properties 填 antigravityExe");
             }
             String aModel = p.getProperty("antigravityModel", "").strip();
@@ -558,7 +558,7 @@ public final class ChatService {
         if (player != null) npc.beginConversation(player.getUUID());
         NpcData data = npc.getData().name.isBlank() ? KAI : npc.getData();
         // 防護 1：輸入上限 200 字截斷
-        String input = text == null ? "" : text.strip();
+        String input = sanitize(text == null ? "" : text.strip(), MAX_INPUT_CHARS);
         if (input.length() > MAX_INPUT_CHARS) {
             LOGGER.info("[MyNPC] input truncated npc={} from={} to={}", data.name, input.length(), MAX_INPUT_CHARS);
             input = input.substring(0, MAX_INPUT_CHARS);
@@ -567,7 +567,7 @@ public final class ChatService {
             return;
         }
         UUID playerKey = player != null ? player.getUUID() : CONSOLE_KEY;
-        String speakerName = player != null ? player.getGameProfile().getName() : "主控台";
+        String speakerName = sanitize(player != null ? player.getGameProfile().getName() : "主控台", 32);
         // D1 作息：睡覺中說話走吵醒流程（警告/吵醒扣耐心/同晚第二次拒絕，設計 3.3）。
         String wakeLine = npc.wakeCheck(playerKey);
         if (wakeLine != null) {
@@ -752,14 +752,13 @@ public final class ChatService {
         long startTick = server.getTickCount();
         final String finalInput = input;
         // 1.1：log 不印對話/摘要/人設全文（審查第 9 項），只留長度與前 20 字。
-        LOGGER.info("[MyNPC] talk start tick={} npc={} mock={} degraded={} worldId={} worldPromptChars={} systemPromptChars={} memoryRounds={} summaryChars={} textChars={} patience={}/{} emotion={}/{} phase={} depthSentenceChars={} textHead={}",
+        LOGGER.info("[MyNPC] talk start tick={} npc={} mock={} degraded={} worldId={} worldPromptChars={} systemPromptChars={} memoryRounds={} summaryChars={} textChars={} patience={}/{} emotion={}/{} phase={} depthSentenceChars={}",
                 startTick, data.name, isMockMode(), degraded, data.worldId, worldPrompt.length(), systemPrompt.length(), MEMORY.roundCount(npcId),
                 MEMORY.getSummary(npcId).length(), finalInput.length(),
                 // D1 log 證明：耐心/情緒/作息與描述句長度（數字只進 log，不進 prompt）
                 
                 npc.getPatience(playerKey), npc.getPatienceMax(), npc.getEmotion(),
-                npc.getEmotionIntensity(), npc.currentPhase(), depthSentence.length(),
-                finalInput.substring(0, Math.min(20, finalInput.length())));
+                npc.getEmotionIntensity(), npc.currentPhase(), depthSentence.length());
         AiProvider chosen = degraded ? FALLBACK : provider();
         // Antigravity 的代理有工具且關不掉：只讓單人模式房主的話進去，其他玩家一律走簡易台詞。
         final boolean agyBlocked = chosen instanceof AntigravityProvider && !isLocalHost(server, player);
@@ -767,9 +766,15 @@ public final class ChatService {
             LOGGER.info("[MyNPC] antigravity: non-host input routed to fallback npc={}", data.name);
         }
         AiProvider use = agyBlocked ? FALLBACK : chosen;
+        // 1.10 安全修復：Antigravity 有工具，歷史/摘要/釘選可能含其他玩家預埋內容，
+        // 只送房主當前這一句，人設 prompt 不帶記憶摘要與釘選。
+        final List<Message> sendHistory = use instanceof AntigravityProvider
+                ? List.of(Message.user("[" + speakerName + "] " + input, speakerName)) : history;
+        final String sendPrompt = use instanceof AntigravityProvider
+                ? PromptBuilder.buildSystemPrompt(worldPrompt, data, "", depthSentence) : systemPrompt;
         final long gen = generation(npc.getUUID());
         // 防護 5：固定執行緒池 4，呼叫在池內等結果，主執行緒不卡。
-        CompletableFuture.supplyAsync(() -> use.chat(history, systemPrompt).join(), AI_EXECUTOR)
+        CompletableFuture.supplyAsync(() -> use.chat(sendHistory, sendPrompt).join(), AI_EXECUTOR)
                 .whenComplete((raw, err) -> {
             // 這裡在背景執行緒，絕不直接碰遊戲狀態，切回主執行緒再說。
             server.execute(() -> {
@@ -802,9 +807,9 @@ public final class ChatService {
                         LOGGER.error("[MyNPC] Antigravity 模式已停用：{}", agy.tripReason());
                     }
                 }
-                LOGGER.info("[MyNPC] talk reply tick={} waitedTicks={} npc={} say={} action={}",
+                LOGGER.info("[MyNPC] talk reply tick={} waitedTicks={} npc={} sayChars={} action={}",
                         server.getTickCount(), server.getTickCount() - startTick,
-                        data.name, reply.say(), reply.action());
+                        data.name, reply.say().length(), reply.action());
                 // 第六步動作白名單：parseReply 已把清單外的 action 變 NONE，
                 // 這裡再逐一對應執行；FOLLOW 沒玩家（主控台測試）就忽略不爆。
                 switch (reply.action()) {
@@ -832,7 +837,19 @@ public final class ChatService {
     static boolean isLocalHost(MinecraftServer server, ServerPlayer player) {
         if (server == null || server.isDedicatedServer()) return false;
         if (player == null) return true;
-        return server.isSingleplayerOwner(player.getGameProfile());
+        if (!server.isSingleplayerOwner(player.getGameProfile())) return false;
+        // 1.10：名字可冒名（離線 LAN），再驗本機記憶體連線；欄位 protected 用反射，失敗即擋
+        try {
+            java.lang.reflect.Field f = player.connection.getClass().getSuperclass()
+                    .getDeclaredField("connection");
+            f.setAccessible(true);
+            Object conn = f.get(player.connection);
+            return conn != null && (Boolean) conn.getClass()
+                    .getMethod("isMemoryConnection").invoke(conn);
+        } catch (Exception e) {
+            LOGGER.warn("[MyNPC] 房主連線檢查失敗，Antigravity 視為非房主：{}", e.toString());
+            return false;
+        }
     }
 
     public static String errorHint(int status) {

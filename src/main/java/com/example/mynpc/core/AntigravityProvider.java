@@ -128,6 +128,8 @@ public final class AntigravityProvider implements AiProvider {
         List<String> cmd = List.of(exe, "agentapi", "new-conversation",
                 "--model=" + model, "--title=MyNPC NPC 對話", quoteForWindows(prompt));
         ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.environment().remove("GEMINI_API_KEY");
+        pb.environment().remove("ANTHROPIC_API_KEY");
         pb.environment().put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:" + hub.httpPort);
         pb.environment().put("ANTIGRAVITY_CSRF_TOKEN", hub.csrfToken);
         pb.redirectErrorStream(true);

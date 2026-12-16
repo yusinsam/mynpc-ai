@@ -77,12 +77,12 @@ public final class GeminiCliProvider implements AiProvider {
      */
     public GeminiCliProvider(List<String> launcher, String model, int timeoutSeconds, Path workDir) {
         if (launcher == null || launcher.isEmpty()) throw new IllegalArgumentException("找不到 Gemini CLI");
-        if (model != null && !model.isBlank() && !model.matches("[A-Za-z0-9._\\-]+")) {
+        if (model != null && !model.isBlank() && !model.matches("[A-Za-z0-9][A-Za-z0-9._\\-]*")) {
             throw new IllegalArgumentException("geminiCliModel 名稱不合法：" + model);
         }
         this.launcher = List.copyOf(launcher);
         this.model = model == null ? "" : model.strip();
-        this.timeoutSeconds = Math.max(10, timeoutSeconds);
+        this.timeoutSeconds = Math.min(300, Math.max(10, timeoutSeconds));
         this.workDir = workDir;
     }
 
@@ -111,13 +111,13 @@ public final class GeminiCliProvider implements AiProvider {
 
     private String runOnce(List<Message> history, String systemPrompt) {
         Path systemFile = null;
+        Path policyFile = null;
         Process proc = null;
         try {
             Files.createDirectories(workDir);
-            Path policy = workDir.resolve("mynpc-deny-all-tools.toml");
-            if (!Files.exists(policy) || !Files.readString(policy, StandardCharsets.UTF_8).equals(DENY_ALL_POLICY)) {
-                Files.writeString(policy, DENY_ALL_POLICY, StandardCharsets.UTF_8);
-            }
+            // 1.10：每次呼叫用唯一 policy 檔，避免併發截斷競態讓 deny-all 失效
+            policyFile = Files.createTempFile(workDir, "deny-all-", ".toml");
+            Files.writeString(policyFile, DENY_ALL_POLICY, StandardCharsets.UTF_8);
             systemFile = Files.createTempFile(workDir, "system-", ".md");
             Files.writeString(systemFile, systemPrompt == null ? "" : systemPrompt, StandardCharsets.UTF_8);
 
@@ -126,12 +126,14 @@ public final class GeminiCliProvider implements AiProvider {
                     "-p", PROMPT_ARG,
                     "-o", "json",
                     "--approval-mode", "plan",
-                    "--policy", policy.toString(),
+                    "--policy", policyFile.toString(),
                     "--skip-trust",
                     "-e", "none"));
             if (!model.isEmpty()) { cmd.add("-m"); cmd.add(model); }
 
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(workDir.toFile());
+            pb.environment().remove("GEMINI_API_KEY");
+            pb.environment().remove("ANTHROPIC_API_KEY");
             pb.environment().put("GEMINI_SYSTEM_MD", systemFile.toString());
             pb.environment().put("NO_COLOR", "1");
             try {
@@ -169,6 +171,9 @@ public final class GeminiCliProvider implements AiProvider {
         } finally {
             if (systemFile != null) {
                 try { Files.deleteIfExists(systemFile); } catch (IOException ignored) { }
+            }
+            if (policyFile != null) {
+                try { Files.deleteIfExists(policyFile); } catch (IOException ignored) { }
             }
         }
     }

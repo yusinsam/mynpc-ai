@@ -30,7 +30,11 @@ public final class ChatEvents {
         ServerLevel level = player.serverLevel();
         Entity entity = level.getEntity(npcId);
         if (!(entity instanceof CustomNpc npc)) {
+            // 1.10：對話對象消失時也要取消事件，私聊不能變全服廣播
+            event.setCanceled(true);
             ChatService.stopConversation(player);
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                    "（對話對象不在附近，這句話沒有送出）"));
             return;
         }
         event.setCanceled(true);

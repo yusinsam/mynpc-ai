@@ -62,7 +62,7 @@ public final class ClaudeCodeProvider implements AiProvider {
      */
     public ClaudeCodeProvider(String exe, String model, String effort, int timeoutSeconds, Path workDir) {
         if (exe == null || exe.isBlank()) throw new IllegalArgumentException("找不到 claude 執行檔");
-        if (model != null && !model.isBlank() && !model.matches("[A-Za-z0-9._\\-\\[\\]]+")) {
+        if (model != null && !model.isBlank() && !model.matches("[A-Za-z0-9][A-Za-z0-9._\\-\\[\\]]*")) {
             throw new IllegalArgumentException("claudeModel 名稱不合法：" + model);
         }
         if (effort != null && !effort.isBlank() && !effort.matches("low|medium|high|xhigh|max")) {
@@ -71,7 +71,7 @@ public final class ClaudeCodeProvider implements AiProvider {
         this.exe = exe;
         this.model = model == null ? "" : model.strip();
         this.effort = effort == null ? "" : effort.strip();
-        this.timeoutSeconds = Math.max(10, timeoutSeconds);
+        this.timeoutSeconds = Math.min(300, Math.max(10, timeoutSeconds));
         this.workDir = workDir;
     }
 
@@ -120,6 +120,8 @@ public final class ClaudeCodeProvider implements AiProvider {
             if (!effort.isEmpty()) { cmd.add("--effort"); cmd.add(effort); }
 
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(workDir.toFile());
+            pb.environment().remove("ANTHROPIC_API_KEY");
+            pb.environment().remove("GEMINI_API_KEY");
             pb.environment().put("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
             try {
                 proc = pb.start();
