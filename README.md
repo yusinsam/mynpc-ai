@@ -2,9 +2,18 @@
 
 Minecraft Java 版 AI NPC 模組：玩家自創有身分、個性、記憶與自主行為的 NPC，AI 依玩家寫的世界觀與人設扮演。
 
+> [!WARNING]
+> **使用警語（1.10.0 起）**：本模組可以改用你電腦上的 Claude Code CLI、Google Antigravity 或 Gemini CLI 讓 NPC 回話。
+> - 玩家對 NPC 說的話、人設與記憶會送到 Anthropic 或 Google，用的是**執行遊戲那台電腦上登入的帳號與額度**。請自行確認符合各服務條款。
+> - 模組會在你的電腦上啟動這些外部程式。`config/mynpc.properties` 裡的程式路徑只填你信任的路徑。
+> - **Antigravity 的代理有終端機／檔案工具且無法關閉**。模組只回應單人房主、偵測到工具使用就自動停用，但擋不住所有情況。使用前請到 Antigravity 設定把「終端機指令自動執行」改成 **Off**，也不要在有陌生人的世界使用。
+> - 這些模式是 beta，尚未在遊戲中完整實測；請先備份存檔。本專案與 Anthropic、Google、Mojang 無關，按現狀提供、不附任何擔保。
+>
+> 完整說明見 [docs/本機AI使用警語.md](docs/本機AI使用警語.md)。
+
 - Minecraft **1.21.1** / NeoForge / Java **21**
-- 目前版本：1.9 beta（未經真機完整驗證的功能標 beta）
-- NPC 大腦：Google Gemini API（沒填金鑰時自動用離線 Mock 回覆）
+- 目前版本：1.10.0 beta（未經真機完整驗證的功能標 beta）
+- NPC 大腦：Google Gemini API（沒填金鑰時自動用離線 Mock 回覆），或本機的 Claude Code CLI、Google Antigravity、Gemini CLI（`aiProvider` 設定，見[使用警語](docs/本機AI使用警語.md)）
 
 ## 功能
 
@@ -21,9 +30,10 @@ Minecraft Java 版 AI NPC 模組：玩家自創有身分、個性、記憶與自
 2. 把 jar 放進 `.minecraft/mods/`（只放 jar，不要放整個資料夾）。
 3. 進一次世界，自動產生 `config/mynpc.properties`。
 4. 到 Google AI Studio 申請 Gemini API 金鑰，填在 `gemini.api.key=` 後面，存檔後 `/mynpc reload`。
+   - 或改用本機 AI：把 `aiProvider=` 改成 `claude`、`antigravity` 或 `geminicli`，存檔後 `/mynpc reload`。**請先讀 [docs/本機AI使用警語.md](docs/本機AI使用警語.md)。**
 5. 遊戲內按 **N** 開選單，一鍵體驗小隊先玩；右鍵 NPC 聊天，Shift+右鍵編輯。
 
-完整步驟見 [docs/下載者指南.md](docs/下載者指南.md) 與 [docs/使用者手冊.md](docs/使用者手冊.md)。
+完整步驟見 [docs/下載者指南.md](docs/下載者指南.md)、[docs/使用者手冊.md](docs/使用者手冊.md) 與 [docs/本機AI使用警語.md](docs/本機AI使用警語.md)。
 
 > 金鑰只放自己電腦/伺服器，不要分享、不要提交到 GitHub。多人服金鑰放伺服器端，玩家看不到。
 > 建議開新世界或先備份存檔再試 beta。
