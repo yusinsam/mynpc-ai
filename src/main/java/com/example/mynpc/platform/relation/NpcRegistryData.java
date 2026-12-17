@@ -55,6 +55,8 @@ public final class NpcRegistryData extends SavedData {
         public String profession = "";
         public String behavior = "";
         public int skinId;
+        /** 1.16.1：名冊也要存 skinModel，否則 normalize 每重啟都報 skinModelReset。 */
+        public String skinModel = "classic";
         // 1.7 勢力＋死亡/復活
         public String factionId = "none";
         public String deathCause = "";      // player / mob / other
@@ -269,6 +271,7 @@ public final class NpcRegistryData extends SavedData {
             t.putString("Profession", e.profession);
             t.putString("Behavior", e.behavior);
             t.putInt("SkinId", e.skinId);
+            t.putString("SkinModel", com.example.mynpc.core.SkinModel.sanitize(e.skinModel).id());
             t.putString("FactionId", e.factionId);
             t.putString("DeathCause", e.deathCause);
             t.putString("KillerUuid", e.killerUuid);
@@ -334,6 +337,9 @@ public final class NpcRegistryData extends SavedData {
                     "[MyNPC] normalize registry fixes={} {}", normalizeReport.total(), normalizeReport);
         }
         NpcRegistryData data = new NpcRegistryData();
+        // 1.16.1：normalize 補的欄位（如舊名冊缺 SkinModel）要寫回存檔，
+        // 否則每次重啟都重報同樣修正。標 dirty 讓下次存檔落盤。
+        if (normalizeReport.total() > 0) data.setDirty();
         for (Tag el : tag.getList("Entries", Tag.TAG_COMPOUND)) {
             CompoundTag t = (CompoundTag) el;
             Entry e = new Entry();
@@ -365,6 +371,7 @@ public final class NpcRegistryData extends SavedData {
             e.profession = t.getString("Profession");
             e.behavior = t.getString("Behavior");
             e.skinId = t.getInt("SkinId");
+            e.skinModel = com.example.mynpc.core.SkinModel.sanitize(t.getString("SkinModel")).id();
             e.factionId = com.example.mynpc.core.Factions.sanitize(t.getString("FactionId"));
             e.deathCause = t.getString("DeathCause");
             e.killerUuid = t.getString("KillerUuid");

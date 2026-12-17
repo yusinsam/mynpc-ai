@@ -900,14 +900,33 @@ public final class ModCommands {
         return 1;
     }
 
-    /** 1.12 交易自訂：/mynpc tradeset "<名>" [none|food|grocery|smith|item:價格:數量,...] */
+    /** 1.12 交易自訂：/mynpc tradeset "<名>" [none|food|grocery|smith|item:價格:數量,...]
+     *  1.16.1：白名單外物品明確回報被拒哪幾筆，不靜默丟棄；全部被拒時保留原交易表。 */
     private static int tradesetNpc(net.minecraft.commands.CommandSourceStack source, String name, String spec) {
         CustomNpc npc = findNpcByName(source.getLevel(), name);
         if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
         if (spec != null && !spec.isBlank()) {
             var preset = com.example.mynpc.platform.spawn.AdvancedOptions.tradePreset(spec.strip());
-            npc.setCustomTrades(preset != null ? preset
-                    : com.example.mynpc.platform.spawn.AdvancedOptions.parseCustomTradesCsv(spec.strip()));
+            if (preset != null) {
+                npc.setCustomTrades(preset);
+            } else {
+                var parsed = com.example.mynpc.platform.spawn.AdvancedOptions
+                        .parseCustomTradesCsvDetailed(spec.strip());
+                if (parsed.trades().isEmpty() && !parsed.rejected().isEmpty()) {
+                    source.sendFailure(Component.literal("交易表沒有改（原表保留）。以下被拒："
+                            + String.join("、", parsed.rejected())
+                            + "。可賣白名單：" + String.join(",",
+                            com.example.mynpc.platform.spawn.AdvancedOptions.TRADE_ITEMS)));
+                    return 0;
+                }
+                npc.setCustomTrades(parsed.trades());
+                if (!parsed.rejected().isEmpty()) {
+                    source.sendSuccess(() -> Component.literal("⚠ 以下 " + parsed.rejected().size()
+                            + " 筆被拒、沒有進交易表：" + String.join("、", parsed.rejected())
+                            + "。可賣白名單：" + String.join(",",
+                            com.example.mynpc.platform.spawn.AdvancedOptions.TRADE_ITEMS)), false);
+                }
+            }
         }
         source.sendSuccess(() -> Component.literal(npc.tradeInfo()), false);
         return 1;

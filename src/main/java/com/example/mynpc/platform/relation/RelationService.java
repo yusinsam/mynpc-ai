@@ -149,6 +149,7 @@ public final class RelationService {
         e.factionId = npc.getFactionId();
         e.behavior = npc.getBehavior().name();
         e.skinId = npc.getSkinId();
+        e.skinModel = npc.getSkinModel();
         e.edges = npc.getRelations();
         e.traits = npc.getTraits();
         registry.setDirty();

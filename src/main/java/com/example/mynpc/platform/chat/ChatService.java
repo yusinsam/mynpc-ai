@@ -75,8 +75,10 @@ public final class ChatService {
     });
     /** 正在等 AI 回覆的 NPC（isThinking 鎖）：連點/多人同時問同一隻只受理第一個。 */
     private static final java.util.Set<UUID> THINKING = ConcurrentHashMap.newKeySet();
-    /** 每玩家上次受理對話時間（冷卻用）；主控台用固定 key。 */
-    private static final ConcurrentHashMap<UUID, Long> LAST_TALK = new ConcurrentHashMap<>();
+    /** 每玩家每 NPC 上次受理對話時間（冷卻用，key=玩家UUID|NPC UUID）；主控台用固定 key。
+     *  1.16.1：由每玩家全域改每玩家每 NPC，連續跟不同 NPC 說話不互擋；
+     *  防刷 API 仍靠全域每小時上限（hourlyLimit）＋同 NPC thinking 鎖＋固定執行緒池。 */
+    private static final ConcurrentHashMap<String, Long> LAST_TALK = new ConcurrentHashMap<>();
     private static final UUID CONSOLE_KEY = new UUID(0, 0);
     /** 全域呼叫時間窗（最近一小時），超過上限降級 Mock。 */
     private static final ConcurrentLinkedDeque<Long> CALL_TIMES = new ConcurrentLinkedDeque<>();
@@ -240,6 +242,7 @@ public final class ChatService {
         PENDING.values().removeIf(v -> v.equals(id));
         GUI_OPEN.values().removeIf(v -> v.equals(id));
         LAST_INPUT.keySet().removeIf(k -> k.startsWith(id.toString()));
+        LAST_TALK.keySet().removeIf(k -> k.endsWith("|" + id));
     }
 
     private static long configLong(Properties p, String key, long fallback) {
@@ -676,19 +679,25 @@ public final class ChatService {
             deliver(player, npc, "<" + sanitize(data.name, 32) + "> 等等，我想一下……");
             return;
         }
-        // 防護 3：每玩家冷卻（config cooldownSeconds，預設 5 秒；0=關閉）
+        // 防護 3：每玩家每 NPC 冷卻（config cooldownSeconds，預設 5 秒；0=關閉）
         Properties guard = guardConfig();
         long cooldownMs = Math.max(0, configLong(guard, "cooldownSeconds", 5)) * 1000L;
         UUID talkerKey = player != null ? player.getUUID() : CONSOLE_KEY;
+        String talkKey = talkerKey + "|" + npc.getUUID();
         long now = System.currentTimeMillis();
-        Long last = LAST_TALK.get(talkerKey);
+        Long last = LAST_TALK.get(talkKey);
         if (cooldownMs > 0 && last != null && now - last < cooldownMs) {
             THINKING.remove(npc.getUUID());
             LOGGER.info("[MyNPC] talk blocked (cooldown) npc={} waitMs={}", data.name, cooldownMs - (now - last));
             deliver(player, npc, "（說太快了，等 " + ((cooldownMs - (now - last)) / 1000 + 1) + " 秒再問）");
             return;
         }
-        LAST_TALK.put(talkerKey, now);
+        LAST_TALK.put(talkKey, now);
+        // 防 map 無限長：超過 4096 筆清掉已過冷卻的舊紀錄
+        if (LAST_TALK.size() > 4096) {
+            long cutoff = now - Math.max(cooldownMs, 60_000L);
+            LAST_TALK.entrySet().removeIf(e -> e.getValue() < cutoff);
+        }
         // D1 耐心消耗：每輪 -2、重複問 -8、休息時段加倍（設計 1.2）。
         String normalized = input.replaceAll("\\s+", "");
         String lastKey = npc.getUUID() + "|" + playerKey;

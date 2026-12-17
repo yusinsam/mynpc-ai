@@ -176,7 +176,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     // ---- 1.12 交易自訂：白名單物品、綠寶石價格夾限，Server 不信任 Client ----
     public static final java.util.Set<String> TRADE_ITEMS = java.util.Set.of(
             "apple", "bread", "torch", "coal", "iron_ingot", "cake", "cookie",
-            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", // 1.13 防呆：綠寶石不可賣，防套利
+            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", "milk_bucket", // 1.13 防呆：綠寶石不可賣，防套利；1.16.1 牛奶桶入白名單（堆疊上限 1 由 trade() 夾）
             "iron_pickaxe", "iron_sword", "baked_potato", "carrot", "potato");
     private static EconomyPreset.TradeDef trade(int emeralds, String sell, int count) {
         // 1.13 防呆：數量不超過該物品堆疊上限（蛋糕/工具=1），價格至少 1
@@ -205,21 +205,37 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             default -> null;
         };
     }
-    /** 自訂交易 csv：item:price:count,item:price:count（白名單外丟棄，最多 16 筆）。 */
-    public static List<EconomyPreset.TradeDef> parseCustomTradesCsv(String csv) {
+    /** 1.16.1 自訂交易解析結果：被拒的每一筆都要能回報，不可靜默丟棄。 */
+    public record TradeParseResult(List<EconomyPreset.TradeDef> trades, List<String> rejected) {}
+
+    /** 自訂交易 csv：item:price:count,item:price:count（最多 16 筆）。
+     *  白名單外/格式壞的筆進 rejected（含原因），呼叫端必須告知玩家。 */
+    public static TradeParseResult parseCustomTradesCsvDetailed(String csv) {
         List<EconomyPreset.TradeDef> out = new ArrayList<>();
-        if (csv == null) return out;
+        List<String> rejected = new ArrayList<>();
+        if (csv == null || csv.isBlank()) return new TradeParseResult(out, rejected);
         for (String part : csv.split(",")) {
-            String[] f = part.strip().split(":");
-            if (f.length < 1) continue;
+            String token = part.strip();
+            if (token.isEmpty()) continue;
+            if (out.size() >= 16) { rejected.add(token + "（超過 16 筆上限）"); continue; }
+            String[] f = token.split(":");
             String item = f[0].strip().toLowerCase().replace("minecraft:", "");
-            if (!TRADE_ITEMS.contains(item)) continue;
+            if (!TRADE_ITEMS.contains(item)) {
+                rejected.add(token + "（物品不在可賣白名單）");
+                continue;
+            }
             int price = f.length > 1 ? parseInt(f[1], 1) : 1;
             int count = f.length > 2 ? parseInt(f[2], 1) : 1;
             out.add(trade(price, item, count));
-            if (out.size() >= 16) break;
         }
-        return out;
+        return new TradeParseResult(out, rejected);
+    }
+
+    public static List<EconomyPreset.TradeDef> parseCustomTradesCsv(String csv) {
+        TradeParseResult r = parseCustomTradesCsvDetailed(csv);
+        if (!r.rejected().isEmpty())
+            LOGGER.warn("[MyNPC] custom trades rejected={}", r.rejected());
+        return r.trades();
     }
     private static int parseInt(String s, int def) {
         try { return Integer.parseInt(s.strip()); } catch (Exception e) { return def; }
@@ -235,7 +251,10 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                 if (!el.isJsonObject()) continue;
                 JsonObject c = el.getAsJsonObject();
                 String item = str(c, "sell").toLowerCase().replace("minecraft:", "");
-                if (!TRADE_ITEMS.contains(item)) continue;
+                if (!TRADE_ITEMS.contains(item)) {
+                    LOGGER.warn("[MyNPC] custom trade rejected (not in whitelist) item={}", item);
+                    continue;
+                }
                 out.add(trade(intOr(c, "price", 1), item, intOr(c, "count", 1)));
                 if (out.size() >= 16) break;
             }

@@ -81,7 +81,8 @@ public class CreateNpcScreen extends Screen {
     private static final String[][] TRADE_ITEMS = {
             {"apple","蘋果"},{"bread","麵包"},{"torch","火把"},{"coal","煤炭"},
             {"iron_ingot","鐵錠"},{"cake","蛋糕"},{"cookie","餅乾"},{"pumpkin_pie","南瓜派"},
-            {"cooked_beef","熟牛肉"},{"sugar","糖"},{"wheat","小麥"},{"egg","雞蛋"}};
+            {"cooked_beef","熟牛肉"},{"sugar","糖"},{"wheat","小麥"},{"egg","雞蛋"},
+            {"milk_bucket","牛奶桶"}};
     private final Set<String> selectedModules = new LinkedHashSet<>(); // 行為模塊多選
     private boolean modulesTouched = false; // 沒碰過模塊就不送欄位（自動推導預設）
     private String selectedBehavior = ""; // ""=依職業預設
@@ -229,7 +230,7 @@ public class CreateNpcScreen extends Screen {
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
-        if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品3列+2滑桿+返回
+        if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 4 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品4列（13 種含牛奶桶）+2滑桿+返回
         if (interactionPage) return 11 + 2 * (h + g) - g + g + 11 + (h + g) - g + g + h + g + h; // 互動2列+血量預設1列+滑桿+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
         // 基本頁：3 標籤＋9 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/互動血量/進階）
@@ -707,7 +708,7 @@ public class CreateNpcScreen extends Screen {
                         tradePreset = "custom"; tradeTouched = true; rebuildWidgets();
                     }).bounds(x + (i % 4) * (itemW + 6), y + (i / 4) * (h + g), itemW, h).build());
         }
-        y += 3 * (h + g) - g + g;
+        y += 4 * (h + g) - g + g;
         addRenderableWidget(new AbstractSliderButton(x, y, w, h,
                 Component.literal("價格：" + tradePrice + " 綠寶石（拖動調整）"), (tradePrice - 1) / 7.0) {
             @Override protected void updateMessage() {
