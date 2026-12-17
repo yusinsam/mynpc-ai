@@ -12,7 +12,7 @@ Minecraft Java 版 AI NPC 模組：玩家自創有身分、個性、記憶與自
 > 完整說明見 [docs/本機AI使用警語.md](docs/本機AI使用警語.md)。
 
 - Minecraft **1.21.1** / NeoForge / Java **21**
-- 目前版本：1.11.0 beta（未經真機完整驗證的功能標 beta）
+- 目前版本：1.11.1 beta（未經真機完整驗證的功能標 beta）
 - NPC 大腦：Google Gemini API（沒填金鑰時自動用離線 Mock 回覆），或本機的 Claude Code CLI、Google Antigravity、Gemini CLI（`aiProvider` 設定，見[使用警語](docs/本機AI使用警語.md)）
 
 ## 功能

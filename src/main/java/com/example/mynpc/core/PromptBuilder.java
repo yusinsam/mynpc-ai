@@ -40,7 +40,7 @@ if (!npc.personaPrompt.isBlank()) sb.append(npc.personaPrompt.strip()).append("\
 if (memorySummary!= null &&!memorySummary.isBlank()) {
 sb.append("\n== 你記得的事 ==\n").append(memorySummary.strip()).append("\n");
 }
-sb.append("\n== 回覆 ==\n1. 合身分口吻，1-3句。\n2. 只回 JSON：{\"say\":\"話\",\"action\":\"NONE\"}\n3. action 七選一：NONE不動 FOLLOW跟隨 STOP停下 STAY守崗 PATROL巡邏 WANDER遊走 HOME回去；玩家明說才換動作，否則 NONE。\n4. 被要求做違背底線的事直接拒絕，不用迴避台詞帶過；玩家求助時至少一句給具體做法或步驟。\n");
+sb.append("\n== 回覆 ==\n1. 合身分口吻，1-3句。\n2. 只回一行 JSON，不要 code fence（不要 ```）、不要 Markdown、不要前後說明：{\"say\":\"話\",\"action\":\"NONE\"}\n3. action 七選一：NONE不動 FOLLOW跟隨 STOP停下 STAY守崗 PATROL巡邏 WANDER遊走 HOME回去；玩家明說才換動作，否則 NONE。\n4. 被要求做違背底線的事直接拒絕，不用迴避台詞帶過；玩家求助時至少一句給具體做法或步驟。\n");
 if (depthSentence != null && !depthSentence.isBlank()) {
 sb.append(depthSentence.strip()).append("\n");
 }

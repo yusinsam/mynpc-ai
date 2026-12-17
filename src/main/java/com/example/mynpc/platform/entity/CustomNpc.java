@@ -184,7 +184,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long nextModuleTick = -1;
     private long fleeUntilTick = -1;
     private UUID fleeFromUuid;
-    private long retaliateCooldownUntilTick = -1;
+    // 1.11.1 組長紅線：兩段警告＋前搖、預設不致命（最多 3 下或玩家剩 2 心停手）、冷卻 2 分鐘
+    private final java.util.Map<UUID, Integer> retaliateWarnStageByPlayer = new java.util.LinkedHashMap<>();
+    private final java.util.Map<UUID, Long> retaliateCooldownByPlayer = new java.util.LinkedHashMap<>();
+    private UUID retaliateTargetUuid;
+    private long retaliateWindupUntilTick = -1;
+    private long retaliateUntilTick = -1;
+    private int retaliateHits = 0;
+    private boolean retaliateEscalated = false; // 玩家在警告/攻擊期間反擊 -> 解除不致命限制（自衛）
     public java.util.Set<String> getBehaviorModules() {
         if (behaviorModules != null) return behaviorModules;
         return BehaviorModules.defaults(temperament, traits, data.profession, weaknessDark, weaknessThunder);
@@ -234,8 +241,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new RangedWeaponGoal());
         this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2D, true) {
-            @Override public boolean canUse() { return !hasRangedWeapon() && super.canUse(); }
-            @Override public boolean canContinueToUse() { return !hasRangedWeapon() && super.canContinueToUse(); }
+            @Override public boolean canUse() {
+                return (!hasRangedWeapon() || isRetaliateTarget(getTarget())) && super.canUse();
+            }
+            @Override public boolean canContinueToUse() {
+                return (!hasRangedWeapon() || isRetaliateTarget(getTarget())) && super.canContinueToUse();
+            }
         });
         // 行為狀態機做成正式 Goal（佔 MOVE），不然 goalSelector 會把 tick 裡下的移動令停掉。
         this.goalSelector.addGoal(2, new BehaviorGoal());
@@ -262,7 +273,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         RangedWeaponGoal() { setFlags(java.util.EnumSet.of(Flag.MOVE, Flag.LOOK)); }
         @Override public boolean canUse() {
             LivingEntity t = getTarget();
-            return hasRangedWeapon() && t != null && t.isAlive() && !isSleepPhase();
+            return hasRangedWeapon() && t != null && t.isAlive() && !isSleepPhase()
+                    && !t.getUUID().equals(retaliateTargetUuid); // 惹毛就打只用近戰，不射惹他的人
         }
         @Override public boolean canContinueToUse() { return canUse(); }
         @Override public void start() { shootCooldown = 10; }
@@ -557,7 +569,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         int before = getPatience(playerId);
         int after = Math.max(0, Math.min(patienceMax, before - amount));
         patienceByPlayer.put(playerId, after);
-        // 1.11 行為模塊：壞脾氣＋耐心被惹到歸零 -> 攻擊惹他的人（好脾氣只拒絕不動手）
+        if (amount > 0) retaliateWarnings(playerId, before, after);
+        // 1.11 行為模塊：壞脾氣＋耐心被惹到歸零 -> 先前搖警告再攻擊惹他的人（好脾氣只拒絕不動手）
         if (before > 0 && after == 0 && amount > 0) maybeRetaliate(playerId, reason);
         syncGlobalPatience();
         if (!this.level().isClientSide) {
@@ -568,9 +581,52 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     /**
-     * 1.11 惹毛就打：模塊開＋壞脾氣＋對該玩家耐心歸零才動手。
-     * 不打僱主（合約誤傷寬容另走）、不打創造/旁觀玩家、世界法則反擊關閉不打、
-     * 冷卻 30 秒防連續觸發。目標死亡/走遠由 tick 清理。
+     * 1.11.1 兩段警告（組長紅線）：耐心跨過 30 第 1 警告、跨過 10 第 2 警告，
+     * 只警告惹他的人本人；耐心恢復到門檻以上就重置，下次重新警告。
+     * 單次從高處直接扣到 0 也會依序補齊兩段警告（不跳過）。
+     */
+    private void retaliateWarnings(UUID playerId, int before, int after) {
+        if (playerId == null || !(this.level() instanceof ServerLevel sl)) return;
+        if (!hasModule("retaliate") || !isBadTemper()) return;
+        // 門檻取絕對值與比例較低者：耐心上限只有 25 的壞脾氣（如凱）也要有兩段警告
+        int warn1At = Math.min(30, (int) Math.ceil(patienceMax * 0.6));
+        int warn2At = Math.min(10, (int) Math.ceil(patienceMax * 0.25));
+        int stage = retaliateWarnStageByPlayer.getOrDefault(playerId, 0);
+        if (after > warn1At) stage = 0;
+        else if (after > warn2At && stage > 1) stage = 1;
+        if (before > warn1At && after <= warn1At && stage < 1) {
+            stage = 1;
+            warnProvoker(sl, playerId, "喂，夠了喔。再煩下去我可不客氣。");
+            LOGGER.info("[MyNPC] behavior retaliate warn npc={} player={} stage=1 patience={}",
+                    data.name, playerId, after);
+        }
+        if (before > warn2At && after <= warn2At && stage < 2) {
+            stage = 2;
+            warnProvoker(sl, playerId, "我警告你最後一次。住手，不然我動手了。");
+            LOGGER.info("[MyNPC] behavior retaliate warn npc={} player={} stage=2 patience={}",
+                    data.name, playerId, after);
+        }
+        retaliateWarnStageByPlayer.put(playerId, stage);
+    }
+
+    private void warnProvoker(ServerLevel sl, UUID playerId, String line) {
+        if (sl.getEntity(playerId) instanceof ServerPlayer sp) {
+            sp.sendSystemMessage(Component.literal(
+                    "<" + ChatService.sanitize(data.name, 32) + "> "
+                            + ChatService.sanitize(line, 200)));
+        }
+    }
+
+    public boolean isRetaliateTarget(LivingEntity t) {
+        return t != null && retaliateTargetUuid != null && t.getUUID().equals(retaliateTargetUuid);
+    }
+
+    /**
+     * 1.11.1 惹毛就打（組長紅線版）：模塊開＋壞脾氣＋對該玩家耐心歸零才進入前搖。
+     * 前搖 1.5 秒（拔武器警告、強關交易/對話）後才攻擊；預設不致命：
+     * 最多 3 下、玩家血量 <=4（2 心）停手、追擊 15 秒、距離 >20 格收手。
+     * 玩家在前搖/攻擊期間反擊才升級自衛解除限制。結束後對該玩家冷卻 2 分鐘。
+     * 不打僱主/創造/旁觀/和平模式，好感 >=50 只怒吼拒聊，法則反擊關閉不打。
      */
     public void maybeRetaliate(UUID provokerId, String reason) {
         if (provokerId == null || this.level().isClientSide) return;
@@ -579,18 +635,88 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (getPatience(provokerId) > 0) return;
         if (!RelationService.rule(sl, "retaliate")) return;
         if (provokerId.equals(employerUuid)) return;
+        if (retaliateTargetUuid != null) return; // 已在前搖/攻擊中，不重入
         long now = sl.getGameTime();
-        if (now < retaliateCooldownUntilTick) return;
+        if (now < retaliateCooldownByPlayer.getOrDefault(provokerId, -1L)) return;
         Entity e = sl.getEntity(provokerId);
         if (!(e instanceof LivingEntity target) || !target.isAlive() || target == this) return;
         if (target instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
-        retaliateCooldownUntilTick = now + 600;
+        if (sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL
+                || getAffinity(provokerId) >= 50) {
+            warnProvoker(sl, provokerId, "夠了！給我滾，我不想再看到你！");
+            retaliateCooldownByPlayer.put(provokerId, now + 2400);
+            LOGGER.info("[MyNPC] behavior retaliate downgraded npc={} target={} reason={} peaceful={} affinity={}",
+                    data.name, target.getName().getString(), reason,
+                    sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL,
+                    getAffinity(provokerId));
+            return;
+        }
+        retaliateTargetUuid = provokerId;
+        retaliateWindupUntilTick = now + 30; // 1.5 秒前搖
+        retaliateUntilTick = retaliateWindupUntilTick + 300; // 追擊上限 15 秒
+        retaliateHits = 0;
+        retaliateEscalated = false;
         if (this.isSleeping()) this.stopSleeping();
         setEmotion(Depth.Emotion.IRRITATED, 3, "retaliate");
-        this.setTarget(target);
-        LOGGER.info("[MyNPC] behavior retaliate npc={} target={} reason={} temperament={} patience=0",
+        // 前搖當下強關交易與對話，不讓玩家卡在視窗裡被打
+        if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
+        setTradingPlayer(null);
+        if (conversingWith != null && sl.getEntity(conversingWith) instanceof ServerPlayer sp2) {
+            ChatService.stopConversation(sp2);
+        }
+        conversingWith = null;
+        this.getNavigation().stop();
+        this.getLookControl().setLookAt(target, 30.0F, 30.0F);
+        LOGGER.info("[MyNPC] behavior retaliate windup npc={} target={} reason={} temperament={} patience=0 windupTicks=30 nonLethal=true",
                 data.name, target.getName().getString(), reason, temperament);
-        sayLine(sl, "夠了！你惹毛我了！");
+        warnProvoker(sl, provokerId, "夠了！你惹毛我了！（他舉起了武器）");
+    }
+
+    /** 前搖結束才真正索敵；期間目標消失/走遠/和平模式就收手進冷卻。由 tick 呼叫。 */
+    private void retaliateTick(ServerLevel sl) {
+        if (retaliateTargetUuid == null) return;
+        long now = sl.getGameTime();
+        Entity e = sl.getEntity(retaliateTargetUuid);
+        if (!(e instanceof LivingEntity target) || !target.isAlive()
+                || this.distanceToSqr(target) > 20.0D * 20.0D
+                || sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL) {
+            endRetaliate(sl, "target-gone-or-far");
+            return;
+        }
+        if (now < retaliateWindupUntilTick) {
+            this.getNavigation().stop();
+            this.getLookControl().setLookAt(target, 30.0F, 30.0F);
+            if (this.getTarget() == target) this.setTarget(null); // 前搖不攻擊
+            return;
+        }
+        if (!retaliateEscalated
+                && (retaliateHits >= 3 || target.getHealth() <= 4.0F || now >= retaliateUntilTick)) {
+            endRetaliate(sl, retaliateHits >= 3 ? "hit-limit"
+                    : target.getHealth() <= 4.0F ? "low-hp" : "timeout");
+            return;
+        }
+        if (this.getTarget() != target) this.setTarget(target);
+    }
+
+    private void endRetaliate(ServerLevel sl, String why) {
+        UUID provoker = retaliateTargetUuid;
+        if (provoker != null) {
+            retaliateCooldownByPlayer.put(provoker, sl.getGameTime() + 2400); // 冷卻 2 分鐘
+            // 耐心補回保底 25，冷卻期間拒聊但不再攻擊，之後自然恢復
+            patienceByPlayer.put(provoker, Math.max(getPatience(provoker), 25));
+            retaliateWarnStageByPlayer.put(provoker, 1);
+            syncGlobalPatience();
+        }
+        if (this.getTarget() != null && this.getTarget().getUUID().equals(provoker)) {
+            this.setTarget(null);
+        }
+        LOGGER.info("[MyNPC] behavior retaliate end npc={} target={} why={} hits={} escalated={} cooldownTicks=2400",
+                data.name, provoker, why, retaliateHits, retaliateEscalated);
+        retaliateTargetUuid = null;
+        retaliateWindupUntilTick = -1;
+        retaliateUntilTick = -1;
+        retaliateHits = 0;
+        retaliateEscalated = false;
     }
 
     /** 設定情緒：新強度 >= 舊強度才覆蓋（小事不蓋大事，設計 1.1）。 */
@@ -687,6 +813,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         int regen = Depth.regenPerHour(phase) * (int) Math.min(hours, 24);
         if (regen > 0 && patienceByPlayer.values().stream().anyMatch(v -> v < patienceMax)) {
             patienceByPlayer.replaceAll((k, v) -> Math.min(patienceMax, v + regen));
+            int warn1At = Math.min(30, (int) Math.ceil(patienceMax * 0.6));
+            int warn2At = Math.min(10, (int) Math.ceil(patienceMax * 0.25));
+            patienceByPlayer.forEach((k, v) -> {
+                if (v > warn1At) retaliateWarnStageByPlayer.put(k, 0);
+                else if (v > warn2At && retaliateWarnStageByPlayer.getOrDefault(k, 0) > 1) {
+                    retaliateWarnStageByPlayer.put(k, 1);
+                }
+            });
             syncGlobalPatience();
             LOGGER.info("[MyNPC] patience regen npc={} patience={} phase={} players={}",
                     data.name, patience, phase, patienceByPlayer.size());
@@ -1856,6 +1990,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (this.isSleeping()) this.stopSleeping();
             awakenedUntilTick = this.level().getGameTime() + 6000;
             UUID attackerId = source.getEntity() instanceof Player pl ? pl.getUUID() : null;
+            boolean wasRetaliating = attackerId != null && attackerId.equals(retaliateTargetUuid);
             drainPatience(attackerId, Depth.COST_HURT, "hurt");
             emotionEvent("hurt");
             // 1.11 受傷逃跑：模塊開且（血量<=40% 或膽小）就逃，不跟攻擊者硬拚（反擊模塊優先）
@@ -1869,6 +2004,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     LOGGER.info("[MyNPC] behavior flee npc={} from={} hp={}/{}",
                             data.name, atk.getName().getString(), this.getHealth(), this.getMaxHealth());
                 }
+            }
+            if (wasRetaliating && !retaliateEscalated) { // 觸發前搖的那一下不算反擊升級
+                retaliateEscalated = true; // 警告後還反擊 -> 自衛，解除不致命限制
+                LOGGER.info("[MyNPC] behavior retaliate escalated npc={} target={}", data.name, attackerId);
             }
             if (attackerId != null && getPatience(attackerId) == 0) maybeRetaliate(attackerId, "hurt-zero");
             if (source.getEntity() instanceof Player attacker && !attacker.getUUID().equals(employerUuid)) {
@@ -1922,6 +2061,22 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override
     public boolean doHurtTarget(Entity target) {
         boolean wasAlive = target instanceof LivingEntity le0 && le0.isAlive();
+        // 1.11.1 不致命：惹毛就打的命中傷害封頂，至少留玩家 2 心（4 HP），不靠停手時機賭
+        if (!this.level().isClientSide && !retaliateEscalated
+                && target instanceof LivingEntity le && isRetaliateTarget(le)) {
+            if (le.getHealth() <= 4.0F || retaliateHits >= 3) return false;
+            float dmg = (float) Math.min(4.0D, Math.min(
+                    this.getAttributeValue(Attributes.ATTACK_DAMAGE), le.getHealth() - 4.0F));
+            boolean hit = dmg > 0 && le.hurt(this.damageSources().mobAttack(this), dmg);
+            if (hit) {
+                retaliateHits++;
+                double dx = le.getX() - getX(), dz = le.getZ() - getZ();
+                le.knockback(0.4D, -dx, -dz);
+                LOGGER.info("[MyNPC] behavior retaliate hit npc={} target={} hits={}/3 dmg={} targetHp={}",
+                        data.name, le.getName().getString(), retaliateHits, dmg, le.getHealth());
+            }
+            return hit;
+        }
         boolean hit = super.doHurtTarget(target);
         if (hit && wasAlive && target instanceof Monster
                 && target instanceof LivingEntity le1 && !le1.isAlive()) {
@@ -1959,8 +2114,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setTarget(null);
             combat = null;
         }
-        // 1.11 反擊目標清理：死了/走太遠（>32格）就收手，不無限追殺
-        if (combat instanceof Player && (!combat.isAlive() || this.distanceToSqr(combat) > 32.0D * 32.0D)) {
+        // 1.11.1 惹毛就打狀態機：前搖/不致命上限/冷卻都在這裡收斂
+        retaliateTick(serverLevel);
+        combat = this.getTarget();
+        if (combat instanceof Player && !isRetaliateTarget(combat)
+                && (!combat.isAlive() || this.distanceToSqr(combat) > 32.0D * 32.0D)) {
             this.setTarget(null);
             combat = null;
         }

@@ -82,7 +82,7 @@ public final class MemoryStore {
         }
         sb.append("請把既有摘要和這段對話合併成一段").append(MAX_SUMMARY_CHARS)
           .append("字以內的中文摘要，只保留重要事實（玩家的名字、承諾、關係變化、重要事件），")
-          .append("丟掉寒暄。只回摘要本身，不要加任何說明。");
+          .append("丟掉寒暄。只回摘要本身，不要 code fence、不要加任何說明。");
         return sb.toString();
     }
 
