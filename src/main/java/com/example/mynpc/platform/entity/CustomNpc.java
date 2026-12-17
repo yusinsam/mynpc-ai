@@ -6,6 +6,7 @@ import com.example.mynpc.core.Growth;
 import com.example.mynpc.core.Economy;
 import com.example.mynpc.platform.config.EconomyPreset;
 import com.example.mynpc.core.NpcData;
+import com.example.mynpc.core.ParticleSkills;
 import com.example.mynpc.core.Relations;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.core.EmotionEvents;
@@ -116,6 +117,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long nextFireLineTick = -1;
     private long nextFireFleeTick = -1;
     private long nextWaterParticleTick = -1;
+    // 1.14 職業粒子技能（職業套餐複製進活體，存 NBT；白名單見 core.ParticleSkills）
+    private java.util.List<ParticleSkills.ParticleSkill> particleSkills = java.util.List.of();
+    private long nextParticleSkillTick = -1;
     private java.util.Map<String, String> emotionLines = java.util.Map.of();
     private long lastDepthTick = -1;
     private long awakenedUntilTick = -1;
@@ -927,12 +931,71 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (prof == null) return;
         java.util.List<EconomyPreset.SecretDef> keepSecrets = secrets;
         boolean priest = "priest".equals(prof.id());
-        applyEconomyPreset(new EconomyPreset(prof.trades(), prof.quests(), keepSecrets,
-                !prof.trades().isEmpty() && !priest, prof.hire() != null && !priest, null, 0,
-                prof.hire(), prof.hireLines(), prof.equipment(),
-                priest, reviveCostTier, permanentDeath, factionId));
+        // 1.14 通用開關：職業 JSON 寫了 canTrade/canHire/canRevive 就尊重它（不再只認 priest）；
+        // 沒寫才用舊推導（有交易表=可交易、有僱傭=可僱傭、牧師=可復活且不交易不僱傭）。
+        boolean trade = prof.canTrade() != null ? prof.canTrade() && !prof.trades().isEmpty()
+                : !prof.trades().isEmpty() && !priest;
+        boolean hire = prof.canHire() != null ? prof.canHire() && prof.hire() != null
+                : prof.hire() != null && !priest;
+        boolean revive = prof.canRevive() != null ? prof.canRevive() : priest;
+        if (revive && priest) { trade = false; hire = false; }
+        applyEconomyPreset(new EconomyPreset(
+                trade ? prof.trades() : java.util.List.of(), prof.quests(), keepSecrets,
+                trade, hire, null, 0,
+                hire ? prof.hire() : null, prof.hireLines(), prof.equipment(),
+                revive, reviveCostTier, permanentDeath, factionId));
         if (prof.schedule() != null) schedule = prof.schedule();
         if (prof.temperament() != null) temperament = prof.temperament();
+        particleSkills = ParticleSkills.normalize(prof.particleSkills());
+        if (!this.level().isClientSide && !particleSkills.isEmpty()) {
+            LOGGER.info("[MyNPC] particle skills applied npc={} profession={} skills={}",
+                    data.name, prof.id(), particleSkills.size());
+        }
+    }
+
+    public java.util.List<ParticleSkills.ParticleSkill> getParticleSkills() { return particleSkills; }
+
+    /** 1.14 粒子技能發射：server 端、每條依 intervalTicks 限頻、睡覺不發（hurt 除外）、
+     *  附近 32 格沒玩家不發（省封包）。粒子只做特效，不造成傷害/狀態。 */
+    private void particleSkillTick(ServerLevel level) {
+        if (particleSkills.isEmpty() || !this.isAlive()) return;
+        long now = level.getGameTime();
+        if (now < nextParticleSkillTick) return;
+        nextParticleSkillTick = now + 10; // 最快每 0.5 秒檢查一輪
+        if (level.getNearestPlayer(this, 32.0D) == null) return;
+        boolean sleeping = currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW;
+        long dayTime = level.getDayTime() % 24000L;
+        for (ParticleSkills.ParticleSkill sk : particleSkills) {
+            // 錯開：用實體 id 當相位，避免同職業一群人同 tick 一起噴
+            if ((now + this.getId()) % sk.intervalTicks() >= 10) continue;
+            boolean fire = switch (sk.trigger()) {
+                case "ambient" -> !sleeping;
+                case "work" -> !sleeping && currentPhase() == Depth.Phase.WORK;
+                case "night" -> !sleeping && dayTime >= 13000L;
+                case "combat" -> this.getTarget() != null && this.getTarget().isAlive();
+                case "hurt" -> this.hurtTime > 0;
+                case "low_health" -> !sleeping && this.getHealth() <= this.getMaxHealth() * 0.3F;
+                default -> false;
+            };
+            if (!fire) continue;
+            var type = particleType(sk.particle());
+            if (type == null) continue;
+            level.sendParticles(type, this.getX(), this.getY() + sk.yOffset(), this.getZ(),
+                    sk.count(), sk.radius(), 0.4D, sk.radius(), sk.speed());
+        }
+    }
+
+    private static final java.util.Map<String, net.minecraft.core.particles.SimpleParticleType>
+            PARTICLE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static net.minecraft.core.particles.SimpleParticleType particleType(String name) {
+        return PARTICLE_CACHE.computeIfAbsent(name, n -> {
+            try {
+                Object v = net.minecraft.core.particles.ParticleTypes.class
+                        .getField(n.toUpperCase(java.util.Locale.ROOT)).get(null);
+                return v instanceof net.minecraft.core.particles.SimpleParticleType spt ? spt : null;
+            } catch (Exception e) { return null; }
+        });
     }
 
     /** 1.8.4 牧師保底套餐：職業模板查不到時也清交易/僱傭、開復活。 */
@@ -2270,6 +2333,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             decisionCooldown = 10;
             acquireTarget(serverLevel);
         }
+        particleSkillTick(serverLevel);
         waterFearTick(serverLevel);
         fireFearTick(serverLevel);
         maybeIdleLine(serverLevel);
@@ -2888,6 +2952,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         patienceByPlayer.forEach((k, v) -> { if (v < patienceMax) pat.putInt(k.toString(), v); });
         tag.put("PatienceByPlayer", pat);
         tag.putString("ProfessionId", professionId);
+        ListTag particleTag = new ListTag();
+        for (ParticleSkills.ParticleSkill sk : particleSkills) {
+            CompoundTag t = new CompoundTag();
+            t.putString("Particle", sk.particle());
+            t.putString("Trigger", sk.trigger());
+            t.putInt("IntervalTicks", sk.intervalTicks());
+            t.putInt("Count", sk.count());
+            t.putDouble("Radius", sk.radius());
+            t.putDouble("YOffset", sk.yOffset());
+            t.putDouble("Speed", sk.speed());
+            particleTag.add(t);
+        }
+        tag.put("ParticleSkills", particleTag);
         tag.putInt("ActivityRadius", activityRadius);
         if (hireDef != null) {
             CompoundTag h = new CompoundTag();
@@ -3122,6 +3199,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         syncGlobalPatience();
         professionId = tag.getString("ProfessionId");
+        java.util.List<ParticleSkills.ParticleSkill> loadedSkills = new java.util.ArrayList<>();
+        for (Tag pt : tag.getList("ParticleSkills", Tag.TAG_COMPOUND)) {
+            CompoundTag t = (CompoundTag) pt;
+            loadedSkills.add(new ParticleSkills.ParticleSkill(
+                    t.getString("Particle"), t.getString("Trigger"),
+                    t.contains("IntervalTicks") ? t.getInt("IntervalTicks") : 40,
+                    t.contains("Count") ? t.getInt("Count") : 6,
+                    t.getDouble("Radius"), t.getDouble("YOffset"), t.getDouble("Speed")));
+        }
+        particleSkills = ParticleSkills.normalize(loadedSkills);
         activityRadius = Math.max(8, Math.min(256, tag.contains("ActivityRadius") ? tag.getInt("ActivityRadius") : 32));
         hireDef = null;
         hireLines = java.util.Map.of();

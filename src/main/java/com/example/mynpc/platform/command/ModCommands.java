@@ -899,7 +899,8 @@ public final class ModCommands {
                         + " 外觀=skin" + npc.getSkinId() + "/" + npc.getSkinModel()
                         + " 行為模塊=" + npc.behaviorModulesCsv()
                         + " 成長等級=" + npc.getGrowthLevel() + " 經驗=" + npc.getGrowthXp()
-                        + " 裝備=" + npc.equipmentSummary()), false);
+                        + " 裝備=" + npc.equipmentSummary()
+                        + " 粒子技能=" + npc.getParticleSkills().size() + " 條"), false);
         return 1;
     }
 

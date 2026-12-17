@@ -1,6 +1,7 @@
 package com.example.mynpc.platform.config;
 
 import com.example.mynpc.core.Depth;
+import com.example.mynpc.core.ParticleSkills;
 
 import java.util.List;
 import java.util.Map;
@@ -16,7 +17,9 @@ public record ProfessionPreset(String id, String name, String defaultBehavior, i
                                List<String> idleLines, List<EconomyPreset.TradeDef> trades,
                                List<EconomyPreset.QuestDef> quests, EconomyPreset.HireDef hire,
                                Map<String, String> hireLines, Map<String, String> equipment,
-                               String sourceFile) {
+                               String sourceFile,
+                               Boolean canTrade, Boolean canHire, Boolean canRevive,
+                               List<ParticleSkills.ParticleSkill> particleSkills) {
 
     public ProfessionPreset clamped() {
         String behavior = switch (defaultBehavior == null ? "" : defaultBehavior) {
@@ -34,6 +37,8 @@ public record ProfessionPreset(String id, String name, String defaultBehavior, i
                 hire == null ? null : hire.clamped(),
                 hireLines == null ? Map.of() : Map.copyOf(hireLines),
                 equipment == null ? Map.of() : Map.copyOf(equipment),
-                sourceFile == null ? "" : sourceFile);
+                sourceFile == null ? "" : sourceFile,
+                canTrade, canHire, canRevive,
+                ParticleSkills.normalize(particleSkills));
     }
 }

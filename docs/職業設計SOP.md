@@ -1,0 +1,126 @@
+# 職業設計 SOP（玩家／AI 共用標準）
+
+> 目的：任何人（或任何 AI）照這份做完一個職業設計，產出的 JSON 直接放進
+> `config/mynpc/professions/`、打 `/mynpc reload` 就併入職業選單，不用改程式、不用等作者。
+> 標準模板：`docs/職業模板-標準.json`；完整範例：`docs/範例-魔法師.json`；
+> 離線驗證：`python3 tools/validate_profession.py <你的職業.json>`。
+
+## 0. 先想清楚三件事（設計階段，不寫 JSON）
+
+1. **他在世界裡做什麼**：賣東西？打架？守點？到處走？→ 決定 `defaultBehavior` 與開關。
+2. **他什麼時候工作**：早起店家、夜貓子、守夜？→ 決定 `schedule`。
+3. **他有什麼辨識度**：台詞、裝備、粒子特效。粒子只是特效，不造成傷害（見第 6 節）。
+
+做不到的事不要寫進設計：目前職業層**不能**自訂新 Goal、新攻擊方式、法術傷害、
+召喚、傳送。想要「會放火球的魔法師」，現況只能做到：拿火焰棒＋戰鬥粒子＋遠程弓弩
+（裝備給弓）。寫設計時先對照第 8 節「目前做不到」。
+
+## 1. 複製標準模板
+
+複製 `docs/職業模板-標準.json`，改檔名為 `<id>.json`（例 `mage.json`）。
+檔名建議跟 `id` 一致，方便找。
+
+## 2. 填必填欄位
+
+| 欄位 | 規則 | 範例 |
+|---|---|---|
+| `formatVersion` | 新職業固定 `3`（1~3 都讀，3 才有粒子技能） | `3` |
+| `id` | 小寫英文/數字/底線，全域唯一；撞名後載入的會被跳過 | `"mage"` |
+| `name` | GUI 選單顯示名 | `"魔法師"` |
+| `defaultBehavior` | 只能 `STAY`（待著）/`PATROL`（巡邏）/`WANDER`（遊走）/`HOME`（守家附近）/`SCHEDULE`（照作息） | `"HOME"` |
+| `activityRadius` | 活動半徑 8~256 | `16` |
+
+`id` 或 `defaultBehavior` 寫錯，**整份檔案會被跳過**（log 會寫
+`職業檔整份跳過`），這是最常見的匯入失敗原因。
+
+## 3. 填個性與作息
+
+- `depth.patienceMax`：耐心上限 20~100。低＝容易被惹毛。
+- `depth.temperament`：脾氣 0~4。**3 以上是壞脾氣**：耐心被惹到歸零會兩段警告後
+  攻擊惹他的人（預設不致命）。好脾氣職業填 0~2。
+- `schedule`：tick 制，`0`=早上 6 點、`1000`=7 點、`6000`=中午、`12000`=傍晚 6 點、
+  `13000`=入夜、`18000`=半夜。工作/休息/睡覺三段各至少 1 小時（1000 tick），
+  商人打烊判定看工作時段。跨午夜可以寫（例睡覺 `22000`→`6000`）。
+- 注意：`depth.skills`、`growthRate`、`grudgeSensitivity` 目前**只是文件標記，
+  不影響數值**，寫了不會變強，不要在設計裡宣稱它有效。
+
+## 4. 填台詞、裝備
+
+- `idleLines`：閒置台詞最多留 8 句，短句、口語。
+- `equipment`：`mainhand`/`offhand`/`head`/`chest`/`legs`/`feet` → 原版物品 id
+  （`minecraft:blaze_rod`）。生成時穿好、死亡不掉。給弓/弩會走遠程射擊。
+
+## 5. 填交易／任務／僱傭與開關
+
+- `canTrade`/`canHire`/`canRevive`：寫了就尊重，沒寫用推導
+  （有交易表＝可交易、有僱傭＝可僱傭、`priest`＝可復活且不交易）。
+  想要「能復活又能賣東西的新職業」就明寫三個開關，不要只改 id。
+- `trades`：最多 16 筆。`buy`/`sell` 物品 id 要存在；綠寶石換綠寶石會被丟棄
+  （防套利）；同物品只留最便宜一筆；`maxUses` 每日上限、隔天補貨。
+- `questPool`：交付任務最多 8 個，`need` 交什麼、`reward` 給什麼、
+  `affinity` 好感、`cooldownDays` 冷卻天數；任務鏈用 `requires`/`next` 串。
+- `hire`：`price`＋`durationMinutes`（1~480）必填，寫錯整份僱傭無效變不可僱傭。
+  `hireLines` 的 `{price}`、`{minutes}` 會自動代入。
+
+## 6. 粒子技能（`particleSkills`，formatVersion 3）
+
+最多 4 條，每條：
+
+```json
+{"particle": "enchant", "trigger": "work", "intervalTicks": 40,
+ "count": 6, "radius": 0.6, "yOffset": 1.4, "speed": 0.02}
+```
+
+- `particle` 白名單（只能挑這些，寫別的整條丟棄）：
+  `enchant` 附魔、`portal` 傳送門、`flame` 火、`soul_fire_flame` 靈魂火、
+  `smoke`/`large_smoke` 煙、`cloud` 雲、`heart` 愛心、`happy_villager` 開心村民、
+  `angry_villager` 生氣村民、`crit` 爆擊、`enchanted_hit` 附魔打擊、`witch` 女巫、
+  `note` 音符、`end_rod` 終界燭、`glow` 發光、`snowflake` 雪花、
+  `cherry_leaves` 櫻花、`spore_blossom_air` 孢子、`sculk_soul` 幽匿靈魂、
+  `totem_of_undying` 不死圖騰。
+- `trigger` 白名單：`ambient` 平時、`work` 工作時段、`night` 夜晚、
+  `combat` 有戰鬥目標、`hurt` 剛受傷、`low_health` 血量低於三成。
+  睡覺時不發（`hurt` 除外）；附近 32 格沒玩家不發，省效能。
+- 數值夾限：`intervalTicks` 10~1200（20=1 秒）、`count` 1~32、
+  `radius` 0~2、`yOffset` 0~2.5、`speed` 0~1。超界自動夾，不會崩。
+- 粒子**只是特效**：不造成傷害、不給狀態、不當武器。設計文案不要寫「粒子會燒人」。
+
+## 7. 驗證（匯入前必做）
+
+```bash
+python3 tools/validate_profession.py config/mynpc/professions/mage.json
+```
+
+- `ERROR`＝遊戲會跳過整份或丟棄該筆，先修掉。
+- `WARN`＝遊戲會夾限/忽略，確認是不是你要的。
+- 沒有 Python 也行：直接匯入看 log，`professions loaded count=` 有沒有多一種、
+  有沒有 `職業檔整份跳過`／`particleSkills 不在白名單` 警告。
+
+## 8. 匯入（併入職業）
+
+1. 檔案放進 `.minecraft/config/mynpc/professions/`（伺服器放伺服器的 config）。
+2. 遊戲內打 `/mynpc reload`（需 OP），不用重啟。
+3. 打 `/mynpc professions` 確認清單裡有你的職業。
+4. 套用：創建/編輯 GUI 職業選單直接選；或對既有 NPC 打
+   `/mynpc setprofession "<名字>" <id>`（套餐整包換：交易/任務/僱傭/作息/粒子）。
+5. 已生成的舊 NPC 不會自動變新職業，要用 setprofession 或重創；
+   改 JSON 後 reload 只影響之後套用的。
+
+## 9. 給 AI 的產出規格（貼給任何 AI 用）
+
+> 你是 MyNPC AI 的職業設計師。照 `docs/職業設計SOP.md` 產出一份職業 JSON：
+> formatVersion=3，id 小寫英文加底線，defaultBehavior 只能
+> STAY/PATROL/WANDER/HOME/SCHEDULE，particleSkills 最多 4 條且 particle/trigger
+> 只能用 SOP 第 6 節白名單，trades 最多 16 筆且不寫綠寶石換綠寶石，
+> schedule 用 tick（0=早上6點、12000=傍晚6點）三段各至少 1000。
+> 只輸出 JSON 本體，不要 code fence、不要說明文字。
+> 不要宣稱粒子有傷害、不要寫 skills 數值效果、不要發明欄位。
+
+AI 產出後跑第 7 步驗證，ERROR 修完再匯入。
+
+## 10. 目前做不到（設計時避開）
+
+- 自訂新行為 Goal、法術傷害/召喚/傳送、粒子造成傷害或狀態。
+- 職業層自訂秘密/弱點（那是個人欄位，在創建 GUI 進階頁填）。
+- 外部圖片換皮（1.13b 之後）、任意 URL 粒子/貼圖。
+- `depth.skills` 等標記欄位不影響數值（見第 3 節）。

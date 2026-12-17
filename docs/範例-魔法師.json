@@ -1,0 +1,114 @@
+{
+    "activityRadius": 16,
+    "canHire": false,
+    "canRevive": false,
+    "canTrade": true,
+    "defaultBehavior": "HOME",
+    "depth": {
+        "patienceMax": 55,
+        "temperament": 2
+    },
+    "equipment": {
+        "head": "minecraft:leather_helmet",
+        "mainhand": "minecraft:blaze_rod"
+    },
+    "formatVersion": 3,
+    "hire": null,
+    "hireLines": null,
+    "id": "mage",
+    "idleLines": [
+        "\u9b54\u529b\u4e0d\u662f\u62ff\u4f86\u70ab\u8000\u7684\uff0c\u662f\u62ff\u4f86\u89e3\u6c7a\u554f\u984c\u7684\u3002",
+        "\u60f3\u5b78\u6cd5\u8853\uff1f\u5148\u5b78\u6703\u8010\u5fc3\u3002",
+        "\u4eca\u5929\u7684\u661f\u8c61\u4e0d\u932f\uff0c\u9069\u5408\u505a\u5be6\u9a57\u3002"
+    ],
+    "name": "\u9b54\u6cd5\u5e2b",
+    "particleSkills": [
+        {
+            "count": 6,
+            "intervalTicks": 40,
+            "particle": "enchant",
+            "radius": 0.6,
+            "speed": 0.02,
+            "trigger": "work",
+            "yOffset": 1.4
+        },
+        {
+            "count": 8,
+            "intervalTicks": 60,
+            "particle": "portal",
+            "radius": 0.5,
+            "speed": 0.03,
+            "trigger": "night",
+            "yOffset": 1.0
+        },
+        {
+            "count": 10,
+            "intervalTicks": 20,
+            "particle": "witch",
+            "radius": 0.4,
+            "speed": 0.05,
+            "trigger": "combat",
+            "yOffset": 1.2
+        },
+        {
+            "count": 8,
+            "intervalTicks": 20,
+            "particle": "soul_fire_flame",
+            "radius": 0.4,
+            "speed": 0.02,
+            "trigger": "low_health",
+            "yOffset": 0.8
+        }
+    ],
+    "questPool": [
+        {
+            "affinity": 5,
+            "cooldownDays": 3,
+            "id": "mage_lapis",
+            "need": {
+                "count": 8,
+                "item": "minecraft:lapis_lazuli"
+            },
+            "reward": {
+                "count": 3,
+                "item": "minecraft:emerald"
+            },
+            "title": "\u6536\u96c6\u9752\u91d1\u77f3"
+        }
+    ],
+    "schedule": {
+        "homePos": "spawn",
+        "restEnd": 14000,
+        "restStart": 12000,
+        "sleepEnd": 2000,
+        "sleepStart": 14000,
+        "workEnd": 12000,
+        "workStart": 2000
+    },
+    "trades": [
+        {
+            "buy": {
+                "count": 2,
+                "item": "minecraft:emerald"
+            },
+            "maxUses": 8,
+            "restock": "daily",
+            "sell": {
+                "count": 1,
+                "item": "minecraft:experience_bottle"
+            }
+        },
+        {
+            "buy": {
+                "count": 1,
+                "item": "minecraft:emerald"
+            },
+            "maxUses": 12,
+            "restock": "daily",
+            "sell": {
+                "count": 4,
+                "item": "minecraft:glowstone_dust"
+            }
+        }
+    ]
+}

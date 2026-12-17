@@ -2,6 +2,7 @@ package com.example.mynpc.platform.config;
 
 import com.example.mynpc.core.Depth;
 import com.example.mynpc.core.NpcData;
+import com.example.mynpc.core.ParticleSkills;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -424,7 +425,7 @@ public final class PresetStore {
     /** 解析一份職業 JSON（config 檔與 jar 內建共用）；不合法回 null。 */
     private static ProfessionPreset parseProfession(JsonObject root, String source) {
         String id = strOr(root, "id").strip();
-        if (intOr(root, "formatVersion", 0) < 1 || intOr(root, "formatVersion", 0) > 2 || !id.matches("[a-z0-9_]+")) return null;
+        if (intOr(root, "formatVersion", 0) < 1 || intOr(root, "formatVersion", 0) > 3 || !id.matches("[a-z0-9_]+")) return null;
         String behavior = strOr(root, "defaultBehavior").strip();
         if (!java.util.Set.of("STAY", "PATROL", "WANDER", "HOME", "SCHEDULE").contains(behavior)) return null;
         Integer patienceMax = null, temperament = null;
@@ -453,7 +454,44 @@ public final class PresetStore {
         return new ProfessionPreset(id, strOr(root, "name"), behavior,
                 intOr(root, "activityRadius", 32), patienceMax, temperament, schedule, idle,
                 trades, parseQuests(root, id), hire,
-                parseHireLines(root), parseEquipment(root), source).clamped();
+                parseHireLines(root), parseEquipment(root), source,
+                boolOrNull(root, "canTrade"), boolOrNull(root, "canHire"),
+                boolOrNull(root, "canRevive"), parseParticleSkills(root, id)).clamped();
+    }
+
+    private static Boolean boolOrNull(JsonObject root, String key) {
+        try {
+            return root.has(key) && root.get(key).isJsonPrimitive()
+                    ? root.get(key).getAsBoolean() : null;
+        } catch (Exception e) { return null; }
+    }
+
+    private static double doubleOr(JsonObject o, String key, double fallback) {
+        try { return o.has(key) ? o.get(key).getAsDouble() : fallback; }
+        catch (Exception e) { return fallback; }
+    }
+
+    /** 1.14 粒子技能：白名單外整條丟棄並 WARN，其餘夾限（見 core.ParticleSkills）。 */
+    private static List<ParticleSkills.ParticleSkill> parseParticleSkills(JsonObject root, String where) {
+        List<ParticleSkills.ParticleSkill> out = new ArrayList<>();
+        if (!root.has("particleSkills") || !root.get("particleSkills").isJsonArray()) return out;
+        for (JsonElement el : root.getAsJsonArray("particleSkills")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject o = el.getAsJsonObject();
+            var skill = new ParticleSkills.ParticleSkill(
+                    strOr(o, "particle"), strOr(o, "trigger"),
+                    intOr(o, "intervalTicks", 40), intOr(o, "count", 6),
+                    doubleOr(o, "radius", 0.5), doubleOr(o, "yOffset", 1.2),
+                    doubleOr(o, "speed", 0.02)).clamped();
+            if (skill == null) {
+                LOGGER.warn("[MyNPC] {} particleSkills 不在白名單，丟棄一條 particle={} trigger={}",
+                        where, strOr(o, "particle"), strOr(o, "trigger"));
+                continue;
+            }
+            out.add(skill);
+            if (out.size() >= ParticleSkills.MAX_SKILLS) break;
+        }
+        return out;
     }
 
     private static List<EconomyPreset.TradeDef> parseTrades(JsonObject root, String where) {
