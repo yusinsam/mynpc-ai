@@ -101,7 +101,7 @@ public class GodScreen extends Screen {
 
     // ---- 三欄幾何：24 / 48 / 28；窄版兩欄＋底部抽屜 ----
     private boolean narrow() { return width < 600; }
-    private int leftW() { return narrow() ? Math.max(132, width * 36 / 100) : width * 24 / 100; }
+    private int leftW() { return narrow() ? Math.max(96, Math.min(150, width * 32 / 100)) : width * 24 / 100; }
     private int centerX() { return leftW() + 6; }
     private int centerW() { return narrow() ? width - centerX() - 6 : width * 48 / 100 - 12; }
     private int rightX() { return narrow() ? centerX() : leftW() + width * 48 / 100 + 6; }
@@ -123,11 +123,11 @@ public class GodScreen extends Screen {
         addRenderableWidget(searchBox);
         // 頁籤（中欄頂）＋重新整理/關閉（右欄頂；窄版擠在主欄右）
         int tabAreaW = narrow() ? centerW() - 96 : centerW();
-        int tabW = Math.max(52, tabAreaW / 3 - 4);
+        int tabW = Math.max(20, (tabAreaW - 8) / 3); // 窄版不壓到重新整理/關閉
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
-            String label = narrow()
-                    ? new String[]{"詳情/關係圖", "年表", "法則"}[i] : TABS[i];
+            String label = tabW < 44 ? new String[]{"詳情", "年表", "法則"}[i]
+                    : narrow() ? new String[]{"詳情/關係圖", "年表", "法則"}[i] : TABS[i];
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                         tab = t;
                         if (t == 1) request(2);
@@ -166,6 +166,8 @@ public class GodScreen extends Screen {
         if (tab == 2 && data.has("rules")) {
             JsonArray rules = data.getAsJsonArray("rules");
             int bw = Math.min(200, centerW() - 8);
+            int ruleStep = rules.isEmpty() ? 26
+                    : Math.max(18, Math.min(26, (height - 66) / rules.size()));
             for (int i = 0; i < rules.size(); i++) {
                 JsonObject r = rules.get(i).getAsJsonObject();
                 String name = str(r, "name");
@@ -173,7 +175,7 @@ public class GodScreen extends Screen {
                 addRenderableWidget(Button.builder(
                         Component.literal(str(r, "label") + "：" + (on ? "開" : "關")),
                         b -> action("rule", "", name))
-                        .bounds(centerX(), 58 + i * 26, bw, 20).build());
+                        .bounds(centerX(), 58 + i * ruleStep, bw, ruleStep - 4).build());
             }
         }
     }

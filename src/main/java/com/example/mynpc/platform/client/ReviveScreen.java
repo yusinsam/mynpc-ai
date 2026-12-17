@@ -66,20 +66,22 @@ public class ReviveScreen extends Screen {
             y += 36;
         }
         // 底部按鈕列：上一頁/先不要/下一頁（費用說明在 footerY，不壓按鈕）
+        int cancelW = pages() > 1 ? 84 : 120;
         if (pages() > 1) {
+            int pageW = Math.max(48, (bw - cancelW - 12) / 2);
             Button prev = Button.builder(Component.literal("← 上一頁"), b -> {
                 if (page > 0) { page--; rebuildWidgets(); }
-            }).bounds(cx - bw / 2, buttonRowY(), 90, 20).build();
+            }).bounds(cx - bw / 2, buttonRowY(), pageW, 20).build();
             prev.active = page > 0;
             addRenderableWidget(prev);
             Button next = Button.builder(Component.literal("下一頁 →"), b -> {
                 if (page < pages() - 1) { page++; rebuildWidgets(); }
-            }).bounds(cx + bw / 2 - 90, buttonRowY(), 90, 20).build();
+            }).bounds(cx + bw / 2 - pageW, buttonRowY(), pageW, 20).build();
             next.active = page < pages() - 1;
             addRenderableWidget(next);
         }
         addRenderableWidget(Button.builder(Component.literal("先不要（Esc）"), b -> onClose())
-                .bounds(cx - 60, buttonRowY(), 120, 20).build());
+                .bounds(cx - cancelW / 2, buttonRowY(), cancelW, 20).build());
     }
 
     @Override

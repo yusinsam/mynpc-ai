@@ -201,9 +201,9 @@ public final class ModNetworking {
             if (!(player.serverLevel().getEntity(uuid) instanceof CustomNpc npc)) return;
             // 只認 Server 端記錄的對話對象，不認 Client 宣稱
             if (!uuid.equals(com.example.mynpc.platform.chat.ChatService.pendingNpc(player))) return;
-            if (payload.kind() < 0 || payload.kind() > 5) return;
-            if ((payload.kind() == 2 || payload.kind() == 3 || payload.kind() == 4
-                    || payload.kind() == 5) && player.distanceToSqr(npc) > 64.0D) {
+            if (payload.kind() < 0 || payload.kind() > 6) return;
+            if ((payload.kind() >= 2 && payload.kind() <= 6)
+                    && player.distanceToSqr(npc) > 64.0D) {
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                         new ChatPayloads.Reply(npc.getUUID().toString(), "太遠了，走近一點（8 格內）再操作。"));
                 return;
@@ -237,6 +237,24 @@ public final class ModNetworking {
                 String msg = com.example.mynpc.platform.chat.ChatService.learnFromBook(player, npc);
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                         new ChatPayloads.Reply(npc.getUUID().toString(), msg));
+                return;
+            }
+            if (payload.kind() == 6) {
+                // 任務 GUI：沿用既有 quest 邏輯（距離已驗 8 格、好感/冷卻/解鎖/背包在 NPC 內驗）
+                String act = payload.text() == null ? "" : payload.text().strip();
+                String msg = switch (act) {
+                    case "status" -> npc.questStatus(player.getUUID());
+                    case "accept" -> npc.acceptQuest(player.getUUID());
+                    case "turnin" -> npc.turnInQuest(player);
+                    case "cancel" -> npc.cancelQuest(player.getUUID());
+                    default -> null;
+                };
+                if (msg != null) {
+                    int state = !npc.hasQuests() ? 0
+                            : npc.hasActiveQuest(player.getUUID()) ? 2 : 1;
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                            new ChatPayloads.Reply(npc.getUUID().toString(), msg, state));
+                }
                 return;
             }
             if (payload.kind() == 1) {

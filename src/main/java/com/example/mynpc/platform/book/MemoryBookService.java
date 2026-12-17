@@ -187,7 +187,7 @@ return stack!= null &&!stack.isEmpty()
 * player 可為 null（主控台代讀）。回傳給操作者看的白話結果。
 */
 public static String readBookToNpc(ServerPlayer player, CustomNpc npc, ItemStack book) {
-if (!isReadableBook(book)) return "手上這本不是成書，讀不了。先用 /mynpc book <NPC名> 產一本。";
+if (!isReadableBook(book)) return "手上這本讀不了：要拿成書或書與筆（右鍵他、按［贈書學習］、/mynpc book read 效果都一樣）。";
 String title = "無標題的書";
 String author = "";
 List<String> pageTexts = new ArrayList<>();
@@ -229,8 +229,13 @@ LOGGER.info("[MyNPC] memory book read npc={} title={} author={} pages={} pinnedA
 npc.getNpcName(), title, author, pageTexts.size(), entries.size(),
 npc.getPinnedMemories().size(),
 player == null? "console": player.getGameProfile().getName());
+if (player != null) {
+long day = player.serverLevel().getDayTime() / 24000L;
+NpcRegistryData.get(player.serverLevel()).addHistory(day, "book",
+npc.getNpcName() + " 讀了《" + title + "》，記在心裡");
+}
 return "已把《" + title + "》讀給 " + npc.getNpcName() + " 聽，他記住了 "
-+ entries.size() + " 條（釘選記憶共 " + npc.getPinnedMemories().size() + "/5 條）。";
++ entries.size() + " 條（釘選記憶共 " + npc.getPinnedMemories().size() + "/5 條，書還在你手上）。";
 }
 
 /** 書內容 → 最多 3 條釘選：記憶摘要一條、釘選事件一條、關係/年表一條；一般書取開頭摘要。 */

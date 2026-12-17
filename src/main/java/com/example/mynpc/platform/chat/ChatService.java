@@ -223,7 +223,6 @@ public final class ChatService {
         GENERATION.clear();
         LAST_INPUT.clear();
         LAST_REFINE.clear();
-        LAST_BOOK.clear();
         provider = null;
         guardCache = null;
         guardCacheMtime = -1L;
@@ -514,7 +513,8 @@ public final class ChatService {
                 new com.example.mynpc.platform.network.ChatPayloads.Open(
                         npc.getUUID().toString(), npc.getNpcName(), npc.hasTrades(),
                         npc.canHire(), npc.canRevive(), npc.hirePrice(player.getUUID()),
-                        npc.tradeClosedReason()));
+                        npc.tradeClosedReason(), npc.hasQuests(),
+                        npc.hasActiveQuest(player.getUUID())));
     }
 
     public static void stopConversation(ServerPlayer player) {
@@ -953,49 +953,20 @@ public final class ChatService {
         };
     }
 
-    // ---- 1.8b 贈書學習（P1 彩蛋）：已簽署成書 -> 1 條釘選記憶 ----
-    private static final ConcurrentHashMap<String, Long> LAST_BOOK = new ConcurrentHashMap<>();
-
+    // ---- 贈書學習（1.13.2 與右鍵讀書/指令 book read 統一同一條路）----
     /**
-     * 玩家主手拿已簽署成書按［贈書學習］：擷取前 300 字寫成釘選記憶（不消耗書）。
-     * Server 檢查主手、5 秒冷卻（每玩家每 NPC）、寫入歷史年表。回傳白話結果訊息。
+     * 主手拿書（成書或書與筆皆可）按［贈書學習］：與手持書右鍵 NPC、/mynpc book read
+     * 完全相同行為——同冷卻（30 秒）、同內容防重、同釘選條數、同 XP 與年表，不消耗書。
      */
     public static String learnFromBook(ServerPlayer player, CustomNpc npc) {
         var stack = player.getMainHandItem();
-        if (stack.isEmpty() || !stack.is(net.minecraft.world.item.Items.WRITTEN_BOOK)) {
-            if (stack.is(net.minecraft.world.item.Items.WRITABLE_BOOK)) {
-                return "這本還沒簽署（書與筆）：先在書裡按「簽署」變成成書，再拿來給他看。";
-            }
-            return "先把已簽署的成書拿在主手，再按［贈書學習］。";
+        if (stack.isEmpty()
+                || !com.example.mynpc.platform.book.MemoryBookService.isReadableBook(stack)) {
+            return "先把書拿在主手（成書或書與筆都可以），再按［贈書學習］；"
+                    + "也可以直接手持書右鍵他，效果一樣。";
         }
-        var content = stack.get(net.minecraft.core.component.DataComponents.WRITTEN_BOOK_CONTENT);
-        if (content == null) return "這本書讀不到內容，換一本已簽署的成書試試。";
-        StringBuilder sb = new StringBuilder();
-        for (var page : content.getPages(false)) {
-            if (sb.length() >= 300) break;
-            sb.append(page.getString()).append(" ");
-        }
-        String text = sanitize(sb.toString(), 300).strip();
-        if (text.isBlank()) return "這本書是空的，寫點東西簽署後再給他看。";
-        String key = player.getUUID() + "|" + npc.getUUID();
-        long now = System.currentTimeMillis();
-        Long last = LAST_BOOK.get(key);
-        if (last != null && now - last < 5_000L) return "等幾秒再給他看下一本，他還在消化。";
-        LAST_BOOK.put(key, now);
-        String title = sanitize(content.title().raw(), 40);
-        String pinned = "讀了《" + (title.isBlank() ? "無題" : title) + "》：" + text;
-        boolean added = npc.pinBookMemory(pinned);
-        if (added) npc.gainGrowthXp(com.example.mynpc.core.Growth.XP_BOOK, "book");
-        if (!added) return npc.getNpcName() + " 已經記得這本書的內容了。";
-        long day = player.serverLevel().getDayTime() / 24000L;
-        com.example.mynpc.platform.relation.NpcRegistryData.get(player.serverLevel())
-                .addHistory(day, "book", npc.getNpcName() + " 讀了《"
-                        + (title.isBlank() ? "無題" : title) + "》，記在心裡");
-        LOGGER.info("[MyNPC] book learned npc={} player={} titleChars={} textChars={} pinned={}",
-                npc.getNpcName(), player.getGameProfile().getName(),
-                title.length(), text.length(), npc.getPinnedMemories().size());
-        return npc.getNpcName() + " 看完《" + (title.isBlank() ? "無題" : title)
-                + "》，把內容記在心裡了（書還在你手上）。";
+        return com.example.mynpc.platform.book.MemoryBookService
+                .readBookToNpc(player, npc, stack);
     }
 
     /** 第一次跟這隻 NPC 說話時，把 NBT 裡的記憶還原進 MemoryStore。 */

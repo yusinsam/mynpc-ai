@@ -12,7 +12,7 @@ public final class ChatPayloads {
     private ChatPayloads() {}
 
     /** Server → Client：開對話 GUI。 */
-    public record Open(String npcUuid, String npcName, boolean canTrade, boolean canHire, boolean canRevive, int hirePrice, String tradeClosedReason) implements CustomPacketPayload {
+    public record Open(String npcUuid, String npcName, boolean canTrade, boolean canHire, boolean canRevive, int hirePrice, String tradeClosedReason, boolean hasQuests, boolean questActive) implements CustomPacketPayload {
         public static final Type<Open> TYPE = new Type<>(
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "open_chat_gui"));
         // 7 欄超過 StreamCodec.composite 上限（6），手寫 codec
@@ -22,7 +22,8 @@ public final class ChatPayloads {
                     public Open decode(RegistryFriendlyByteBuf buf) {
                         return new Open(buf.readUtf(36), buf.readUtf(64),
                                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
-                                buf.readVarInt(), buf.readUtf(128));
+                                buf.readVarInt(), buf.readUtf(128),
+                                buf.readBoolean(), buf.readBoolean());
                     }
                     @Override
                     public void encode(RegistryFriendlyByteBuf buf, Open o) {
@@ -33,6 +34,8 @@ public final class ChatPayloads {
                         buf.writeBoolean(o.canRevive);
                         buf.writeVarInt(o.hirePrice);
                         buf.writeUtf(o.tradeClosedReason == null ? "" : o.tradeClosedReason, 128);
+                        buf.writeBoolean(o.hasQuests);
+                        buf.writeBoolean(o.questActive);
                     }
                 };
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -47,7 +50,7 @@ public final class ChatPayloads {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** Client → Server：kind=0 送出一句話，kind=1 關閉 GUI，kind=2 開交易介面（商人）。 */
+    /** Client → Server：0 說話 1 關閉 2 交易 3 僱傭 4 復活 5 贈書 6 任務（text=status/accept/turnin/cancel）。 */
     public record Send(String npcUuid, int kind, String text) implements CustomPacketPayload {
         public static final Type<Send> TYPE = new Type<>(
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "chat_gui_send"));
@@ -61,13 +64,16 @@ public final class ChatPayloads {
     }
 
     /** Server → Client：NPC 回覆/提示顯示在對話 GUI 內。 */
-    public record Reply(String npcUuid, String line) implements CustomPacketPayload {
+    /** questState：-1 不變 0 無委託 1 可接 2 進行中（任務操作後同步按鈕標籤）。 */
+    public record Reply(String npcUuid, String line, int questState) implements CustomPacketPayload {
+        public Reply(String npcUuid, String line) { this(npcUuid, line, -1); }
         public static final Type<Reply> TYPE = new Type<>(
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "chat_gui_reply"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Reply> STREAM_CODEC =
                 StreamCodec.composite(
                         ByteBufCodecs.stringUtf8(36), Reply::npcUuid,
                         ByteBufCodecs.stringUtf8(1024), Reply::line,
+                        ByteBufCodecs.VAR_INT, Reply::questState,
                         Reply::new);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }

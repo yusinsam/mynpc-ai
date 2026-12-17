@@ -30,10 +30,14 @@ public class ChatScreen extends Screen {
     private final boolean canRevive;
     private final int hirePrice;
     private final String tradeClosedReason;
+    private int questState; // 0 無委託 1 可接 2 進行中（Server 同步）
+    private boolean questExpanded = false;
+    private int actionRows = 1;
+    private String inputDraft = ""; // rebuild（任務展開/狀態同步）不吃掉打到一半的字
 
     public ChatScreen(String npcUuid, String npcName, boolean canTrade,
                       boolean canHire, boolean canRevive, int hirePrice,
-                      String tradeClosedReason) {
+                      String tradeClosedReason, boolean hasQuests, boolean questActive) {
         super(Component.literal(npcName));
         this.npcUuid = npcUuid;
         this.npcName = npcName;
@@ -43,6 +47,7 @@ public class ChatScreen extends Screen {
         this.canRevive = canRevive;
         this.hirePrice = hirePrice;
         this.tradeClosedReason = tradeClosedReason == null ? "" : tradeClosedReason;
+        this.questState = !hasQuests ? 0 : questActive ? 2 : 1;
         lines.add("（跟" + npcName + "對話中：打字按 Enter 送出，Esc 結束）");
         if (this.canTrade && !this.tradeClosedReason.isBlank()) {
             lines.add("（" + this.tradeClosedReason + "）");
@@ -56,67 +61,96 @@ public class ChatScreen extends Screen {
     private int inputY() { return this.height - 30; }
     private int actionY() { return inputY() - 24; }
     private int panelTop() { return Math.max(26, Math.min(60, this.height / 6)); }
-    private int panelBottom() { return actionY() - 8; }
+    private int panelBottom() { return actionY() - (actionRows - 1) * 24 - 8; }
+
+    public void setQuestState(int state) {
+        if (state != questState) { questState = state; rebuildWidgets(); }
+    }
 
     public String npcUuid() { return npcUuid; }
 
     public void addLine(String line) {
-        lines.add(line);
+        for (String part : line.split("\n")) lines.add(part);
         while (lines.size() > 50) lines.remove(0);
     }
 
     @Override
     protected void init() {
+        if (this.input != null) inputDraft = this.input.getValue();
         int w = panelW();
         int x = panelX();
         int inputY = inputY();
-        this.input = new EditBox(this.font, x, inputY, w - 110, 20,
+        this.input = new EditBox(this.font, x, inputY, Math.max(60, w - 110), 20,
                 Component.literal("說點什麼"));
         this.input.setMaxLength(200);
         this.input.setHint(Component.literal("說點什麼，Enter 送出"));
+        this.input.setValue(inputDraft);
         this.addRenderableWidget(this.input);
         this.addRenderableWidget(Button.builder(Component.literal("送出"), b -> send())
                 .bounds(x + w - 105, inputY, 50, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("結束"), b -> this.onClose())
                 .bounds(x + w - 50, inputY, 50, 20).build());
-        // 按鈕排序：復活第一（牧師主功能）、交易第二、僱傭第三；牧師無交易鈕。
-        int btnX = x;
-        if (canRevive) {
-            this.addRenderableWidget(Button.builder(Component.literal("🕯 復活別人"), b -> {
-                        closedSent = true;
-                        PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 4, ""));
-                    }).bounds(btnX, actionY(), 100, 20).build());
-            btnX += 106;
-        }
+        // 功能鈕流式排版：放不下自動換到上一列（小視窗不互壓、不出畫面）
+        record Act(String label, int w, boolean active, Runnable run) {}
+        java.util.List<Act> acts = new ArrayList<>();
+        if (canRevive) acts.add(new Act("🕯 復活別人", 100, true, () -> {
+            closedSent = true;
+            PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 4, ""));
+        }));
         if (canTrade) {
             boolean closed = !tradeClosedReason.isBlank();
-            Button trade = Button.builder(
-                    Component.literal(closed ? "🛒 交易（打烊）" : "🛒 交易"), b -> {
-                        // 不設 closedSent：拒絕時畫面還在，Esc 仍要通知 Server 結束對話
-                        PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 2, ""));
-                    }).bounds(btnX, actionY(), closed ? 110 : 70, 20).build();
-            trade.active = !closed; // 打烊灰顯，原因寫在對話區第一行
-            this.addRenderableWidget(trade);
-            btnX += (closed ? 110 : 70) + 6;
+            acts.add(new Act(closed ? "🛒 交易（打烊）" : "🛒 交易", closed ? 110 : 70, !closed,
+                    () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 2, ""))));
         }
-        if (canHire) {
-            int hireW = Math.min(150, x + w - btnX);
-            this.addRenderableWidget(Button.builder(
-                    Component.literal("⚔ 僱傭（" + hirePrice + " 綠寶石）"), b -> {
-                        PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 3, ""));
-                    }).bounds(btnX, actionY(), Math.max(70, hireW), 20).build());
+        if (canHire) acts.add(new Act("⚔ 僱傭（" + hirePrice + " 綠寶石）", 130, true,
+                () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 3, ""))));
+        String questLabel = questState == 2 ? "📋 任務（進行中）"
+                : questState == 1 ? "📋 任務（可接）" : "📋 任務（無委託）";
+        acts.add(new Act(questLabel, 118, questState > 0, () -> {
+            questExpanded = !questExpanded;
+            rebuildWidgets();
+        }));
+        acts.add(new Act("📖 贈書學習", 90, true, () -> {
+            PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 5, ""));
+            if (this.input != null) this.input.setFocused(true);
+        }));
+        if (questExpanded && questState > 0) {
+            // 任務子列：查看可接/進行中、接受、交付、取消（Server 驗距離與條件）
+            acts.add(new Act("查看委託", 76, true, () -> questAction("status")));
+            acts.add(new Act("接受委託", 76, questState == 1, () -> questAction("accept")));
+            acts.add(new Act("交付", 56, questState == 2, () -> questAction("turnin")));
+            acts.add(new Act("取消委託", 76, questState == 2, () -> questAction("cancel")));
         }
-        // 贈書學習：不關對話、保持焦點；放不下就換到按鈕列上方
-        int bookW = 90;
-        int bookX = btnX + (canHire ? Math.max(70, Math.min(150, x + w - btnX)) + 6 : 0);
-        int bookY = actionY();
-        if (bookX + bookW > x + w) { bookX = x; bookY = actionY() - 24; }
-        this.addRenderableWidget(Button.builder(Component.literal("📖 贈書學習"), b -> {
-                    PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 5, ""));
-                    this.input.setFocused(true);
-                }).bounds(bookX, bookY, bookW, 20).build());
+        // 先分列再由上而下放，最底列貼齊輸入列上方
+        java.util.List<java.util.List<Act>> rows = new ArrayList<>();
+        java.util.List<Act> cur = new ArrayList<>();
+        int used = 0;
+        for (Act a : acts) {
+            int bw = Math.min(a.w(), w);
+            if (!cur.isEmpty() && used + bw > w) { rows.add(cur); cur = new ArrayList<>(); used = 0; }
+            cur.add(a); used += bw + 6;
+        }
+        if (!cur.isEmpty()) rows.add(cur);
+        actionRows = Math.max(1, rows.size());
+        for (int r = 0; r < rows.size(); r++) {
+            int rowY = actionY() - (rows.size() - 1 - r) * 24;
+            int btnX = x;
+            for (Act a : rows.get(r)) {
+                int bw = Math.min(a.w(), w);
+                Button btn = Button.builder(Component.literal(a.label()), btn2 -> a.run().run())
+                        .bounds(btnX, rowY, bw, 20).build();
+                btn.active = a.active();
+                this.addRenderableWidget(btn);
+                btnX += bw + 6;
+            }
+        }
         this.setInitialFocus(this.input);
         this.input.setFocused(true);
+    }
+
+    private void questAction(String act) {
+        PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 6, act));
+        if (this.input != null) this.input.setFocused(true);
     }
 
     private void send() {

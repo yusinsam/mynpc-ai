@@ -208,6 +208,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
     public String behaviorModulesCsv() { return BehaviorModules.toCsv(getBehaviorModules()); }
+    /** 手選模塊 CSV；null=自動推導（編輯預填不送欄位，避免把自動凍結成手選）。 */
+    public String manualBehaviorModulesCsv() {
+        return behaviorModules == null ? null : BehaviorModules.toCsv(behaviorModules);
+    }
+    public boolean hasActiveQuest(java.util.UUID playerId) { return activeQuests.containsKey(playerId); }
     public boolean isBadTemper() { return BehaviorModules.badTemper(temperament, traits); }
     public java.util.List<String> getTraits() { return traits; }
     public void setTraits(java.util.List<String> ids) {
@@ -1756,7 +1761,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (q != null) {
                 return "進行中委託「" + q.title() + "」：帶來 " + itemLabel(q.need())
                         + "，獎勵 " + itemLabel(q.reward()) + "＋好感 " + q.affinity()
-                        + "。帶齊後打 /mynpc quest " + data.name + " turnin，或對話說「帶來了」";
+                        + "。帶齊後按對話畫面［任務→交付］，或對話說「帶來了」";
             }
         }
         StringBuilder sb = new StringBuilder(data.name + " 的委託池：");
@@ -1798,7 +1803,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             return data.name + "：不想託你。";
         }
         if (activeQuests.containsKey(playerId)) {
-            return "你已經有進行中的委託了，先做完或取消（/mynpc quest " + data.name + " cancel）";
+            return "你已經有進行中的委託了，先做完，或按［任務→取消委託］（好感 -2）";
         }
         java.util.List<EconomyPreset.QuestDef> available = new java.util.ArrayList<>();
         for (EconomyPreset.QuestDef q : questPool) {
@@ -1832,7 +1837,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      */
     public String turnInQuest(ServerPlayer player) {
         ActiveQuest active = activeQuests.get(player.getUUID());
-        if (active == null) return "你沒有進行中的委託，先打 /mynpc quest " + data.name + " accept";
+        if (active == null) return "你沒有進行中的委託，先按［任務→接受委託］";
         EconomyPreset.QuestDef q = questById(active.questId());
         if (q == null) { activeQuests.remove(player.getUUID()); return "委託資料不見了，已取消。"; }
         Item needItem = itemOf(q.need());

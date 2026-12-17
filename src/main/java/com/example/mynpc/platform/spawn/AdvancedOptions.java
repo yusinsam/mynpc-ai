@@ -306,7 +306,9 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         o.addProperty("factionId", npc.getFactionId());
         o.addProperty("weaknesses", npc.weaknessString());
         o.addProperty("behavior", npc.getBehavior().name());
-        o.addProperty("behaviorModules", npc.behaviorModulesCsv());
+        // 自動推導不送欄位：編輯存檔後仍依個性/弱點/職業推導，不被預填凍結
+        if (npc.manualBehaviorModulesCsv() != null)
+            o.addProperty("behaviorModules", npc.manualBehaviorModulesCsv());
         o.addProperty("skinModel", npc.getSkinModel());
         // 1.12 編輯預填：目前作息（小時）與交易表
         Depth.Schedule sc = npc.getSchedule();

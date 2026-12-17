@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -93,6 +94,10 @@ public class CreateNpcScreen extends Screen {
     // 1.8.1 版面：面板高度由內容算出再置中，Scale2/3/4 同一套公式不重疊。
     private int layPanelTop, layTitleY, layContentY, layStatusY, layBottomY, layPanelBottom;
     private int layX, layContentW, layH, layGap;
+    // 1.13.2 小視窗（Scale 3/4）：內容區可捲動，狀態行與底部按鈕固定不互壓
+    private int layViewportBottom, layMaxScroll, scrollOffset;
+    private String lastPageKey = "";
+    private final java.util.Map<AbstractWidget, Integer> contentBaseY = new java.util.IdentityHashMap<>();
     private String label1 = "", label2 = "";
     private int label1Y, label2Y;
 
@@ -211,33 +216,67 @@ public class CreateNpcScreen extends Screen {
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
         if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品3列+2滑桿+返回
-        if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + 11 + h + g + h; // +弱點列
-        return 11 + h + g + 11 + h + g + h + g + h + g + h + g + h + g + h; // +行為模塊列+作息交易列
+        if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
+        // 基本頁：3 標籤＋8 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/進階），舊公式少算 11+h 造成重疊
+        return 33 + 8 * h + 7 * g;
     }
 
     private void computeLayout() {
         layH = this.height >= 340 ? 20 : 18;
         layGap = this.height >= 340 ? 6 : 4;
-        int panelW = Math.min(360, this.width - 16);
+        int panelW = Math.min(360, Math.max(160, this.width - 16));
         layContentW = panelW - 28;
         layX = this.width / 2 - layContentW / 2;
-        int panelH = 18 + contentHeight() + 26 + 4 + layH + 6;
-        if (panelH > this.height - 8) { // 極小視窗再縮一級，寧可擠也不要疊
+        int panelH = 18 + contentHeight() + 4 + 26 + 4 + layH + 6;
+        if (panelH > this.height - 8) { // 小視窗縮一級，仍放不下就捲動內容（不疊、不出畫面）
             layH = 16; layGap = 3;
-            panelH = 18 + contentHeight() + 26 + 4 + layH + 6;
+            panelH = Math.min(this.height - 8,
+                    18 + contentHeight() + 4 + 26 + 4 + layH + 6);
         }
         layPanelTop = Math.max(4, (this.height - panelH) / 2);
+        layPanelBottom = layPanelTop + panelH;
         layTitleY = layPanelTop + 6;
         layContentY = layPanelTop + 18;
-        layStatusY = layContentY + contentHeight() + 4;
-        layBottomY = layStatusY + 26 + 4;
-        layPanelBottom = layBottomY + layH + 6;
+        layBottomY = layPanelBottom - 6 - layH;
+        layStatusY = layBottomY - 4 - 26;
+        layViewportBottom = layStatusY - 4;
+        layMaxScroll = Math.max(0, contentHeight() - (layViewportBottom - layContentY));
+        scrollOffset = Math.max(0, Math.min(layMaxScroll, scrollOffset));
+    }
+
+    private String pageKey() {
+        return skinPage ? "skin" : professionPage ? "prof" : factionPage ? "faction"
+                : behaviorPage ? "behavior" : schedulePage ? "schedule" : tradePage ? "trade"
+                : advancedPage ? "advanced" : "basic";
+    }
+
+    /** 內容元件依捲動位移；超出可視區的隱藏，避免壓到狀態行/底部按鈕。 */
+    private void applyScroll() {
+        for (var e : contentBaseY.entrySet()) {
+            AbstractWidget w = e.getKey();
+            int y = e.getValue() - scrollOffset;
+            w.setY(y);
+            w.visible = y >= layContentY - 2 && y + w.getHeight() <= layViewportBottom + 2;
+        }
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (layMaxScroll > 0 && scrollY != 0) {
+            scrollOffset = Math.max(0, Math.min(layMaxScroll,
+                    scrollOffset + (scrollY < 0 ? 1 : -1) * (layH + layGap)));
+            applyScroll();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
     @Override
     protected void init() {
         saveBoxes();
+        if (!pageKey().equals(lastPageKey)) { lastPageKey = pageKey(); scrollOffset = 0; }
         computeLayout();
+        contentBaseY.clear();
         if (skinPage) initSkin();
         else if (professionPage) initProfession();
         else if (factionPage) initFaction();
@@ -246,13 +285,18 @@ public class CreateNpcScreen extends Screen {
         else if (tradePage) initTrade();
         else if (!advancedPage) initBasic();
         else initAdvanced();
-        int cx = this.width / 2;
+        for (var child : children()) {
+            if (child instanceof AbstractWidget w) contentBaseY.put(w, w.getY());
+        }
+        applyScroll();
+        int cancelW = Math.min(70, Math.max(48, layContentW / 4));
+        int confirmW = layContentW - cancelW - 6;
         confirmButton = Button.builder(
                 Component.literal(editUuid == null ? "✔ 創建（就這樣）" : "✔ 存檔修改"), b -> confirm())
-                .bounds(cx - 103, layBottomY, 130, layH).build();
+                .bounds(layX, layBottomY, confirmW, layH).build();
         addRenderableWidget(confirmButton);
         addRenderableWidget(Button.builder(Component.literal("取消"), b -> onClose())
-                .bounds(cx + 33, layBottomY, 70, layH).build());
+                .bounds(layX + confirmW + 6, layBottomY, cancelW, layH).build());
         updateConfirmState();
     }
 
@@ -260,7 +304,7 @@ public class CreateNpcScreen extends Screen {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
         label1 = "① 名字"; label1Y = y; y += 11;
-        nameBox = new EditBox(font, x + 30, y, w - 60, h, Component.literal("名字"));
+        nameBox = new EditBox(font, x, y, w, h, Component.literal("名字"));
         nameBox.setMaxLength(NpcSpawner.MAX_NAME_LENGTH);
         nameBox.setHint(Component.literal("例如：阿珍"));
         nameBox.setValue(name);
@@ -388,15 +432,21 @@ public class CreateNpcScreen extends Screen {
     private void initBehavior() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "行為模塊（點選開關，壞脾氣耐心歸零會打人）"; label1Y = y; y += 11;
+        label1 = modulesTouched ? "行為模塊（手選為準，點選開關）"
+                : "行為模塊（✔＝依個性/弱點/職業自動推導，點一下改手選）";
+        label1Y = y; y += 11;
         java.util.List<BehaviorModules.Module> mods = new ArrayList<>(BehaviorModules.ALL.values());
         int colW = (w - 6) / 2;
         for (int i = 0; i < mods.size(); i++) {
             BehaviorModules.Module m = mods.get(i);
             addRenderableWidget(Button.builder(Component.literal(
-                            (selectedModules.contains(m.id()) ? "✔ " : "") + m.name()), b -> {
+                            (effectiveModules().contains(m.id()) ? "✔ " : "") + m.name()), b -> {
+                        if (!modulesTouched) { // 第一次手選：先以自動結果為底再開關，不默默丟掉其他自動模塊
+                            selectedModules.clear();
+                            selectedModules.addAll(autoModules());
+                            modulesTouched = true;
+                        }
                         if (!selectedModules.remove(m.id())) selectedModules.add(m.id());
-                        modulesTouched = true;
                         statusLine = m.name() + "：" + m.mechanism();
                         rebuildWidgets();
                     }).bounds(x + (i % 2) * (colW + 6), y + (i / 2) * (h + g), colW, h).build());
@@ -419,14 +469,37 @@ public class CreateNpcScreen extends Screen {
                     }).bounds(x + (i % 3) * (bColW + 6), y + (i / 3) * (h + g), bColW, h).build());
         }
         y += 3 * (h + g) - g + g;
+        int halfB = (w - 6) / 2;
+        Button autoBtn = Button.builder(Component.literal("↺ 改回自動推導"), b -> {
+                    modulesTouched = false; selectedModules.clear();
+                    statusLine = "已改回自動推導：" + BehaviorModules.names(autoModules()) + "。";
+                    rebuildWidgets();
+                }).bounds(x, y, halfB, h).build();
+        autoBtn.active = modulesTouched;
+        addRenderableWidget(autoBtn);
         addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
                     behaviorPage = false; rebuildWidgets();
-                }).bounds(x, y, w, h).build());
+                }).bounds(x + halfB + 6, y, w - halfB - 6, h).build());
+    }
+
+    /** 自動推導預覽：與 Server 同規則（職業脾氣/特質/弱點等級2/守衛），只顯示不寫入。 */
+    private Set<String> autoModules() {
+        String prof = PROFESSIONS[professionIdx][0];
+        int temperament = (prof.equals("blacksmith") || prof.equals("mercenary")) ? 3 : 1;
+        return BehaviorModules.defaults(temperament, new ArrayList<>(selectedTraits),
+                prof.equals("guard") ? "守衛" : "",
+                selectedWeaknesses.contains("dark") ? 2 : 0,
+                selectedWeaknesses.contains("thunder") ? 2 : 0, 0);
+    }
+
+    private Set<String> effectiveModules() {
+        return modulesTouched ? selectedModules : autoModules();
     }
 
     private Component behaviorLabel() {
         String shown = modulesTouched
-                ? BehaviorModules.names(selectedModules) : "依個性自動";
+                ? BehaviorModules.names(selectedModules)
+                : "自動（" + BehaviorModules.names(autoModules()) + "）";
         return Component.literal("行為模塊：" + shown + " ▼");
     }
 
@@ -859,8 +932,24 @@ public class CreateNpcScreen extends Screen {
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
                 : factionPage ? "選勢力" : behaviorPage ? "行為模塊"
                 : schedulePage ? "作息" : tradePage ? "交易" : title.getString(), cx, layTitleY, 0xFFFFFF);
-        if (!label1.isBlank()) g.drawString(font, label1, layX, label1Y, 0xA0A0A0);
-        if (!label2.isBlank()) g.drawString(font, label2, layX, label2Y, 0xA0A0A0);
+        if (!label1.isBlank() && label1Y - scrollOffset >= layContentY - 2
+                && label1Y - scrollOffset + 9 <= layViewportBottom + 2)
+            g.drawString(font, font.plainSubstrByWidth(label1, layContentW),
+                    layX, label1Y - scrollOffset, 0xA0A0A0);
+        if (!label2.isBlank() && label2Y - scrollOffset >= layContentY - 2
+                && label2Y - scrollOffset + 9 <= layViewportBottom + 2)
+            g.drawString(font, font.plainSubstrByWidth(label2, layContentW),
+                    layX, label2Y - scrollOffset, 0xA0A0A0);
+        if (layMaxScroll > 0) { // 捲軸＋提示，小視窗也找得到下面的設定
+            int trackX = layX + layContentW + 4;
+            int trackH = layViewportBottom - layContentY;
+            int thumbH = Math.max(14, trackH * trackH / Math.max(1, contentHeight()));
+            int thumbY = layContentY + (trackH - thumbH) * scrollOffset / layMaxScroll;
+            g.fill(trackX, layContentY, trackX + 3, layViewportBottom, 0x40FFFFFF);
+            g.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xC0FFD75E);
+            String hint = "↕ 滾輪捲動";
+            g.drawString(font, hint, layX + layContentW - font.width(hint), layTitleY, 0xFFD75E);
+        }
         if (!statusLine.isBlank()) {
             // 狀態行最多兩行、寬度夾在面板內，不壓到底部按鈕
             String rest = statusLine;

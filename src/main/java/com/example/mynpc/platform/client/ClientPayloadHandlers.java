@@ -37,13 +37,14 @@ public final class ClientPayloadHandlers {
     public static void openChatGui(com.example.mynpc.platform.network.ChatPayloads.Open payload) {
         Minecraft.getInstance().setScreen(new ChatScreen(payload.npcUuid(), payload.npcName(),
                 payload.canTrade(), payload.canHire(), payload.canRevive(), payload.hirePrice(),
-                payload.tradeClosedReason()));
+                payload.tradeClosedReason(), payload.hasQuests(), payload.questActive()));
     }
 
     public static void chatReply(com.example.mynpc.platform.network.ChatPayloads.Reply payload) {
         var mc = Minecraft.getInstance();
         if (mc.screen instanceof ChatScreen chat && chat.npcUuid().equals(payload.npcUuid())) {
             chat.addLine(payload.line());
+            if (payload.questState() >= 0) chat.setQuestState(payload.questState());
         }
     }
 
