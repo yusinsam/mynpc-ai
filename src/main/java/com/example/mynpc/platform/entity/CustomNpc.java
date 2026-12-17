@@ -197,6 +197,24 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long nextModuleTick = -1;
     private long fleeUntilTick = -1;
     private UUID fleeFromUuid;
+    private Vec3 fleeStartPos;
+    // 1.16 路線指定：每隻 NPC 自己的巡邏路線（最多 12 點，存 NBT）
+    private final java.util.List<BlockPos> routePoints = new java.util.ArrayList<>();
+    private int routeIndex = 0;
+    private int routeDirection = 1;
+    private boolean routePingPong = false;
+    private long routeDwellUntilTick = -1;
+    private long routePauseUntilTick = -1;
+    private int routeFailStreak = 0;
+    // 1.16 商店/攤位指定：工作時間回攤位站好（存 NBT）
+    private BlockPos stallPos;
+    private String stallName = "";
+    private float stallYaw = Float.NaN;
+    // 1.16 複雜地形卡死偵測：6 秒位移 <1 格判定
+    private Vec3 stuckCheckPos;
+    private BlockPos stuckTargetPos;
+    private long stuckSinceTick = -1;
+    private int stuckStrikes = 0;
     // 1.11.1 組長紅線：兩段警告＋前搖、預設不致命（最多 3 下或玩家剩 2 心停手）、冷卻 2 分鐘
     private final java.util.Map<UUID, Integer> retaliateWarnStageByPlayer = new java.util.LinkedHashMap<>();
     private final java.util.Map<UUID, Long> retaliateCooldownByPlayer = new java.util.LinkedHashMap<>();
@@ -244,6 +262,243 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     public CustomNpc(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
+        // 1.16 複雜地形：會開木門回家/回攤（先前尋路不開門，卡在關著的門外）
+        if (this.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.GroundPathNavigation ground) {
+            ground.setCanOpenDoors(true);
+            ground.setCanPassDoors(true);
+        }
+    }
+
+    // ---- 1.16 路線指定 API（指令/GUI 共用，Server 驗證）----
+    public java.util.List<BlockPos> getRoutePoints() { return java.util.List.copyOf(routePoints); }
+    public boolean isRoutePingPong() { return routePingPong; }
+    public int getRouteIndex() { return routeIndex; }
+    public String addRoutePoint(BlockPos pos) {
+        if (pos == null) return "座標無效";
+        if (routePoints.size() >= 12) return "路線最多 12 個點，先 clear 或 remove";
+        if (!routePoints.isEmpty()) {
+            BlockPos last = routePoints.get(routePoints.size() - 1);
+            if (last.distSqr(pos) > 64.0D * 64.0D) return "跟上一點超過 64 格，太遠了";
+            if (routePoints.contains(pos)) return "這個座標已經在路線裡，不用重複加";
+        }
+        int minX = pos.getX(), maxX = pos.getX(), minZ = pos.getZ(), maxZ = pos.getZ();
+        for (BlockPos q : routePoints) {
+            minX = Math.min(minX, q.getX()); maxX = Math.max(maxX, q.getX());
+            minZ = Math.min(minZ, q.getZ()); maxZ = Math.max(maxZ, q.getZ());
+        }
+        if (maxX - minX > 128 || maxZ - minZ > 128) return "整條路線跨度超過 128 格";
+        routePoints.add(pos.immutable());
+        routePauseUntilTick = -1;
+        LOGGER.info("[MyNPC] route add npc={} points={} pos={}", data.name, routePoints.size(), pos.toShortString());
+        return "";
+    }
+    public String removeLastRoutePoint() {
+        if (routePoints.isEmpty()) return "路線是空的";
+        routePoints.remove(routePoints.size() - 1);
+        routeIndex = Math.min(routeIndex, Math.max(0, routePoints.size() - 1));
+        return "";
+    }
+    public void clearRoute() { routePoints.clear(); routeIndex = 0; routeDirection = 1; routeDwellUntilTick = -1; }
+    public void setRoutePingPong(boolean pingPong) { routePingPong = pingPong; routeDirection = 1; }
+    public String routeInfo() {
+        if (routePoints.isEmpty()) return "路線=無（用 /mynpc route \"<名>\" add 站在定點加點）";
+        StringBuilder sb = new StringBuilder("路線=" + routePoints.size() + "點 "
+                + (routePingPong ? "折返" : "循環") + " 目前第" + (routeIndex + 1) + "點 [");
+        for (int i = 0; i < routePoints.size(); i++) {
+            if (i > 0) sb.append(" -> ");
+            sb.append(routePoints.get(i).toShortString());
+        }
+        return sb.append("]").toString();
+    }
+    private void advanceRouteIndex() {
+        if (routePoints.size() < 2) { routeIndex = 0; return; }
+        if (!routePingPong) {
+            routeIndex = (routeIndex + 1) % routePoints.size();
+            return;
+        }
+        int next = routeIndex + routeDirection;
+        if (next >= routePoints.size() || next < 0) {
+            routeDirection = -routeDirection;
+            next = routeIndex + routeDirection;
+        }
+        routeIndex = Math.max(0, Math.min(routePoints.size() - 1, next));
+    }
+    /** 路線巡邏一步（runBehavior 每 0.5 秒呼叫）；回傳 true 表示本輪由路線接管。 */
+    private boolean routeBehavior(ServerLevel level) {
+        if (routePoints.size() < 2) return false;
+        long now = level.getGameTime();
+        if (now < routePauseUntilTick) { this.getNavigation().stop(); return true; }
+        routeIndex = Math.max(0, Math.min(routePoints.size() - 1, routeIndex));
+        BlockPos target = routePoints.get(routeIndex);
+        if (this.distanceToSqr(Vec3.atCenterOf(target)) <= 4.0D) {
+            this.getNavigation().stop();
+            if (routeDwellUntilTick < 0) {
+                routeDwellUntilTick = now + 80; // 到點停留 4 秒
+                routeFailStreak = 0;
+                LOGGER.info("[MyNPC] route arrived npc={} point={}/{} pos={}",
+                        data.name, routeIndex + 1, routePoints.size(), target.toShortString());
+            } else if (now >= routeDwellUntilTick) {
+                routeDwellUntilTick = -1;
+                advanceRouteIndex();
+            }
+            return true;
+        }
+        routeDwellUntilTick = -1;
+        this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
+        return true;
+    }
+    /** 卡死跳點：連續 3 點走不到就暫停 30 秒，不高速跳點洗版。 */
+    private void routeSkipStuckPoint(ServerLevel level) {
+        routeFailStreak++;
+        LOGGER.info("[MyNPC] route stuck skip npc={} point={} failStreak={}",
+                data.name, routeIndex + 1, routeFailStreak);
+        routeDwellUntilTick = -1;
+        if (routeFailStreak >= 3) {
+            routePauseUntilTick = level.getGameTime() + 600;
+            routeFailStreak = 0;
+            this.getNavigation().stop();
+            LOGGER.info("[MyNPC] route paused 30s npc={} (3 points unreachable)", data.name);
+        } else {
+            advanceRouteIndex();
+        }
+    }
+
+    // ---- 1.16 商店/攤位指定 API ----
+    public BlockPos getStallPos() { return stallPos; }
+    public String getStallName() { return stallName; }
+    public void setStall(BlockPos pos, String name, float yaw) {
+        stallPos = pos == null ? null : pos.immutable();
+        stallName = name == null ? "" : name.strip();
+        if (stallName.length() > 32) stallName = stallName.substring(0, 32);
+        stallYaw = yaw;
+        if (stallPos != null) {
+            LOGGER.info("[MyNPC] stall set npc={} stall={} pos={}", data.name, stallName, stallPos.toShortString());
+        }
+    }
+    public void clearStall() { stallPos = null; stallName = ""; stallYaw = Float.NaN; }
+    public String stallInfo() {
+        return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
+                : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
+    }
+    /** 工作時間回攤位：走回站位、站好面向櫃台外（有玩家靠近就看玩家）。 */
+    private boolean stallBehavior(ServerLevel level) {
+        if (stallPos == null) return false;
+        if (this.distanceToSqr(Vec3.atCenterOf(stallPos)) > 2.25D) {
+            this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 1.0D);
+        } else {
+            this.getNavigation().stop();
+            Player near = level.getNearestPlayer(this, 6.0D);
+            if (near != null && !near.isSpectator()) {
+                this.getLookControl().setLookAt(near, 30.0F, 30.0F);
+            } else if (!Float.isNaN(stallYaw)) {
+                this.setYRot(stallYaw);
+                this.yHeadRot = stallYaw;
+            }
+        }
+        return true;
+    }
+
+    /** 安全逃跑目的地：避開水/岩漿/火/岩漿塊，怕水者尤其不往水裡跑。 */
+    private Vec3 safeAwayTarget(ServerLevel level, Vec3 fromPos, double dist) {
+        Vec3 away = this.position().subtract(fromPos);
+        away = new Vec3(away.x, 0, away.z);
+        if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
+        away = away.normalize();
+        double[] angles = {0, 30, -30, 60, -60, 90, -90, 135, -135, 180};
+        for (double deg : angles) {
+            double rad = Math.toRadians(deg);
+            double cos = Math.cos(rad), sin = Math.sin(rad);
+            Vec3 dir = new Vec3(away.x * cos - away.z * sin, 0, away.x * sin + away.z * cos);
+            Vec3 cand = this.position().add(dir.scale(dist));
+            BlockPos feet = BlockPos.containing(cand.x, this.getY(), cand.z);
+            boolean bad = false;
+            for (BlockPos q : new BlockPos[]{feet, feet.below(), feet.above()}) {
+                BlockState st = level.getBlockState(q);
+                if (level.getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA)
+                        || st.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
+                        || st.is(net.minecraft.world.level.block.Blocks.FIRE)
+                        || st.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)
+                        || st.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)) { bad = true; break; }
+                if (fearsWater() && level.getFluidState(q).is(net.minecraft.tags.FluidTags.WATER)) { bad = true; break; }
+            }
+            if (!bad) return cand;
+        }
+        return this.position().add(away.scale(dist));
+    }
+
+    /** 開附近關著的木門/柵欄門（卡死脫困用；鐵門不開，尊重玩家上鎖）。 */
+    private boolean openNearbyPassages(ServerLevel level) {
+        boolean opened = false;
+        BlockPos center = this.blockPosition();
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-2, -1, -2), center.offset(2, 2, 2))) {
+            BlockState state = level.getBlockState(pos);
+            if (state.is(BlockTags.WOODEN_DOORS)
+                    && state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door
+                    && !state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                door.setOpen(this, level, state, pos, true);
+                opened = true;
+                LOGGER.info("[MyNPC] opened door npc={} pos={}", data.name, pos.toShortString());
+            } else if (state.is(BlockTags.FENCE_GATES)
+                    && state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
+                    && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)) {
+                level.setBlock(pos, state.setValue(
+                        net.minecraft.world.level.block.FenceGateBlock.OPEN, true), 3);
+                opened = true;
+                LOGGER.info("[MyNPC] opened fence gate npc={} pos={}", data.name, pos.toShortString());
+            }
+        }
+        return opened;
+    }
+
+    /**
+     * 1.16 卡死偵測（每秒檢查）：有移動目標但 6 秒位移 <1 格。
+     * 第 1 次開門/柵欄門＋重下尋路；第 2 次路線跳點，
+     * 非路線且沒玩家在 32 格內看著就貼回目標（有人看就停下不瞬移）。
+     */
+    private void stuckTick(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now % 20 != Math.floorMod(this.getUUID().hashCode(), 20)) return;
+        BlockPos target = this.getNavigation().getTargetPos();
+        if (target == null || this.getNavigation().isDone() || this.getTarget() != null
+                || isConversing() || tradingPlayer != null || this.isSleeping()
+                || this.distanceToSqr(Vec3.atCenterOf(target)) <= 4.0D) {
+            stuckCheckPos = null; stuckTargetPos = null; stuckSinceTick = -1; stuckStrikes = 0;
+            return;
+        }
+        if (stuckCheckPos == null || !target.equals(stuckTargetPos)) {
+            stuckCheckPos = this.position(); stuckTargetPos = target.immutable();
+            stuckSinceTick = now; stuckStrikes = 0;
+            return;
+        }
+        if (this.position().distanceToSqr(stuckCheckPos) >= 1.0D) {
+            stuckCheckPos = this.position(); stuckSinceTick = now; stuckStrikes = 0;
+            return;
+        }
+        if (now - stuckSinceTick < 120) return;
+        stuckStrikes++;
+        LOGGER.info("[MyNPC] stuck detected npc={} target={} strikes={} pos={}",
+                data.name, target.toShortString(), stuckStrikes, this.blockPosition().toShortString());
+        stuckCheckPos = this.position(); stuckSinceTick = now;
+        if (stuckStrikes == 1) {
+            openNearbyPassages(level);
+            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.1D);
+            return;
+        }
+        stuckStrikes = 0;
+        boolean onRoute = routePoints.size() >= 2
+                && target.equals(routePoints.get(Math.min(routeIndex, routePoints.size() - 1)));
+        if (onRoute) {
+            routeSkipStuckPoint(level);
+        } else if (level.getNearestPlayer(this, 32.0D) == null
+                && level.getFluidState(target).isEmpty()
+                && level.getFluidState(target.below()).isEmpty()) {
+            this.teleportTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
+            LOGGER.info("[MyNPC] stuck teleport to target npc={} target={}", data.name, target.toShortString());
+        } else {
+            this.getNavigation().stop();
+            LOGGER.info("[MyNPC] stuck give up in place npc={} target={}", data.name, target.toShortString());
+        }
+        stuckCheckPos = null; stuckTargetPos = null; stuckSinceTick = -1;
     }
 
     public static AttributeSupplier.Builder createAttributes() {
@@ -2262,6 +2517,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                          && attackerId != null && getPatience(attackerId) == 0)) {
                 if (this.getHealth() <= this.getMaxHealth() * 0.4F || Traits.has(traits, "timid")) {
                     fleeFromUuid = atk.getUUID();
+                    fleeStartPos = this.position();
                     fleeUntilTick = this.level().getGameTime() + 200;
                     this.setTarget(null);
                     LOGGER.info("[MyNPC] behavior flee npc={} from={} hp={}/{}",
@@ -2392,6 +2648,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         behaviorModuleTick(serverLevel);
+        stuckTick(serverLevel);
         if (combat == null && --decisionCooldown <= 0) {
             decisionCooldown = 10;
             acquireTarget(serverLevel);
@@ -2483,6 +2740,17 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 }
                 return;
             }
+            // 1.16 商店：工作時間先回指定攤位站好（打烊/休息交給作息層）
+            if (stallPos != null && currentPhase() == Depth.Phase.WORK
+                    && b != Behavior.PATROL && stallBehavior(level)) {
+                return;
+            }
+            // 1.16 路線：有指定路線就照路線走（巡邏行為或巡邏模塊，工作時間）
+            if (routePoints.size() >= 2 && currentPhase() == Depth.Phase.WORK
+                    && (b == Behavior.PATROL || hasModule("patrol_area"))
+                    && routeBehavior(level)) {
+                return;
+            }
             if (hasModule("follow_player") && b != Behavior.STAY && b != Behavior.HOME) {
                 Player nearest = level.getNearestPlayer(this, 16.0D);
                 if (nearest != null && nearest.isAlive() && !nearest.isSpectator()) {
@@ -2494,7 +2762,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             if (hasModule("patrol_area") && b != Behavior.PATROL && b != Behavior.WANDER
                     && currentPhase() == Depth.Phase.WORK) {
-                strollNear(homePos, 8);
+                // 1.16 leash：漂出家點 16 格先回家，不無限漂移
+                if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
+                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                            homePos.getZ() + 0.5D, 1.0D);
+                } else {
+                    strollNear(homePos, 8);
+                }
                 return;
             }
         }
@@ -2560,8 +2834,26 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     this.getNavigation().stop();
                 }
             }
-            case PATROL -> strollNear(homePos, 8);
-            case WANDER -> strollNear(this.blockPosition(), 24);
+            case PATROL -> {
+                if (!routeBehavior(level)) {
+                    if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
+                        this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                                homePos.getZ() + 0.5D, 1.0D);
+                    } else {
+                        strollNear(homePos, 8);
+                    }
+                }
+            }
+            case WANDER -> {
+                // 1.16：遊走以家點為錨（半徑 24），不再以自己為中心無限漂移
+                BlockPos anchor = homePos != null ? homePos : this.blockPosition();
+                if (this.distanceToSqr(Vec3.atCenterOf(anchor)) > 1024.0D) {
+                    this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+                            anchor.getZ() + 0.5D, 1.0D);
+                } else {
+                    strollNear(anchor, 24);
+                }
+            }
             default -> { }
         }
     }
@@ -2751,11 +3043,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now < fleeUntilTick && fleeFromUuid != null && !isConversing()) {
             Entity from = level.getEntity(fleeFromUuid);
             if (from != null && from.isAlive()) {
-                Vec3 away = this.position().subtract(from.position());
-                away = new Vec3(away.x, 0, away.z);
-                if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
-                away = away.normalize().scale(10.0D);
-                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.3D);
+                // 1.16 逃跑上限：拉開威脅 20 格、或從起點跑滿 24 格就停，不無限跑遠
+                double threatDist = this.distanceTo(from);
+                double fled = fleeStartPos == null ? 0 : this.position().distanceTo(fleeStartPos);
+                if (threatDist >= 20.0D || fled >= 24.0D) {
+                    fleeUntilTick = -1;
+                    this.getNavigation().stop();
+                    LOGGER.info("[MyNPC] flee stop npc={} threatDist={} fled={}",
+                            data.name, String.format("%.1f", threatDist), String.format("%.1f", fled));
+                    return;
+                }
+                Vec3 dest = safeAwayTarget(level, from.position(), 10.0D);
+                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.3D);
                 setEmotion(Depth.Emotion.SCARED, 3, "flee");
                 return;
             }
@@ -2773,11 +3072,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (nearest != null) {
                 setEmotion(Depth.Emotion.SCARED, 2, "monster-near");
                 this.getLookControl().setLookAt(nearest);
-                Vec3 away = this.position().subtract(nearest.position());
-                away = new Vec3(away.x, 0, away.z);
-                if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
-                away = away.normalize().scale(8.0D);
-                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.2D);
+                Vec3 dest = safeAwayTarget(level, nearest.position(), 8.0D);
+                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.2D);
                 LOGGER.info("[MyNPC] behavior monster flee npc={} monster={} dist={}",
                         data.name, nearest.getName().getString(),
                         String.format("%.1f", Math.sqrt(best)));
@@ -3057,6 +3353,23 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             c.putInt("TotalPaid", totalPaid);
             tag.put("Contract", c);
         }
+        // 1.16 路線/攤位指定存 NBT（舊存檔缺欄位=無路線無攤位）
+        ListTag routeTag = new ListTag();
+        for (BlockPos rp : routePoints) {
+            CompoundTag t = new CompoundTag();
+            t.putInt("X", rp.getX()); t.putInt("Y", rp.getY()); t.putInt("Z", rp.getZ());
+            routeTag.add(t);
+        }
+        tag.put("RoutePoints", routeTag);
+        tag.putInt("RouteIndex", routeIndex);
+        tag.putBoolean("RoutePingPong", routePingPong);
+        if (stallPos != null) {
+            tag.putInt("StallX", stallPos.getX());
+            tag.putInt("StallY", stallPos.getY());
+            tag.putInt("StallZ", stallPos.getZ());
+            tag.putString("StallName", stallName);
+            if (!Float.isNaN(stallYaw)) tag.putFloat("StallYaw", stallYaw);
+        }
         tag.putString("TemplateId", templateId);
         tag.putString("Traits", String.join(",", traits));
         if (behaviorModules != null) tag.putString("BehaviorModules", BehaviorModules.toCsv(behaviorModules));
@@ -3321,6 +3634,23 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         for (Tag factTag : tag.getList("KnownFactIds", Tag.TAG_STRING)) {
             if (knownFactIds.size() >= Relations.MAX_KNOWN_FACTS) break;
             knownFactIds.add(factTag.getAsString());
+        }
+        routePoints.clear();
+        for (Tag rt : tag.getList("RoutePoints", Tag.TAG_COMPOUND)) {
+            if (routePoints.size() >= 12) break;
+            CompoundTag t = (CompoundTag) rt;
+            routePoints.add(new BlockPos(t.getInt("X"), t.getInt("Y"), t.getInt("Z")));
+        }
+        routeIndex = routePoints.isEmpty() ? 0
+                : Math.max(0, Math.min(routePoints.size() - 1, tag.getInt("RouteIndex")));
+        routePingPong = tag.getBoolean("RoutePingPong");
+        routeDirection = 1;
+        if (tag.contains("StallX")) {
+            stallPos = new BlockPos(tag.getInt("StallX"), tag.getInt("StallY"), tag.getInt("StallZ"));
+            stallName = tag.getString("StallName");
+            stallYaw = tag.contains("StallYaw") ? tag.getFloat("StallYaw") : Float.NaN;
+        } else {
+            stallPos = null; stallName = ""; stallYaw = Float.NaN;
         }
         memorySummary = tag.getString("MemorySummary");
         memoryHistoryJson = tag.getString("MemoryHistory");

@@ -225,6 +225,22 @@ public final class ModCommands {
                                         .executes(ctx -> setMaxHealthNpc(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "name"),
                                                 IntegerArgumentType.getInteger(ctx, "value"))))))
+                .then(Commands.literal("route").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> routeNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("spec", StringArgumentType.greedyString())
+                                        .executes(ctx -> routeNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "spec"))))))
+                .then(Commands.literal("stall").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> stallNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("spec", StringArgumentType.greedyString())
+                                        .executes(ctx -> stallNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "spec"))))))
                 .then(Commands.literal("info").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> infoNpc(ctx.getSource(),
@@ -959,7 +975,97 @@ public final class ModCommands {
                         + " 粒子技能=" + npc.getParticleSkills().size() + " 條"
                         + " 互動[交易=" + npc.canTrade() + " 僱傭=" + npc.canHire()
                         + " 任務=" + npc.hasQuests() + " 復活=" + npc.canRevive() + "]"
-                        + " 血量=" + npc.getHealth() + "/" + npc.getMaxHealth()), false);
+                        + " 血量=" + npc.getHealth() + "/" + npc.getMaxHealth()
+                        + " " + npc.routeInfo() + " " + npc.stallInfo()), false);
+        return 1;
+    }
+
+    /**
+     * 1.16 路線指定（OP 2）：站在定點打 add 就加一個巡邏點。
+     * /mynpc route "<名>" [list|add|add x y z|remove|clear|mode loop|mode pingpong]
+     * 有路線（>=2 點）＋巡邏行為/巡邏模塊＋工作時間就照路線走，到點停 4 秒。
+     */
+    private static int routeNpc(net.minecraft.commands.CommandSourceStack source, String name, String spec) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        String sp = spec == null ? "list" : spec.strip();
+        String[] tok = sp.split("\\s+");
+        switch (tok[0].toLowerCase()) {
+            case "list", "info", "" -> { }
+            case "add" -> {
+                net.minecraft.core.BlockPos pos;
+                if (tok.length >= 4) {
+                    try {
+                        pos = new net.minecraft.core.BlockPos(Integer.parseInt(tok[1]),
+                                Integer.parseInt(tok[2]), Integer.parseInt(tok[3]));
+                    } catch (NumberFormatException e) {
+                        source.sendFailure(Component.literal("座標要整數：add x y z"));
+                        return 0;
+                    }
+                } else {
+                    pos = net.minecraft.core.BlockPos.containing(source.getPosition());
+                }
+                String err = npc.addRoutePoint(pos);
+                if (!err.isBlank()) { source.sendFailure(Component.literal(err)); return 0; }
+            }
+            case "remove" -> {
+                String err = npc.removeLastRoutePoint();
+                if (!err.isBlank()) { source.sendFailure(Component.literal(err)); return 0; }
+            }
+            case "clear" -> npc.clearRoute();
+            case "mode" -> {
+                if (tok.length < 2 || !(tok[1].equalsIgnoreCase("loop") || tok[1].equalsIgnoreCase("pingpong"))) {
+                    source.sendFailure(Component.literal("mode 只能 loop（循環）或 pingpong（折返）"));
+                    return 0;
+                }
+                npc.setRoutePingPong(tok[1].equalsIgnoreCase("pingpong"));
+            }
+            default -> {
+                source.sendFailure(Component.literal("用法：route \"<名>\" list|add|add x y z|remove|clear|mode loop|mode pingpong"));
+                return 0;
+            }
+        }
+        source.sendSuccess(() -> Component.literal(npc.getNpcName() + " " + npc.routeInfo()), false);
+        return 1;
+    }
+
+    /**
+     * 1.16 商店/攤位指定（OP 2）：站在攤位裡打 set，工作時間 NPC 回來站好。
+     * /mynpc stall "<名>" [info|set [攤名]|setat x y z [攤名]|clear]
+     */
+    private static int stallNpc(net.minecraft.commands.CommandSourceStack source, String name, String spec) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        String sp = spec == null ? "info" : spec.strip();
+        String[] tok = sp.split("\\s+", 5);
+        switch (tok[0].toLowerCase()) {
+            case "info", "list", "" -> { }
+            case "set" -> {
+                String stallName = sp.length() > 3 ? sp.substring(3).strip() : "";
+                float yaw = source.getPlayer() != null ? source.getPlayer().getYRot() : Float.NaN;
+                npc.setStall(net.minecraft.core.BlockPos.containing(source.getPosition()), stallName, yaw);
+            }
+            case "setat" -> {
+                if (tok.length < 4) {
+                    source.sendFailure(Component.literal("用法：stall \"<名>\" setat x y z [攤名]"));
+                    return 0;
+                }
+                try {
+                    net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(
+                            Integer.parseInt(tok[1]), Integer.parseInt(tok[2]), Integer.parseInt(tok[3]));
+                    npc.setStall(pos, tok.length >= 5 ? tok[4] : "", Float.NaN);
+                } catch (NumberFormatException e) {
+                    source.sendFailure(Component.literal("座標要整數：setat x y z"));
+                    return 0;
+                }
+            }
+            case "clear" -> npc.clearStall();
+            default -> {
+                source.sendFailure(Component.literal("用法：stall \"<名>\" info|set [攤名]|setat x y z [攤名]|clear"));
+                return 0;
+            }
+        }
+        source.sendSuccess(() -> Component.literal(npc.getNpcName() + " " + npc.stallInfo()), false);
         return 1;
     }
 
