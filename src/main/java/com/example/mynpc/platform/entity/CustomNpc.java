@@ -1072,8 +1072,22 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 1.7 秘密欄（GUI/AI 完善）：只設 topic+evade，真相不進 prompt 未達門檻。 */
     public void setSecretTopic(String topic, String evade) {
         if (topic == null || topic.isBlank()) { secrets = java.util.List.of(); return; }
-        secrets = java.util.List.of(new EconomyPreset.SecretDef(topic.strip(), "",
-                50, evade == null ? "" : evade.strip()).clamped());
+        String t = topic.strip();
+        String ev = evade == null ? "" : evade.strip();
+        java.util.List<EconomyPreset.SecretDef> out = new java.util.ArrayList<>();
+        boolean replaced = false;
+        for (EconomyPreset.SecretDef s : secrets) {
+            if (!replaced && (s.topic().equals(t) || out.isEmpty())) {
+                // 編輯只改第一筆 topic/evade，truth 與揭露門檻保留，不靜默遺失
+                out.add(new EconomyPreset.SecretDef(t, s.truth(), s.revealAffinity(),
+                        ev.isBlank() ? s.evade() : ev).clamped());
+                replaced = true;
+            } else {
+                out.add(s);
+            }
+        }
+        if (!replaced) out.add(new EconomyPreset.SecretDef(t, "", 50, ev).clamped());
+        secrets = java.util.List.copyOf(out);
     }
     public String getSecretTopic() { return secrets.isEmpty() ? "" : secrets.get(0).topic(); }
     public boolean hasQuests() { return !questPool.isEmpty(); }
@@ -1293,7 +1307,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 審查第 4 項競態：死亡/打烊/好感拒絕時成交不給好感與 bonus
         if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade || isPriest()
                 || (tradingPlayer != null && Economy.refusesTrade(getAffinity(tradingPlayer.getUUID())))) {
-            LOGGER.warn("[MyNPC] trade notify blocked (state) npc={}", data.name);
+            offer.increaseUses();
+            TradeState blocked = offerStates.get(offer);
+            if (blocked != null) blocked.uses = offer.getUses();
+            LOGGER.warn("[MyNPC] trade notify blocked (state) npc={} uses={}/{}", data.name,
+                    offer.getUses(), offer.getMaxUses());
             if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
             setTradingPlayer(null);
             return;
@@ -2033,6 +2051,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (player.isShiftKeyDown()
                     && (equipmentSlotFor(player.getMainHandItem()) != null
                         || isRangedWeapon(player.getMainHandItem()))) {
+                if (!serverPlayer.hasPermissions(2)
+                        && !(isHired() && serverPlayer.getUUID().equals(getEmployerUuid()))) {
+                    serverPlayer.sendSystemMessage(Component.literal(
+                            "只有 OP 或他的雇主能幫他換裝備"));
+                    return InteractionResult.SUCCESS;
+                }
                 String msg = giveEquipment(serverPlayer);
                 if (!msg.isBlank()) {
                     serverPlayer.sendSystemMessage(Component.literal(ChatService.sanitize(msg, 300)));
@@ -2515,10 +2539,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void setWeaknesses(String csv) {
         java.util.Set<String> sel = new java.util.HashSet<>();
         if (csv != null) for (String t : csv.split(",")) sel.add(t.strip().toLowerCase());
-        weaknessWater = sel.contains("water") ? 3 : 0;
-        weaknessFire = sel.contains("fire") ? 3 : 0;
-        weaknessThunder = sel.contains("thunder") ? 3 : 0;
-        weaknessDark = sel.contains("dark") ? 3 : 0;
+        weaknessWater = sel.contains("water") ? Math.max(weaknessWater, 2) : 0;
+        weaknessFire = sel.contains("fire") ? Math.max(weaknessFire, 2) : 0;
+        weaknessThunder = sel.contains("thunder") ? Math.max(weaknessThunder, 2) : 0;
+        weaknessDark = sel.contains("dark") ? Math.max(weaknessDark, 2) : 0;
         applyWaterMalus();
         if (!this.level().isClientSide) {
             LOGGER.info("[MyNPC] weaknesses set npc={} water={} fire={} thunder={} dark={}",

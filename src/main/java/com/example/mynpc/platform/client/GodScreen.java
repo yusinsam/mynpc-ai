@@ -65,10 +65,7 @@ public class GodScreen extends Screen {
             if (s < appliedSeq) return;
             appliedSeq = s;
             seq = Math.max(seq, s);
-            if (obj.has("detail") && !selected.isBlank()
-                    && !selected.equals(str(obj.getAsJsonObject("detail"), "uuid"))) {
-                obj.remove("detail"); obj.remove("graph");
-            }
+            // selected 已不在名冊時接受 Server 回的第一隻，不刪 detail 造成 tick 狂送封包
             for (String key : obj.keySet()) data.add(key, obj.get(key));
             if (obj.has("page")) page = obj.get("page").getAsInt();
             if (data.has("detail")) selected = str(data.getAsJsonObject("detail"), "uuid");
@@ -84,10 +81,12 @@ public class GodScreen extends Screen {
         }
     }
 
+    private int tickCount = 0;
+
     @Override
     public void tick() {
         super.tick();
-        if (!selected.isBlank() && !data.has("detail")) request(1);
+        if (!selected.isBlank() && !data.has("detail") && ++tickCount % 20 == 0) request(1);
     }
 
     private void request(int kind) {

@@ -202,7 +202,8 @@ public final class ModNetworking {
             // 只認 Server 端記錄的對話對象，不認 Client 宣稱
             if (!uuid.equals(com.example.mynpc.platform.chat.ChatService.pendingNpc(player))) return;
             if (payload.kind() < 0 || payload.kind() > 5) return;
-            if ((payload.kind() == 2 || payload.kind() == 5) && player.distanceToSqr(npc) > 64.0D) {
+            if ((payload.kind() == 2 || payload.kind() == 3 || payload.kind() == 4
+                    || payload.kind() == 5) && player.distanceToSqr(npc) > 64.0D) {
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                         new ChatPayloads.Reply(npc.getUUID().toString(), "太遠了，走近一點（8 格內）再操作。"));
                 return;

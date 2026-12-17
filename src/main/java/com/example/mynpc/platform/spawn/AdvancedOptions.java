@@ -255,7 +255,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     /** 套到活體：職業（行為/作息/交易任務僱傭套餐）、特質、耐心、秘密、勢力。 */
     public void applyTo(CustomNpc npc) {
         ProfessionPreset prof = PresetStore.profession(professionId);
-        if (prof != null) {
+        // 1.13.1：編輯且職業沒換就不重套套餐，避免只改名字就重置任務/僱傭/裝備/脾氣
+        if (prof != null && !prof.id().equals(npc.getProfessionId())) {
             npc.setProfession(prof.name());
             npc.setProfessionId(prof.id(), prof.activityRadius());
             try {

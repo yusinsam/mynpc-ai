@@ -519,9 +519,16 @@ public final class ChatService {
 
     public static void stopConversation(ServerPlayer player) {
         UUID npcId = PENDING.remove(player.getUUID());
-        GUI_OPEN.remove(player.getUUID());
+        boolean wasOpen = GUI_OPEN.remove(player.getUUID()) != null;
         if (npcId != null && player.serverLevel().getEntity(npcId) instanceof CustomNpc npc) {
             npc.endConversation(player.getUUID());
+        }
+        if (wasOpen && npcId != null) {
+            try {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                        new com.example.mynpc.platform.network.ChatPayloads.Close(npcId.toString()));
+            } catch (UnsupportedOperationException ignored) {
+            }
         }
     }
 
@@ -837,7 +844,15 @@ public final class ChatService {
                         data.name, reply.say().length(), reply.action());
                 // 第六步動作白名單：parseReply 已把清單外的 action 變 NONE，
                 // 這裡再逐一對應執行；FOLLOW 沒玩家（主控台測試）就忽略不爆。
-                switch (reply.action()) {
+                boolean actionAllowed = player != null && npc.isAlive()
+                        && player.distanceToSqr(npc) <= 144.0D
+                        && npc.getTradingPlayer() == null
+                        && (!npc.isHired() || player.getUUID().equals(npc.getEmployerUuid()));
+                if (!actionAllowed && reply.action() != com.example.mynpc.core.PromptBuilder.Action.NONE) {
+                    LOGGER.info("[MyNPC] action {} ignored (guard) npc={}", reply.action(), data.name);
+                }
+                switch (actionAllowed ? reply.action()
+                        : com.example.mynpc.core.PromptBuilder.Action.NONE) {
                     case FOLLOW -> {
                         if (player != null) npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
                         else LOGGER.info("[MyNPC] action FOLLOW ignored (no player) npc={}", data.name);
