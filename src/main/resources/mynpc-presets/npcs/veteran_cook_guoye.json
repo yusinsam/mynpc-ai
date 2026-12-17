@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "veteran_cook_guoye",
   "name": "老兵廚師・鍋爺",
   "profession": "廚師",
@@ -128,5 +128,6 @@
   "professionId": "merchant",
   "equipment": {
     "mainhand": "minecraft:iron_shovel"
-  }
+  },
+  "factionId": "scavengers"
 }

@@ -108,6 +108,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private int weaknessDark = 0;
     private int weaknessWater = 0;
     private int weaknessFire = 0;
+    private int weaknessMonster = 0;
     // ---- 成長系統：經驗/等級/弱點克服次數（存 NBT，規則見 core.Growth）----
     private int growthXp = 0;
     private int growthWeaknessReductions = 0;
@@ -196,7 +197,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private boolean retaliateEscalated = false; // 玩家在警告/攻擊期間反擊 -> 解除不致命限制（自衛）
     public java.util.Set<String> getBehaviorModules() {
         if (behaviorModules != null) return behaviorModules;
-        return BehaviorModules.defaults(temperament, traits, data.profession, weaknessDark, weaknessThunder);
+        return BehaviorModules.defaults(temperament, traits, data.profession, weaknessDark, weaknessThunder, weaknessMonster);
     }
     public boolean hasModule(String id) { return getBehaviorModules().contains(id); }
     public void setBehaviorModules(java.util.Set<String> modules) {
@@ -386,7 +387,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public Depth.Schedule getSchedule() { return schedule; }
     public String emotionLine(String key) {
         String v = emotionLines.get(key);
-        return v == null ? "" : v;
+        if (v != null && !v.isBlank()) return v;
+        // 17 隻預設沒有專屬情緒台詞：通用備援，不讓流程開天窗
+        return switch (key) {
+            case "HAPPY" -> "（心情不錯）";
+            case "IRRITATED" -> "（有點不耐煩）";
+            case "SCARED" -> "（縮了一下）";
+            case "SAD" -> "（低著頭）";
+            case "TIRED" -> "（打了個哈欠）";
+            case "WAKE" -> "誰？……是你啊。";
+            case "REFUSE" -> "現在不想談這個。";
+            case "EVADE" -> "……換個話題吧。";
+            default -> "";
+        };
     }
 
     public int getAffinity(UUID playerId) {
@@ -535,6 +548,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.weaknessDark = d.weaknessDark();
         this.weaknessWater = d.weaknessWater();
         this.weaknessFire = d.weaknessFire();
+        this.weaknessMonster = d.weaknessMonster();
         applyWaterMalus();
         applyGrowthAttributes();
         this.emotionLines = d.emotionLines();
@@ -2757,6 +2771,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tag.putInt("WeaknessDark", weaknessDark);
         tag.putInt("WeaknessWater", weaknessWater);
         tag.putInt("WeaknessFire", weaknessFire);
+        tag.putInt("WeaknessMonster", weaknessMonster);
         tag.putInt("GrowthXp", growthXp);
         tag.putInt("GrowthWeaknessReductions", growthWeaknessReductions);
         CompoundTag lines = new CompoundTag();
@@ -2942,6 +2957,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         weaknessDark = tag.getInt("WeaknessDark");
         weaknessWater = tag.getInt("WeaknessWater");
         weaknessFire = Math.max(0, Math.min(4, tag.getInt("WeaknessFire"))); // 舊存檔缺欄位=0
+        weaknessMonster = Math.max(0, Math.min(4, tag.getInt("WeaknessMonster")));
         weaknessThunder = Math.max(0, Math.min(4, tag.getInt("WeaknessThunder")));
         weaknessDark = Math.max(0, Math.min(4, tag.getInt("WeaknessDark")));
         weaknessWater = Math.max(0, Math.min(4, tag.getInt("WeaknessWater")));

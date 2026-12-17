@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "mechanic_laojin",
   "name": "機械師・老金",
   "profession": "機械師",
@@ -46,5 +46,45 @@
     "這台還能救，別急著拆。",
     "鏽幫的傢伙不修，門在那邊。"
   ],
-  "professionId": "blacksmith"
+  "professionId": "blacksmith",
+  "factionId": "guild",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:redstone",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:iron_ingot",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:copper_ingot",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    }
+  ]
 }

@@ -424,7 +424,7 @@ public final class PresetStore {
     /** 解析一份職業 JSON（config 檔與 jar 內建共用）；不合法回 null。 */
     private static ProfessionPreset parseProfession(JsonObject root, String source) {
         String id = strOr(root, "id").strip();
-        if (intOr(root, "formatVersion", 0) != 1 || !id.matches("[a-z0-9_]+")) return null;
+        if (intOr(root, "formatVersion", 0) < 1 || intOr(root, "formatVersion", 0) > 2 || !id.matches("[a-z0-9_]+")) return null;
         String behavior = strOr(root, "defaultBehavior").strip();
         if (!java.util.Set.of("STAY", "PATROL", "WANDER", "HOME", "SCHEDULE").contains(behavior)) return null;
         Integer patienceMax = null, temperament = null;
@@ -578,6 +578,7 @@ public final class PresetStore {
                     LOGGER.info("[MyNPC] preset released {}", cfg);
                 }
             } else {
+                upgradePresetIfOld(cfg, "/mynpc-presets/presets-depth.json");
                 parseDepthFile(Files.readString(cfg, StandardCharsets.UTF_8), lines, out);
             }
         } catch (IOException e) {
@@ -674,11 +675,13 @@ public final class PresetStore {
         int weakDark = base.weaknessDark();
         int weakWater = base.weaknessWater();
         int weakFire = base.weaknessFire();
+        int weakMonster = base.weaknessMonster();
         if (o.has("weaknesses") && o.get("weaknesses").isJsonArray()) {
             weakThunder = 0;
             weakDark = 0;
             weakWater = 0;
             weakFire = 0;
+            weakMonster = 0;
             JsonArray arr = o.getAsJsonArray("weaknesses");
             for (JsonElement el : arr) {
                 if (!el.isJsonObject()) continue;
@@ -686,9 +689,10 @@ public final class PresetStore {
                 String type = w.has("type") ? w.get("type").getAsString() : "";
                 int level = intOr(w, "level", 0);
                 if ("thunder".equals(type)) weakThunder = Math.max(weakThunder, level);
-                if ("dark".equals(type)) weakDark = Math.max(weakDark, level);
+                if ("dark".equals(type) || "darkness".equals(type)) weakDark = Math.max(weakDark, level);
                 if ("water".equals(type)) weakWater = Math.max(weakWater, level);
                 if ("fire".equals(type)) weakFire = Math.max(weakFire, level);
+                if ("monster".equals(type)) weakMonster = Math.max(weakMonster, level);
             }
         }
         java.util.List<EconomyPreset.SecretDef> secrets = parseSecrets(o);
@@ -720,7 +724,7 @@ public final class PresetStore {
             }
         }
         return new DepthPreset(patienceMax, temperament, dominant, schedule,
-                weakThunder, weakDark, weakWater, weakFire, base.emotionLines(), secrets, traits).clamped();
+                weakThunder, weakDark, weakWater, weakFire, base.emotionLines(), secrets, traits, weakMonster).clamped();
     }
 
     /** 秘密解析：secrets 陣列或單一 secret 物件（depth 欄位/模板頂層都可）。 */
@@ -819,6 +823,8 @@ public final class PresetStore {
                         : !trades.isEmpty();
                 boolean canHire = root.has("canHire") ? root.get("canHire").getAsBoolean()
                         : hire != null || builtin.canHire();
+                if (!canTrade) trades = List.of();
+                if (!canHire) hire = null;
                 EconomyPreset.ItemDef bonus = parseItem(root, "bonusItem");
                 if (bonus != null && !validItem(bonus, id + " bonusItem")) bonus = null;
                 if (bonus == null) bonus = builtin.bonusItem();
@@ -870,6 +876,42 @@ public final class PresetStore {
         }
     }
 
+
+    /** 預設檔 formatVersion（讀不到回 0）。 */
+    private static int presetFormatVersion(String text) {
+        try {
+            JsonObject o = JsonParser.parseString(text).getAsJsonObject();
+            return o.has("formatVersion") ? o.get("formatVersion").getAsInt() : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * 1.13.1 預設升級：config 裡的舊版預設（formatVersion 較低）先備份 .bak 再換新版，
+     * 讓修好的作息/交易/勢力真的進到舊安裝；使用者自訂模板（非內建 id）不碰。
+     * 回傳 true 表示已刷新（呼叫端不用再釋出）。
+     */
+    private static boolean upgradePresetIfOld(Path target, String resource) {
+        try {
+            if (!Files.exists(target)) return false;
+            String embedded = resourceText(resource);
+            if (embedded == null) return false;
+            int jarVer = presetFormatVersion(embedded);
+            String current = Files.readString(target, StandardCharsets.UTF_8);
+            int curVer = presetFormatVersion(current);
+            if (jarVer <= curVer) return false;
+            Path bak = target.resolveSibling(target.getFileName() + ".bak-v" + curVer);
+            if (!Files.exists(bak)) Files.copy(target, bak);
+            Files.writeString(target, embedded, StandardCharsets.UTF_8);
+            LOGGER.info("[MyNPC] preset upgraded {} v{}->v{} (backup {})", target, curVer, jarVer, bak);
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("[MyNPC] preset upgrade failed {}: {}", target, e.toString());
+            return false;
+        }
+    }
+
     /**
      * 資料夾不存在（第一次啟動）釋出全部範例；已存在只補 1.1 新增範例中缺的檔，
      * 使用者刪掉的舊範例不會長回來，自己改過的檔也不覆蓋。
@@ -896,6 +938,8 @@ public final class PresetStore {
             if (legacy) for (String id : ids)
                 if (Files.exists(dir.resolve(id + ".json"))) released.add(id);
             for (String id : ids) {
+                upgradePresetIfOld(dir.resolve(id + ".json"),
+                        "/mynpc-presets/" + kind + "/" + id + ".json");
                 if (released.contains(id) && !migrate) continue;
                 released.add(id);
                 if (Files.exists(dir.resolve(id + ".json"))) continue;
@@ -924,6 +968,7 @@ public final class PresetStore {
             Path marker = dir.resolve(".released-single");
             java.util.Set<String> released = new java.util.HashSet<>();
             if (Files.exists(marker)) released.addAll(Files.readAllLines(marker, StandardCharsets.UTF_8));
+            upgradePresetIfOld(dir.resolve(fileName), "/mynpc-presets/" + fileName);
             if (released.contains(fileName)) return;
             released.add(fileName);
             Path target = dir.resolve(fileName);

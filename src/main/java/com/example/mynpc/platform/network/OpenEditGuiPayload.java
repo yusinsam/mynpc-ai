@@ -19,7 +19,7 @@ public record OpenEditGuiPayload(String npcUuid, String name, String persona, in
                     ByteBufCodecs.stringUtf8(64), OpenEditGuiPayload::name,
                     ByteBufCodecs.stringUtf8(1024), OpenEditGuiPayload::persona,
                     ByteBufCodecs.VAR_INT, OpenEditGuiPayload::skinId,
-                    ByteBufCodecs.stringUtf8(1024), OpenEditGuiPayload::extra,
+                    ByteBufCodecs.stringUtf8(8192), OpenEditGuiPayload::extra,
                     ByteBufCodecs.BOOL, OpenEditGuiPayload::canUseAi,
                     OpenEditGuiPayload::new);
 

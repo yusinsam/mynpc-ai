@@ -83,11 +83,17 @@ public final class BehaviorModules {
      */
     public static Set<String> defaults(int temperament, List<String> traits, String profession,
                                        int weaknessDark, int weaknessThunder) {
+        return defaults(temperament, traits, profession, weaknessDark, weaknessThunder, 0);
+    }
+
+    public static Set<String> defaults(int temperament, List<String> traits, String profession,
+                                       int weaknessDark, int weaknessThunder, int weaknessMonster) {
         Set<String> out = new LinkedHashSet<>();
         if (badTemper(temperament, traits)) out.add("retaliate");
         if (Traits.has(traits, "timid")) { out.add("flee"); out.add("monster_flee"); }
         if (weaknessDark >= 2) out.add("dark_home");
         if (weaknessThunder >= 2) out.add("thunder_home");
+        if (weaknessMonster >= 2) out.add("monster_flee");
         if ("守衛".equals(profession)) { out.add("guard_post"); out.add("patrol_area"); }
         return sanitize(out);
     }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "guard_brick",
   "name": "守衛・磚頭",
   "profession": "守衛",
@@ -83,5 +83,6 @@
     "chest": "minecraft:iron_chestplate",
     "legs": "minecraft:iron_leggings",
     "feet": "minecraft:iron_boots"
-  }
+  },
+  "factionId": "river_village"
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "fortuneteller",
   "name": "占卜師",
   "defaultBehavior": "HOME",

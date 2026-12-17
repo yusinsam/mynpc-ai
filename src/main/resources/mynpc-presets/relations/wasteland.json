@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "pack": "鏽原廢土",
   "_note": "1.5 關係網模板預設：有向邊，生成時複製進活體 NBT，改檔只影響之後生成的 NPC。to=* 為情報站萬用邊，生成時展開。",
   "relationships": [

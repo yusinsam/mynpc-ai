@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "fortuneteller_xingpo",
   "name": "占卜師・星婆",
   "profession": "占卜師",
@@ -74,5 +74,6 @@
       "affinity": 6,
       "cooldownDays": 6
     }
-  ]
+  ],
+  "factionId": "guild"
 }

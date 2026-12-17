@@ -1,6 +1,6 @@
 {
- "description": "14 個範例 NPC 的深度系統預設值，依 docs/NPC深度設計.md 量表：patienceMax 20-100；temperament/技能/弱點/記仇敏感度/成長速度 0-4 級；作息用 Minecraft dayTime（0=清晨6點，6000=正午，12000=黃昏，18000=午夜）。模板預設，生成時複製進活體 NBT，改這裡不影響已生成的 NPC。",
- "formatVersion": 1,
+ "description": "31 隻範例 NPC 的深度系統預設值，依 docs/NPC深度設計.md 量表：patienceMax 20-100；temperament/技能/弱點/記仇敏感度/成長速度 0-4 級；作息用 Minecraft dayTime（0=清晨6點，6000=正午，12000=黃昏，18000=午夜）。模板預設，生成時複製進活體 NBT，改這裡不影響已生成的 NPC。",
+ "formatVersion": 2,
  "npcs": {
   "blacksmith_hammer": {
    "emotionTendency": {
@@ -689,7 +689,8 @@
     {
      "topic": "為什麼不撿死人的東西",
      "truth": "小時候撿過一個死者口袋裡的照片，照片裡的人跟他長得很像，從此不敢再撿",
-     "revealAffinity": 60
+     "revealAffinity": 60,
+     "evade": "撿東西有撿東西的規矩。別問了。"
     }
    ],
    "grudgeSensitivity": 2,
@@ -730,7 +731,8 @@
     {
      "topic": "多倒的半杯水哪來",
      "truth": "她把自己那份水扣下來補給老人，帳本上寫的是損耗，議會查到會罰她",
-     "revealAffinity": 70
+     "revealAffinity": 70,
+     "evade": "水就是水，哪來的半杯。喝你的。"
     }
    ],
    "grudgeSensitivity": 2,
@@ -772,7 +774,8 @@
     {
      "topic": "不修鏽幫軍火的原因",
      "truth": "年輕時修過一把槍，隔天那把槍打死了他鄰居，從此只修工具不修武器給幫派",
-     "revealAffinity": 70
+     "revealAffinity": 70,
+     "evade": "不修就是不修，手藝人的事少打聽。"
     }
    ],
    "grudgeSensitivity": 3,
@@ -814,7 +817,8 @@
     {
      "topic": "為什麼離開舊醫院",
      "truth": "大停電那晚她在手術台邊守了一夜，病人還是沒救回來，她覺得留在一個地方救不了所有人",
-     "revealAffinity": 60
+     "revealAffinity": 60,
+     "evade": "以前的事不提了。哪裡不舒服？"
     }
    ],
    "grudgeSensitivity": 1,
@@ -856,7 +860,8 @@
     {
      "topic": "放過難民的事",
      "truth": "他放過的難民裡有他失散多年的妹妹，他沒認出來，是事後聽小波廣播才知道的",
-     "revealAffinity": 80
+     "revealAffinity": 80,
+     "evade": "少打聽幫派的事，對你沒好處。"
     }
    ],
    "grudgeSensitivity": 3,
@@ -880,7 +885,7 @@
     "restStart": 15000,
     "restEnd": 17000,
     "sleepStart": 17000,
-    "sleepEnd": 5000
+    "sleepEnd": 11000
    },
    "skills": {
     "intel": 3,
@@ -898,7 +903,8 @@
     {
      "topic": "聽眾到底有幾個人",
      "truth": "他其實不知道有沒有人在聽，發射機功率只夠半個聚落，他播的是給自己聽的",
-     "revealAffinity": 50
+     "revealAffinity": 50,
+     "evade": "聽眾多得很，數不過來。下一首歌！"
     }
    ],
    "grudgeSensitivity": 1,
@@ -937,14 +943,18 @@
    "skills": {
     "combat": 0,
     "heal": 3,
-    "info": 2
+    "intel": 2
    },
    "weaknesses": [
     {
      "level": 1,
      "note": "怕黑1級：夜晚不離教堂燈光範圍（台詞為主，行為只走作息回家）",
-     "type": "darkness"
+     "type": "dark"
     }
+   ],
+   "traits": [
+    "kind",
+    "forgiving"
    ]
   },
   "lighthouse_laowu": {
@@ -962,11 +972,11 @@
    },
    "schedule": {
     "workStart": 11000,
-    "workEnd": 13000,
-    "restStart": 13000,
-    "restEnd": 13000,
-    "sleepStart": 13000,
-    "sleepEnd": 0,
+    "workEnd": 2000,
+    "restStart": 9000,
+    "restEnd": 11000,
+    "sleepStart": 2000,
+    "sleepEnd": 9000,
     "homePos": "spawn"
    },
    "secrets": [
@@ -979,7 +989,7 @@
    ],
    "weaknesses": [
     {
-     "type": "darkness",
+     "type": "dark",
      "level": 3,
      "note": "怕黑3級：燈塔燈一滅就僵住，夜晚不離燈光範圍（行為走作息回家，僵住是台詞）"
     },
@@ -1006,8 +1016,8 @@
    "grudgeSensitivity": 1,
    "skills": {
     "craft": 3,
-    "info": 3,
-    "trade": 2
+    "trade": 2,
+    "intel": 3
    },
    "schedule": {
     "workStart": 0,
@@ -1321,7 +1331,7 @@
    ],
    "weaknesses": [
     {
-     "type": "darkness",
+     "type": "dark",
      "level": 2,
      "note": "怕黑2級：夜裡採藥迷過路，天黑不出驛站（作息回家）"
     },
@@ -1424,7 +1434,7 @@
      "note": "怕怪物3級：夜裡聽見狼叫就躲進驛站，絕不夜行（作息+情緒）"
     },
     {
-     "type": "darkness",
+     "type": "dark",
      "level": 2,
      "note": "怕黑2級：天黑前必進驛站（作息）"
     }

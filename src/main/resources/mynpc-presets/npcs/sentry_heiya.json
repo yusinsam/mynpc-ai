@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "sentry_heiya",
   "name": "幫派哨兵・黑牙",
   "profession": "哨兵",
@@ -48,5 +48,6 @@
   "professionId": "guard",
   "equipment": {
     "mainhand": "minecraft:stone_sword"
-  }
+  },
+  "factionId": "wasteland_gang"
 }

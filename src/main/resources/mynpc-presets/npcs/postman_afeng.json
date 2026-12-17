@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "postman_afeng",
   "name": "郵差・阿風",
   "profession": "旅人",
@@ -32,7 +32,7 @@
     {
       "trait": "弱點反應",
       "layer": "behavior",
-      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/darkness/monster）走行為/情緒，fire/person/custom 目前台詞+站位，待弱點選單實作遠離行為",
+      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/dark/fire/monster）走行為/情緒，person/custom 目前台詞為主（dialogueOnly）",
       "stage": 8
     }
   ],
@@ -63,5 +63,6 @@
       "offerLine": "信紙用完了。16 張紙，拜託拜託。",
       "completeLine": "謝啦！下山我幫你帶山下的消息。"
     }
-  ]
+  ],
+  "factionId": "snowline"
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "blacksmith",
   "name": "鐵匠",
   "defaultBehavior": "HOME",

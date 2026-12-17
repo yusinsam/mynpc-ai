@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "librarian_mo",
   "name": "圖書管理員・墨先生",
   "profession": "圖書管理員",
@@ -74,6 +74,46 @@
       },
       "affinity": 5,
       "cooldownDays": 4
+    }
+  ],
+  "factionId": "guild",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:book",
+        "count": 1
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:paper",
+        "count": 6
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:ink_sac",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
     }
   ]
 }

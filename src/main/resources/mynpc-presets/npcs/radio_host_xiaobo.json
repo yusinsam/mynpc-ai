@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "radio_host_xiaobo",
   "name": "收音機主播・小波",
   "profession": "收音機主播",
@@ -47,5 +47,33 @@
     "聽說東邊廢墟有新貨，聽說而已啊。",
     "天氣晴，適合趕路，記得帶水。"
   ],
-  "professionId": "fortuneteller"
+  "professionId": "fortuneteller",
+  "factionId": "scavengers",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:paper",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:redstone",
+        "count": 2
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    }
+  ]
 }

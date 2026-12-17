@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "mercenary",
   "name": "雇傭兵",
   "defaultBehavior": "STAY",

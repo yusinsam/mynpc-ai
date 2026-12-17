@@ -23,6 +23,8 @@ public final class Factions {
         add("wasteland_gang", "鏽原幫派", "廢土幫派");
         add("scavengers", "拾荒者", "廢土拾荒與行商");
         add("guild", "商會", "商人與工匠行會");
+        add("fog_harbor", "霧港", "霧港居民與船家");
+        add("snowline", "雪線驛站", "雪線驛站與嚮導");
     }
 
     private static void add(String id, String name, String desc) {
@@ -43,6 +45,9 @@ public final class Factions {
         pair("guild", "scavengers", 1);
         pair("wasteland_gang", "scavengers", -1);
         pair("guild", "wasteland_gang", -1);
+        pair("fog_harbor", "guild", 1);
+        pair("snowline", "guild", 1);
+        pair("snowline", "river_village", 1);
     }
 
     private static void pair(String a, String b, int v) {

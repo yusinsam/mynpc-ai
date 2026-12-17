@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "merchant_ama",
   "name": "阿嬤商人・林好",
   "profession": "商人",
@@ -95,7 +95,7 @@
       },
       "sell": {
         "item": "minecraft:sugar",
-        "count": 6
+        "count": 2
       },
       "maxUses": 12,
       "restock": "daily"
@@ -154,5 +154,6 @@
     "count": 1
   },
   "bonusAffinity": 30,
-  "professionId": "merchant"
+  "professionId": "merchant",
+  "factionId": "guild"
 }

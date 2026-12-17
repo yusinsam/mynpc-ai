@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "doctor_baige",
   "name": "流浪醫生・白鴿",
   "profession": "流浪醫生",
@@ -46,5 +46,45 @@
     "付不起先記著，命比帳重要。",
     "藥不夠就是不夠，我不騙你。"
   ],
-  "professionId": "herbalist"
+  "professionId": "herbalist",
+  "factionId": "scavengers",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 8
+      },
+      "sell": {
+        "item": "minecraft:golden_apple",
+        "count": 1
+      },
+      "maxUses": 2,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:apple",
+        "count": 2
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:milk_bucket",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    }
+  ]
 }

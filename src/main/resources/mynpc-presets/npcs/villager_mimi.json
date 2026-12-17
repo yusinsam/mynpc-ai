@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "villager_mimi",
   "name": "村民・米米",
   "profession": "村民",
@@ -124,5 +124,6 @@
       "cooldownDays": 3
     }
   ],
-  "professionId": "villager"
+  "professionId": "villager",
+  "factionId": "river_village"
 }

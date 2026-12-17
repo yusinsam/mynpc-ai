@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "fisherman_ahai",
   "name": "漁夫・阿海",
   "profession": "漁夫",
@@ -74,6 +74,34 @@
       },
       "affinity": 5,
       "cooldownDays": 4
+    }
+  ],
+  "factionId": "guild",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:cod",
+        "count": 2
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:salmon",
+        "count": 1
+      },
+      "maxUses": 8,
+      "restock": "daily"
     }
   ]
 }

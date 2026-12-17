@@ -21,7 +21,7 @@ public record CreateNpcPayload(String name, String persona, int skinId, String e
                     ByteBufCodecs.stringUtf8(64), CreateNpcPayload::name,
                     ByteBufCodecs.stringUtf8(1024), CreateNpcPayload::persona,
                     ByteBufCodecs.VAR_INT, CreateNpcPayload::skinId,
-                    ByteBufCodecs.stringUtf8(1024), CreateNpcPayload::extra,
+                    ByteBufCodecs.stringUtf8(8192), CreateNpcPayload::extra,
                     CreateNpcPayload::new);
 
     @Override

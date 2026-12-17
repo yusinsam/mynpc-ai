@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "scavenger_tiepi",
   "name": "拾荒者・鐵皮",
   "profession": "拾荒者",
@@ -45,5 +45,45 @@
     "廢墟東邊那棟我還沒鑽完，明天趁亮。",
     "不撿死人的東西，這是規矩。"
   ],
-  "professionId": "wanderer"
+  "professionId": "wanderer",
+  "factionId": "scavengers",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:iron_nugget",
+        "count": 6
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:glass_bottle",
+        "count": 2
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:string",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    }
+  ]
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "blacksmith_hammer",
   "name": "鐵匠・老錘",
   "profession": "鐵匠",
@@ -125,5 +125,6 @@
       "cooldownDays": 4
     }
   ],
-  "professionId": "blacksmith"
+  "professionId": "blacksmith",
+  "factionId": "guild"
 }

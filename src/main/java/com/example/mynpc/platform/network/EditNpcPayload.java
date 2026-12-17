@@ -19,7 +19,7 @@ public record EditNpcPayload(String npcUuid, String name, String persona, int sk
                     ByteBufCodecs.stringUtf8(64), EditNpcPayload::name,
                     ByteBufCodecs.stringUtf8(1024), EditNpcPayload::persona,
                     ByteBufCodecs.VAR_INT, EditNpcPayload::skinId,
-                    ByteBufCodecs.stringUtf8(1024), EditNpcPayload::extra,
+                    ByteBufCodecs.stringUtf8(8192), EditNpcPayload::extra,
                     EditNpcPayload::new);
 
     @Override

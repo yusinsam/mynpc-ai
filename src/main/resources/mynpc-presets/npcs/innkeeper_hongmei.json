@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "innkeeper_hongmei",
   "name": "驛站老闆娘・紅梅",
   "profession": "商人",
@@ -32,7 +32,7 @@
     {
       "trait": "弱點反應",
       "layer": "behavior",
-      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/darkness/monster）走行為/情緒，fire/person/custom 目前台詞+站位，待弱點選單實作遠離行為",
+      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/dark/fire/monster）走行為/情緒，person/custom 目前台詞為主（dialogueOnly）",
       "stage": 8
     }
   ],
@@ -62,6 +62,45 @@
       "cooldownDays": 2,
       "offerLine": "封山前囤糧。24 份小麥，幫我跑一趟。",
       "completeLine": "好。今晚的熱湯，多給你一碗。"
+    }
+  ],
+  "factionId": "snowline",
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:bread",
+        "count": 2
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:cooked_beef",
+        "count": 1
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:torch",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
     }
   ]
 }

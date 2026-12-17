@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "thief_reformed_xiaoliu",
   "name": "改邪歸正的盜賊・小六",
   "profession": "前盜賊",
@@ -75,5 +75,6 @@
       "affinity": 5,
       "cooldownDays": 4
     }
-  ]
+  ],
+  "factionId": "kingdom"
 }

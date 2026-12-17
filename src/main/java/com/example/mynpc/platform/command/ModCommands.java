@@ -618,12 +618,12 @@ public final class ModCommands {
                                         .executes(ctx -> {
                                             String rest = StringArgumentType.getString(ctx, "rest").strip();
                                             String[] parts = rest.split("\\s+from\\s+", 2);
-                                            return bookRead(ctx.getSource(), parts[0].strip(),
+                                            return bookRead(ctx.getSource(), parts[0].strip().replaceAll("^\"|\"$", ""),
                                                     parts.length > 1 ? parts[1].strip() : null);
                                         })))
                         .then(Commands.argument("target", StringArgumentType.greedyString())
                                 .executes(ctx -> bookCreate(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "target").strip()))))
+                                        StringArgumentType.getString(ctx, "target").strip().replaceAll("^\"|\"$", "")))))
                 .then(Commands.literal("stop").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayer();
                     if (player != null) {

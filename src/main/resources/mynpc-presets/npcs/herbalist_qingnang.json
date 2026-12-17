@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "herbalist_qingnang",
   "name": "藥師・青囊",
   "profession": "藥師",
@@ -73,6 +73,46 @@
       },
       "affinity": 7,
       "cooldownDays": 5
+    }
+  ],
+  "factionId": "none",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:sweet_berries",
+        "count": 8
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:glow_berries",
+        "count": 4
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:apple",
+        "count": 2
+      },
+      "maxUses": 12,
+      "restock": "daily"
     }
   ]
 }

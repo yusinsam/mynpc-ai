@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "saltmerchant_xiaoman",
   "name": "鹽商・小滿",
   "profession": "商人",
@@ -32,7 +32,7 @@
     {
       "trait": "弱點反應",
       "layer": "behavior",
-      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/darkness/monster）走行為/情緒，fire/person/custom 目前台詞+站位，待弱點選單實作遠離行為",
+      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/dark/fire/monster）走行為/情緒，person/custom 目前台詞為主（dialogueOnly）",
       "stage": 8
     }
   ],
@@ -62,6 +62,21 @@
       "cooldownDays": 2,
       "offerLine": "公會缺貨。8 份鹽，價錢不會虧你。",
       "completeLine": "成交。你這人，帳算得清，我喜歡。"
+    }
+  ],
+  "factionId": "fog_harbor",
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:sugar",
+        "count": 3
+      },
+      "maxUses": 12,
+      "restock": "daily"
     }
   ]
 }

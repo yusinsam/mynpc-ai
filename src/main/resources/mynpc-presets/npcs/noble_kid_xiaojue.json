@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "noble_kid_xiaojue",
   "name": "貴族小孩・小爵爺",
   "profession": "貴族小孩",
@@ -74,5 +74,7 @@
       "affinity": 7,
       "cooldownDays": 6
     }
-  ]
+  ],
+  "factionId": "kingdom",
+  "canTrade": false
 }

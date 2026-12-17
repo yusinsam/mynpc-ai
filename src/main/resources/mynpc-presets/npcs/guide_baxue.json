@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "guide_baxue",
   "name": "嚮導・巴雪",
   "profession": "雇傭兵",
@@ -32,7 +32,7 @@
     {
       "trait": "弱點反應",
       "layer": "behavior",
-      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/darkness/monster）走行為/情緒，fire/person/custom 目前台詞+站位，待弱點選單實作遠離行為",
+      "implementation": "弱點 type/level 存深度預設；已實作類型（water/thunder/dark/fire/monster）走行為/情緒，person/custom 目前台詞為主（dialogueOnly）",
       "stage": 8
     }
   ],
@@ -63,5 +63,6 @@
       "offerLine": "雪鞋帶子斷了。8 份皮革，急用。",
       "completeLine": "好。下一趟翻山，你跟我走中間。"
     }
-  ]
+  ],
+  "factionId": "snowline"
 }

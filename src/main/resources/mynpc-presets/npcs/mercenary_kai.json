@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "mercenary_kai",
   "name": "雇傭兵・凱",
   "profession": "雇傭兵",
@@ -86,5 +86,6 @@
   ],
   "equipment": {
     "mainhand": "minecraft:iron_sword"
-  }
+  },
+  "factionId": "river_village"
 }

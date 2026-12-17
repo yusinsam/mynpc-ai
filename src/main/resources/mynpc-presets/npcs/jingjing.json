@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "jingjing",
   "name": "鯨鯨",
   "profession": "特殊 NPC",
@@ -78,5 +78,8 @@
       "affinity": 6,
       "cooldownDays": 7
     }
-  ]
+  ],
+  "factionId": "none",
+  "professionId": "wanderer",
+  "canRevive": false
 }

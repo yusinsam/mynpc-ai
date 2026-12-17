@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "water_merchant_aquan",
   "name": "水商・阿泉",
   "profession": "水商",
@@ -46,5 +46,45 @@
     "帳本上你還欠半瓶，我記著呢。",
     "量錯了量錯了，多這半杯算我的。"
   ],
-  "professionId": "merchant"
+  "professionId": "merchant",
+  "factionId": "scavengers",
+  "canTrade": true,
+  "trades": [
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:potion",
+        "count": 1
+      },
+      "maxUses": 8,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 1
+      },
+      "sell": {
+        "item": "minecraft:glass_bottle",
+        "count": 4
+      },
+      "maxUses": 12,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:bucket",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    }
+  ]
 }

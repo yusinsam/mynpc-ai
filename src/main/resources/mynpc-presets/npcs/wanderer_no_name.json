@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "wanderer_no_name",
   "name": "神秘旅人・無名",
   "profession": "神秘旅人",
@@ -76,5 +76,6 @@
       "affinity": 10,
       "cooldownDays": 7
     }
-  ]
+  ],
+  "factionId": "none"
 }

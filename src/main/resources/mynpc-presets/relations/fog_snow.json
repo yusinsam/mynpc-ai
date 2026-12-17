@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "pack": "霧港+雪線（presets5）",
   "_note": "有向邊，affinity -100~100，from 對 to 的看法；同世界觀內關係，跨世界不連。實現：關係網 R1 讀本檔展開，八卦傳播走結構化事件。",
   "relationships": [
