@@ -64,7 +64,9 @@ public class ChatScreen extends Screen {
     private int panelBottom() { return actionY() - (actionRows - 1) * 24 - 8; }
 
     public void setQuestState(int state) {
-        if (state != questState) { questState = state; rebuildWidgets(); }
+        // font 未就緒（init 前）只存狀態，init() 會依 questState 建 widget；
+        // 先 rebuild 會用 null font 建 EditBox 造成 render NPE（同 GodScreen P0）
+        if (state != questState) { questState = state; if (font != null) rebuildWidgets(); }
     }
 
     public String npcUuid() { return npcUuid; }

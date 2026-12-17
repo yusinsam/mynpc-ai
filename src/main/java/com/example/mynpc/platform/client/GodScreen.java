@@ -48,6 +48,11 @@ public class GodScreen extends Screen {
     private boolean aliveOnly = false;
     private String searchText = "";
     private EditBox searchBox;
+    // 1.13.3 P0：建構子 applySnapshot 時 Screen.init(mc,w,h) 尚未執行、
+    // font/width/height 未就緒，此時 rebuildWidgets 會用 null font 建 EditBox，
+    // 之後 setScreen 的 init() 又疊加一組 widget，舊的 null-font EditBox
+    // 第一次 render 就 NPE 崩 Client。快照先存資料，init 後才 rebuild。
+    private boolean widgetsReady = false;
     private final List<int[]> rowBoxes = new ArrayList<>();
     private final List<int[]> nodeBoxes = new ArrayList<>();
     private final List<int[]> capsuleBoxes = new ArrayList<>();
@@ -76,7 +81,8 @@ public class GodScreen extends Screen {
                     if (r.get("alive").getAsBoolean()) { selected = str(r, "uuid"); center = selected; break; }
                 }
             }
-            rebuildWidgets();
+            // 建構子階段只存快照；widget 由 setScreen 後的 init() 依 data 建立
+            if (widgetsReady && font != null) rebuildWidgets();
         } catch (Exception ignored) {
         }
     }
@@ -113,6 +119,8 @@ public class GodScreen extends Screen {
 
     @Override
     protected void init() {
+        if (font == null) return; // 未經 Screen.init(mc,w,h)：不建 widget，等正式 init
+        widgetsReady = true;
         int lw = leftW();
         // 左欄搜尋框
         searchBox = new EditBox(font, 6, 30, lw - 12, 18, Component.literal("搜尋"));

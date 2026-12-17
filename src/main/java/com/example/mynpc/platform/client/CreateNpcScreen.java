@@ -822,7 +822,8 @@ public class CreateNpcScreen extends Screen {
             statusLine = "AI 回的格式怪怪的，再按一次。你的草稿還在。";
             backupPersona = null;
         }
-        rebuildWidgets();
+        // font 未就緒（init 前）只存資料，init() 會依欄位建 widget（同 GodScreen P0）
+        if (font != null) rebuildWidgets();
     }
 
     private String extraJson() {
