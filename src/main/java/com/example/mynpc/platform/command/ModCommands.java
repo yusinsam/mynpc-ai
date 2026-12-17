@@ -211,6 +211,20 @@ public final class ModCommands {
                                         .executes(ctx -> tradesetNpc(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "name"),
                                                 StringArgumentType.getString(ctx, "spec"))))))
+                .then(Commands.literal("interactions").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> interactionsNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("csv", StringArgumentType.greedyString())
+                                        .executes(ctx -> interactionsNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "csv"))))))
+                .then(Commands.literal("setmaxhealth").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("value", IntegerArgumentType.integer())
+                                        .executes(ctx -> setMaxHealthNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                IntegerArgumentType.getInteger(ctx, "value"))))))
                 .then(Commands.literal("info").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> infoNpc(ctx.getSource(),
@@ -883,6 +897,48 @@ public final class ModCommands {
         return 1;
     }
 
+    /** 1.15 互動多選：/mynpc interactions "<名>" [trade,hire,quest,revive|none]，不給只查詢。 */
+    private static int interactionsNpc(net.minecraft.commands.CommandSourceStack source, String name, String csv) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        if (csv != null && !csv.isBlank()) {
+            java.util.Set<String> sel = new java.util.HashSet<>();
+            for (String tok : csv.toLowerCase().split("[,，、\\s]+")) {
+                switch (tok.strip()) {
+                    case "trade", "交易" -> sel.add("trade");
+                    case "hire", "僱傭", "雇傭" -> sel.add("hire");
+                    case "quest", "任務" -> sel.add("quest");
+                    case "revive", "復活" -> sel.add("revive");
+                    case "none", "無" -> { }
+                    default -> {
+                        source.sendFailure(Component.literal("互動名不對：" + tok + "（可用 trade,hire,quest,revive 或 none）"));
+                        return 0;
+                    }
+                }
+            }
+            npc.applyInteractions(sel.contains("trade"), sel.contains("hire"),
+                    sel.contains("quest"), sel.contains("revive"));
+        }
+        source.sendSuccess(() -> Component.literal(npc.getNpcName()
+                + " 互動 交易=" + npc.canTrade() + "（表" + npc.tradeCount() + "筆）"
+                + " 僱傭=" + npc.canHire() + " 任務=" + npc.hasQuests()
+                + " 復活=" + npc.canRevive()
+                + " 血量=" + npc.getHealth() + "/" + npc.getMaxHealth()
+                + "（基礎上限" + npc.getBaseMaxHealth() + "）"), false);
+        return 1;
+    }
+
+    /** 1.15 血量上限：/mynpc setmaxhealth "<名>" <1~200>（Server 夾限，改上限不回滿）。 */
+    private static int setMaxHealthNpc(net.minecraft.commands.CommandSourceStack source, String name, int value) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        npc.setBaseMaxHealth(value);
+        source.sendSuccess(() -> Component.literal(npc.getNpcName()
+                + " 血量=" + npc.getHealth() + "/" + npc.getMaxHealth()
+                + "（基礎上限" + npc.getBaseMaxHealth() + "，成長加成另外疊）"), false);
+        return 1;
+    }
+
     private static int infoNpc(net.minecraft.commands.CommandSourceStack source, String name) {
         CustomNpc npc = findNpcByName(source.getLevel(), name);
         if (npc == null) {
@@ -900,7 +956,10 @@ public final class ModCommands {
                         + " 行為模塊=" + npc.behaviorModulesCsv()
                         + " 成長等級=" + npc.getGrowthLevel() + " 經驗=" + npc.getGrowthXp()
                         + " 裝備=" + npc.equipmentSummary()
-                        + " 粒子技能=" + npc.getParticleSkills().size() + " 條"), false);
+                        + " 粒子技能=" + npc.getParticleSkills().size() + " 條"
+                        + " 互動[交易=" + npc.canTrade() + " 僱傭=" + npc.canHire()
+                        + " 任務=" + npc.hasQuests() + " 復活=" + npc.canRevive() + "]"
+                        + " 血量=" + npc.getHealth() + "/" + npc.getMaxHealth()), false);
         return 1;
     }
 

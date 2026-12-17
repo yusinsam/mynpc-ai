@@ -68,6 +68,7 @@ public class CreateNpcScreen extends Screen {
     private boolean behaviorPage = false;
     private boolean schedulePage = false;
     private boolean tradePage = false;
+    private boolean interactionPage = false; // 1.15 身分互動多選＋血量
     private int initialProfessionIdx = -1; // 編輯時職業沒換就保留原作息/交易
     private String schedulePreset = "profession"; // profession/early/nightowl/guard/custom
     private int workStartHour = 6, workEndHour = 18, sleepStartHour = 22;
@@ -84,6 +85,10 @@ public class CreateNpcScreen extends Screen {
     private final Set<String> selectedModules = new LinkedHashSet<>(); // 行為模塊多選
     private boolean modulesTouched = false; // 沒碰過模塊就不送欄位（自動推導預設）
     private String selectedBehavior = ""; // ""=依職業預設
+    // 1.15 互動多選：沒碰過依職業預設顯示，第一次點以預設為底再開關
+    private boolean interactionsTouched = false;
+    private boolean selTrade, selHire, selQuest, selRevive;
+    private int maxHealth = 20;
     private String statusLine = "";
     private boolean aiWaiting = false;
     private int aiWaitTicks = 0;
@@ -153,6 +158,15 @@ public class CreateNpcScreen extends Screen {
                 selectedBehavior = o.get("behavior").getAsString();
             }
             if (o.has("patience")) patience = Math.max(20, Math.min(100, o.get("patience").getAsInt()));
+            if (o.has("interactions") && o.get("interactions").isJsonObject()) {
+                var in = o.getAsJsonObject("interactions");
+                selTrade = in.has("trade") && in.get("trade").getAsBoolean();
+                selHire = in.has("hire") && in.get("hire").getAsBoolean();
+                selQuest = in.has("quest") && in.get("quest").getAsBoolean();
+                selRevive = in.has("revive") && in.get("revive").getAsBoolean();
+                interactionsTouched = true;
+            }
+            if (o.has("maxHealth")) maxHealth = Math.max(1, Math.min(200, o.get("maxHealth").getAsInt()));
             if (o.has("secretTopic")) secretTopic = o.get("secretTopic").getAsString();
             if (o.has("secretEvade")) secretEvade = o.get("secretEvade").getAsString();
             String faction = o.has("factionId") ? o.get("factionId").getAsString() : "none";
@@ -216,9 +230,10 @@ public class CreateNpcScreen extends Screen {
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
         if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品3列+2滑桿+返回
+        if (interactionPage) return 11 + 2 * (h + g) - g + g + 11 + (h + g) - g + g + h + g + h; // 互動2列+血量預設1列+滑桿+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
-        // 基本頁：3 標籤＋8 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/進階），舊公式少算 11+h 造成重疊
-        return 33 + 8 * h + 7 * g;
+        // 基本頁：3 標籤＋9 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/互動血量/進階）
+        return 33 + 9 * h + 8 * g;
     }
 
     private void computeLayout() {
@@ -247,6 +262,7 @@ public class CreateNpcScreen extends Screen {
     private String pageKey() {
         return skinPage ? "skin" : professionPage ? "prof" : factionPage ? "faction"
                 : behaviorPage ? "behavior" : schedulePage ? "schedule" : tradePage ? "trade"
+                : interactionPage ? "interaction"
                 : advancedPage ? "advanced" : "basic";
     }
 
@@ -283,6 +299,7 @@ public class CreateNpcScreen extends Screen {
         else if (behaviorPage) initBehavior();
         else if (schedulePage) initSchedule();
         else if (tradePage) initTrade();
+        else if (interactionPage) initInteraction();
         else if (!advancedPage) initBasic();
         else initAdvanced();
         for (var child : children()) {
@@ -361,6 +378,10 @@ public class CreateNpcScreen extends Screen {
         addRenderableWidget(Button.builder(tradeLabel(), b -> {
                     saveBoxes(); tradePage = true; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
+        y += h + g;
+        addRenderableWidget(Button.builder(interactionLabel(), b -> {
+                    saveBoxes(); interactionPage = true; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
         y += h + g;
         addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
@@ -522,6 +543,99 @@ public class CreateNpcScreen extends Screen {
         return Component.literal("交易：" + shown + " ▼");
     }
 
+    /** 互動預設（依職業）：與 Server 職業套餐一致，沒碰過選單就照這個。 */
+    private boolean[] interactionDefaults() {
+        String prof = PROFESSIONS[professionIdx][0];
+        boolean trade = switch (prof) {
+            case "villager", "merchant", "blacksmith", "herbalist", "fortuneteller" -> true;
+            default -> false;
+        };
+        boolean hire = switch (prof) {
+            case "mercenary", "guard", "herbalist" -> true;
+            default -> false;
+        };
+        return new boolean[]{trade, hire, false, "priest".equals(prof)};
+    }
+    private boolean[] effectiveInteractions() {
+        return interactionsTouched
+                ? new boolean[]{selTrade, selHire, selQuest, selRevive}
+                : interactionDefaults();
+    }
+    private Component interactionLabel() {
+        boolean[] e = effectiveInteractions();
+        java.util.List<String> on = new ArrayList<>();
+        if (e[0]) on.add("交易");
+        if (e[1]) on.add("僱傭");
+        if (e[2]) on.add("任務");
+        if (e[3]) on.add("復活");
+        return Component.literal("互動（可多選）：" + (on.isEmpty() ? "只有聊天" : String.join("＋", on))
+                + "｜血量 " + maxHealth + " ▼");
+    }
+
+    /**
+     * 1.15 互動頁：交易/僱傭/任務/復活四個開關可同時開（身分自己配，不綁職業），
+     * 下面血量預設鈕＋滑桿（1~200，Server 再夾限；改上限不回滿）。
+     */
+    private void initInteraction() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = interactionsTouched ? "玩家能怎麼跟他互動（可多選，同時開）"
+                : "玩家能怎麼跟他互動（✔＝依職業預設，點一下改自己選）";
+        label1Y = y; y += 11;
+        String[][] opts = {{"🛒 交易（賣東西）", "開了沒交易表會先給食物攤，賣什麼去交易頁改"},
+                {"⚔ 僱傭（付綠寶石跟隨護衛）", "開了沒價格會先定 5 綠寶石/30 分鐘"},
+                {"📋 任務（接委託交付）", "開了沒任務池會先給一個通用委託"},
+                {"🕯 復活別人（牧師能力）", "誰都能開，不必是牧師職業"}};
+        boolean[] eff = effectiveInteractions();
+        int colW = (w - 6) / 2;
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            addRenderableWidget(Button.builder(Component.literal(
+                            (eff[idx] ? "✔ " : "") + opts[idx][0]), b -> {
+                        if (!interactionsTouched) {
+                            boolean[] d = interactionDefaults();
+                            selTrade = d[0]; selHire = d[1]; selQuest = d[2]; selRevive = d[3];
+                            interactionsTouched = true;
+                        }
+                        switch (idx) {
+                            case 0 -> selTrade = !selTrade;
+                            case 1 -> selHire = !selHire;
+                            case 2 -> selQuest = !selQuest;
+                            default -> selRevive = !selRevive;
+                        }
+                        statusLine = opts[idx][1] + "。";
+                        rebuildWidgets();
+                    }).bounds(x + (i % 2) * (colW + 6), y + (i / 2) * (h + g), colW, h).build());
+        }
+        y += 2 * (h + g) - g + g;
+        label2 = "血量上限（20＝10 顆心；改上限不會回滿，成長另外加）"; label2Y = y; y += 11;
+        int[] presets = {10, 20, 40, 80};
+        int presetW = (w - 18) / 4;
+        for (int i = 0; i < presets.length; i++) {
+            int v = presets[i];
+            addRenderableWidget(Button.builder(Component.literal(
+                            (maxHealth == v ? "✔ " : "") + v), b -> {
+                        maxHealth = v;
+                        statusLine = "血量上限 " + v + "（" + (v / 2) + " 顆心）。";
+                        rebuildWidgets();
+                    }).bounds(x + i * (presetW + 6), y, presetW, h).build());
+        }
+        y += h + g;
+        addRenderableWidget(new AbstractSliderButton(x, y, w, h,
+                Component.literal("血量：" + maxHealth + "（拖動調整 1~200）"), (maxHealth - 1) / 199.0) {
+            @Override protected void updateMessage() {
+                setMessage(Component.literal("血量：" + (1 + Math.round(this.value * 199)) + "（拖動調整 1~200）"));
+            }
+            @Override protected void applyValue() {
+                maxHealth = 1 + (int) Math.round(this.value * 199);
+            }
+        });
+        y += h + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+                    interactionPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
     /** 作息頁：預設選單＋三個小時滑桿自訂（上班/下班/睡覺）。 */
     private void initSchedule() {
         int x = layX, w = layContentW, h = layH, g = layGap;
@@ -571,7 +685,7 @@ public class CreateNpcScreen extends Screen {
     private void initTrade() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "交易（賣什麼、幾顆綠寶石；牧師永遠不賣）"; label1Y = y; label2 = ""; y += 11;
+        label1 = "交易（賣什麼、幾顆綠寶石；要不要賣在互動頁開關）"; label1Y = y; label2 = ""; y += 11;
         String[][] presets = {{"profession","依職業"},{"none","不賣東西"},{"food","食物攤"},
                 {"grocery","雜貨"},{"smith","鐵匠"},{"custom","自訂物品"}};
         int colW = (w - 12) / 3;
@@ -877,6 +991,15 @@ public class CreateNpcScreen extends Screen {
             tr.add("custom", custom);
             o.add("trades", tr);
         }
+        // 1.15 互動多選＋血量永遠送目前有效值（沒碰過=職業預設，Server 照單套）
+        boolean[] eff = effectiveInteractions();
+        JsonObject inter = new JsonObject();
+        inter.addProperty("trade", eff[0]);
+        inter.addProperty("hire", eff[1]);
+        inter.addProperty("quest", eff[2]);
+        inter.addProperty("revive", eff[3]);
+        o.add("interactions", inter);
+        o.addProperty("maxHealth", maxHealth);
         return o.toString();
     }
 
@@ -891,7 +1014,7 @@ public class CreateNpcScreen extends Screen {
             statusLine = "名字不能空，先幫他取個名字。";
             advancedPage = false; professionPage = false;
             skinPage = false; factionPage = false; factionCustomEditing = false; behaviorPage = false;
-            schedulePage = false; tradePage = false;
+            schedulePage = false; tradePage = false; interactionPage = false;
             rebuildWidgets();
             return;
         }
@@ -932,7 +1055,7 @@ public class CreateNpcScreen extends Screen {
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
                 : factionPage ? "選勢力" : behaviorPage ? "行為模塊"
-                : schedulePage ? "作息" : tradePage ? "交易" : title.getString(), cx, layTitleY, 0xFFFFFF);
+                : schedulePage ? "作息" : tradePage ? "交易" : interactionPage ? "互動與血量" : title.getString(), cx, layTitleY, 0xFFFFFF);
         if (!label1.isBlank() && label1Y - scrollOffset >= layContentY - 2
                 && label1Y - scrollOffset + 9 <= layViewportBottom + 2)
             g.drawString(font, font.plainSubstrByWidth(label1, layContentW),

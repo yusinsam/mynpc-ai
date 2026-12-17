@@ -155,6 +155,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private final java.util.Map<String, Integer> dailyCounters = new java.util.LinkedHashMap<>();
     private boolean canTrade = false;
     private boolean canHire = false;
+    // 1.15 身分互動多選：交易/僱傭/任務/復活可同時開（GUI 明確選過才算 customized，
+    // 舊存檔牧師殘留交易表仍被 isPriest 防線擋下，不會因多選功能復活賣麵包 bug）
+    private boolean canQuest = false;
+    private boolean interactionsCustomized = false;
+    /** 1.15 基礎血量上限（不含成長加成）；舊存檔缺欄位=20。 */
+    private int baseMaxHealth = 20;
     // ---- 1.7 勢力＋牧師復活 ----
     private String factionId = "none";
     private boolean canRevive = false;
@@ -524,7 +530,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void applyGrowthAttributes() {
         int level = getGrowthLevel();
         var hp = this.getAttribute(Attributes.MAX_HEALTH);
-        if (hp != null) hp.setBaseValue(20.0D + Growth.maxHealthBonus(level));
+        if (hp != null) hp.setBaseValue(baseMaxHealth + Growth.maxHealthBonus(level));
         var dmg = this.getAttribute(Attributes.ATTACK_DAMAGE);
         if (dmg != null) dmg.setBaseValue((Traits.has(traits, "veteran") ? 7.0D : 4.0D) + Growth.attackBonus(level));
         if (this.getHealth() > this.getMaxHealth()) this.setHealth(this.getMaxHealth());
@@ -910,6 +916,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         secrets = e.secrets();
         canTrade = e.canTrade();
         canHire = e.canHire();
+        canQuest = !e.quests().isEmpty();
         canRevive = e.canRevive();
         reviveCostTier = e.reviveCostTier();
         permanentDeath = e.permanentDeath();
@@ -938,7 +945,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         boolean hire = prof.canHire() != null ? prof.canHire() && prof.hire() != null
                 : prof.hire() != null && !priest;
         boolean revive = prof.canRevive() != null ? prof.canRevive() : priest;
-        if (revive && priest) { trade = false; hire = false; }
+        if (revive && priest && !interactionsCustomized) { trade = false; hire = false; }
         applyEconomyPreset(new EconomyPreset(
                 trade ? prof.trades() : java.util.List.of(), prof.quests(), keepSecrets,
                 trade, hire, null, 0,
@@ -1011,7 +1018,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 牧師不交易（復活走復活選單，不走交易介面）；舊存檔殘留 trades 也擋。 */
     public boolean isPriest() { return canRevive || "priest".equals(professionId) || "priest_anser".equals(templateId) || (data != null && data.profession != null && data.profession.contains("牧師")); }
-    public boolean hasTrades() { return canTrade && !isPriest() && !tradeStates.isEmpty(); }
+    public boolean hasTrades() { return canTrade() && !tradeStates.isEmpty(); }
 
     /**
      * 打烊判定（1.8.1）：依作息表原始時段，不看「被吵醒」與跟隨例外——
@@ -1038,7 +1045,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 ? "睡覺中，打烊了。" + when
                 : "打烊了（休息時間）。" + when;
     }
-    public boolean canTrade() { return canTrade && !isPriest(); }
+    /** 交易開關：GUI 明確多選過以選單為準（可與復活同時開）；沒選過沿用舊防線，牧師不交易。 */
+    public boolean canTrade() { return canTrade && (interactionsCustomized || !isPriest()); }
     public int tradeCount() { return tradeStates.size(); }
     public int getTemperament() { return temperament; }
     public void setTemperament(int v) { temperament = Math.max(0, Math.min(4, v)); }
@@ -1055,10 +1063,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
 
-    /** 1.12 交易表自訂：牧師強制清表永不賣；空表=不賣東西。存既有 Trades NBT。 */
+    /** 1.12 交易表自訂；空表=不賣東西。舊防線：沒在互動選單明確開交易的牧師清表永不賣麵包；
+     *  1.15 明確多選交易＋復活者照選單賣。存既有 Trades NBT。 */
     public void setCustomTrades(java.util.List<EconomyPreset.TradeDef> defs) {
         tradeStates.clear();
-        if (!isPriest() && defs != null) {
+        if ((interactionsCustomized || !isPriest()) && defs != null) {
             // 1.13 防呆：綠寶石換綠寶石（套利）丟棄；同物品只留最便宜一筆
             java.util.Map<String, EconomyPreset.TradeDef> best = new java.util.LinkedHashMap<>();
             for (EconomyPreset.TradeDef d0 : defs) {
@@ -1071,7 +1080,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             best.values().stream().limit(16)
                     .forEach(d -> tradeStates.add(new TradeState(d, 0)));
         }
-        canTrade = !tradeStates.isEmpty() && !isPriest();
+        canTrade = !tradeStates.isEmpty() && (interactionsCustomized || !isPriest());
         currentOffers = null;
         offerStates.clear();
         if (!this.level().isClientSide) {
@@ -1087,7 +1096,62 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean canHire() { return canHire; }
     public String getFactionId() { return factionId; }
     public void setFactionId(String id) { factionId = com.example.mynpc.core.Factions.sanitize(id); }
-    public boolean canRevive() { return isPriest(); }
+    /** 復活開關：明確多選過以選單為準（牧師也可關）；沒選過沿用舊推導（牧師=可復活）。 */
+    public boolean canRevive() { return interactionsCustomized ? canRevive : isPriest(); }
+    public boolean canQuest() { return canQuest; }
+    public boolean interactionsCustomized() { return interactionsCustomized; }
+    public int getBaseMaxHealth() { return baseMaxHealth; }
+
+    /**
+     * 1.15 身分互動多選（Server 權威，GUI 選單送來已在 AdvancedOptions 驗證）：
+     * 交易/僱傭/任務/復活四個開關互相獨立、可同時開。開了但沒資料就補預設，
+     * 不讓玩家勾了卻沒反應；關掉只關開關，資料保留（再開還在）。
+     */
+    public void applyInteractions(boolean trade, boolean hire, boolean quest, boolean revive) {
+        interactionsCustomized = true;
+        canTrade = trade;
+        if (trade && tradeStates.isEmpty()) {
+            setCustomTrades(com.example.mynpc.platform.spawn.AdvancedOptions.tradePreset("food"));
+            canTrade = true; // setCustomTrades 依表重算，明確開交易就維持開
+        }
+        canHire = hire;
+        if (hire && (hireDef == null || !hireDef.valid())) {
+            hireDef = new EconomyPreset.HireDef(
+                    new EconomyPreset.ItemDef("minecraft:emerald", 5),
+                    30, true, 3, true, 3, true, -100, 20).clamped();
+        }
+        canQuest = quest;
+        if (quest && questPool.isEmpty()) {
+            questPool = java.util.List.of(new EconomyPreset.QuestDef(
+                    "custom_help", new EconomyPreset.ItemDef("minecraft:wheat", 8),
+                    new EconomyPreset.ItemDef("minecraft:emerald", 1), 3, 3,
+                    "幫個忙（帶來小麥）").clamped());
+        }
+        canRevive = revive;
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] interactions set npc={} trade={} hire={} quest={} revive={} trades={} quests={}",
+                    data.name, canTrade(), canHire, hasQuests(), canRevive(),
+                    tradeStates.size(), questPool.size());
+        }
+    }
+
+    /**
+     * 1.15 血量上限調整（Server 夾限 1~200，成長加成另外疊）。
+     * 調高只補差額（缺的血量不變，不能改上限刷回血）；調低把當前血量壓到新上限。
+     */
+    public void setBaseMaxHealth(int value) {
+        int clamped = Math.max(1, Math.min(200, value));
+        float oldMax = this.getMaxHealth();
+        float missing = Math.max(0.0F, oldMax - this.getHealth());
+        baseMaxHealth = clamped;
+        applyGrowthAttributes();
+        float newMax = this.getMaxHealth();
+        this.setHealth(Math.max(1.0F, Math.min(newMax, newMax - missing)));
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] base max health set npc={} base={} max={} health={}",
+                    data.name, baseMaxHealth, newMax, this.getHealth());
+        }
+    }
     public void setCanRevive(boolean v) { canRevive = v; }
     public int getReviveCostTier() { return reviveCostTier; }
     public void setReviveCostTier(int t) { reviveCostTier = Math.max(1, Math.min(3, t)); }
@@ -1158,7 +1222,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         secrets = java.util.List.copyOf(out);
     }
     public String getSecretTopic() { return secrets.isEmpty() ? "" : secrets.get(0).topic(); }
-    public boolean hasQuests() { return !questPool.isEmpty(); }
+    public boolean hasQuests() { return canQuest && !questPool.isEmpty(); }
     public java.util.List<EconomyPreset.SecretDef> getSecrets() { return secrets; }
 
     private long gameDay() {
@@ -1293,8 +1357,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 拒絕條件全在 Server：沒交易清單、好感 ≤-50、睡覺中、別人正在交易。
      */
     public String openTrade(ServerPlayer player) {
-        if (isPriest()) return "我是牧師，不賣東西。要請人回來，按「復活別人」。";
-        if (!canTrade) return "我不賣東西。";
+        if (!canTrade()) return canRevive()
+                ? "我不賣東西。要請人回來，按「復活別人」。" : "我不賣東西。";
         if (tradeStates.isEmpty()) return "我這裡不賣東西。";
         String closed = tradeClosedReason();
         if (!closed.isBlank()) {
@@ -1333,8 +1397,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 交易表文字版（主控台/指令驗證用）：含好感 -50/0/50 三種價格證明折扣計算。 */
     public String tradeInfo() {
-        if (isPriest()) return data.name + " 是牧師，不交易（復活走復活選單）";
-        if (!canTrade) return data.name + " canTrade=false，不交易（資料開關，非寫死）";
+        if (!canTrade()) return data.name + " canTrade=false，不交易（互動開關沒開）";
         if (tradeStates.isEmpty()) return data.name + " 沒有交易清單（模板沒寫 trades）";
         maybeRestock();
         String closed = tradeClosedReason();
@@ -1373,7 +1436,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override
     public void notifyTrade(MerchantOffer offer) {
         // 審查第 4 項競態：死亡/打烊/好感拒絕時成交不給好感與 bonus
-        if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade || isPriest()
+        if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade()
                 || (tradingPlayer != null && Economy.refusesTrade(getAffinity(tradingPlayer.getUUID())))) {
             offer.increaseUses();
             TradeState blocked = offerStates.get(offer);
@@ -2350,7 +2413,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             boolean menuGone = serverLevel.getGameTime() - tradeOpenedTick > 20
                     && tradingPlayer instanceof ServerPlayer sp2
                     && !(sp2.containerMenu instanceof net.minecraft.world.inventory.MerchantMenu);
-            if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade || isPriest()
+            if (!this.isAlive() || !tradeClosedReason().isBlank() || !canTrade()
                     || Economy.refusesTrade(getAffinity(tradingPlayer.getUUID()))
                     || tradingPlayer.isRemoved() || this.distanceToSqr(tradingPlayer) > 144.0D || menuGone) {
                 if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
@@ -2940,6 +3003,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tag.put("DailyCounters", dailyTag);
         tag.putBoolean("CanTrade", canTrade);
         tag.putBoolean("CanHire", canHire);
+        tag.putBoolean("CanQuest", canQuest);
+        tag.putBoolean("InteractionsCustomized", interactionsCustomized);
+        tag.putInt("BaseMaxHealth", baseMaxHealth);
         tag.putString("FactionId", factionId);
         tag.putBoolean("CanRevive", canRevive);
         tag.putInt("ReviveCostTier", reviveCostTier);
@@ -3069,6 +3135,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         weaknessWater = Math.max(0, Math.min(4, tag.getInt("WeaknessWater")));
         // 舊存檔凱沒有 WeaknessWater 欄位（normalize 補 0 前先看原始標記）：
         // 若成長還沒克服過且水弱點為 0，視為舊檔補回招牌怕水 3 級。
+        baseMaxHealth = tag.contains("BaseMaxHealth")
+                ? Math.max(1, Math.min(200, tag.getInt("BaseMaxHealth"))) : 20;
         growthXp = Growth.clampXp(tag.getInt("GrowthXp"));
         growthWeaknessReductions = Math.max(0, Math.min(2, tag.getInt("GrowthWeaknessReductions")));
         if (("mercenary_kai".equals(tag.getString("TemplateId")) || "mercenary_kai".equals(id))
@@ -3174,6 +3242,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         canTrade = tag.contains("CanTrade") ? tag.getBoolean("CanTrade") : !tradeStates.isEmpty();
         canHire = tag.getBoolean("CanHire");
+        canQuest = tag.contains("CanQuest") ? tag.getBoolean("CanQuest") : !questPool.isEmpty();
+        interactionsCustomized = tag.getBoolean("InteractionsCustomized");
         factionId = com.example.mynpc.core.Factions.sanitize(tag.getString("FactionId"));
         canRevive = tag.getBoolean("CanRevive");
         reviveCostTier = tag.contains("ReviveCostTier") ? Math.max(1, Math.min(3, tag.getInt("ReviveCostTier"))) : 1;

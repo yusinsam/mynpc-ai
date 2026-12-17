@@ -28,14 +28,16 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                               String secretTopic, String secretEvade, String factionId,
                               String weaknesses, String behavior, String behaviorModules,
                               Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades,
-                              String skinModel) {
+                              String skinModel, Interactions interactions, Integer maxHealth) {
+    /** 1.15 身分互動多選：四開關獨立可同時開；null=封包沒帶（依職業預設不覆寫）。 */
+    public record Interactions(boolean trade, boolean hire, boolean quest, boolean revive) {}
     // schedule/trades=null 表示封包沒帶（依職業預設不覆寫）；trades 空清單=明確不賣
 
     /** weaknesses=null 表示封包沒帶欄位（舊 GUI）：不覆寫既有弱點，凱怕水保底不壞。 */
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null);
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null);
 
     public static AdvancedOptions parse(String json) {
         if (json == null || json.isBlank()) return DEFAULT;
@@ -63,7 +65,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                     ? com.example.mynpc.core.SkinModel.sanitize(str(o, "skinModel")).id() : null;
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
                     parseWeaknesses(o), parseBehavior(o), parseModules(o),
-                    parseSchedule(o), parseTrades(o), skinModel);
+                    parseSchedule(o), parseTrades(o), skinModel,
+                    parseInteractions(o), parseMaxHealth(o));
         } catch (Exception e) {
             return DEFAULT;
         }
@@ -241,6 +244,23 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         return parseCustomTradesCsv(str(t, "customCsv"));
     }
 
+    /** 互動多選解析：只認布林欄位，缺欄位當關；整個 interactions 缺席回 null 不覆寫。 */
+    private static Interactions parseInteractions(JsonObject o) {
+        if (!o.has("interactions") || !o.get("interactions").isJsonObject()) return null;
+        JsonObject i = o.getAsJsonObject("interactions");
+        return new Interactions(boolOr(i, "trade"), boolOr(i, "hire"),
+                boolOr(i, "quest"), boolOr(i, "revive"));
+    }
+    private static boolean boolOr(JsonObject o, String k) {
+        try { return o.has(k) && o.get(k).getAsBoolean(); } catch (Exception e) { return false; }
+    }
+    /** 血量上限：Server 夾限 1~200，不信任 Client；缺席回 null 不覆寫（舊 NPC 維持原值）。 */
+    private static Integer parseMaxHealth(JsonObject o) {
+        if (!o.has("maxHealth")) return null;
+        try { return Math.max(1, Math.min(200, o.get("maxHealth").getAsInt())); }
+        catch (Exception e) { return null; }
+    }
+
     private static String str(JsonObject o, String key) {
         try { return o.has(key) ? o.get(key).getAsString().strip() : ""; }
         catch (Exception e) { return ""; }
@@ -282,15 +302,23 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         if (skinModel != null) npc.setSkinModel(skinModel);
         if (schedule != null) npc.setSchedule(schedule);
         if (trades != null) npc.setCustomTrades(trades);
-        if ("priest".equals(professionId)) {
-            // 防線三：就算職業模板全掛，牧師也清交易表、開復活，永不賣麵包。
+        if ("priest".equals(professionId) && interactions == null) {
+            // 防線三：沒在互動選單明確選過時，牧師清交易表、開復活，永不賣麵包。
+            // 明確多選交易＋復活者走下面 applyInteractions，照玩家選的。
             npc.setCanRevive(true);
             if (prof == null) npc.applyPriestFallback();
         }
+        // 1.15 身分互動多選＋血量最後套（玩家選的贏過職業套餐與牧師防線）
+        if (interactions != null) {
+            npc.applyInteractions(interactions.trade(), interactions.hire(),
+                    interactions.quest(), interactions.revive());
+        }
+        if (maxHealth != null) npc.setBaseMaxHealth(maxHealth);
         // 診斷 log：GUI 創建/編輯套職業的實際結果（牧師賣麵包排錯用，一行看穿）
-        LOGGER.info("[MyNPC] advanced applied npc={} professionId={} profession={} trades={} canTrade={} canRevive={}",
+        LOGGER.info("[MyNPC] advanced applied npc={} professionId={} profession={} trades={} canTrade={} canHire={} canQuest={} canRevive={} baseMaxHealth={} health={}/{}",
                 npc.getNpcName(), professionId, npc.getData().profession,
-                npc.tradeCount(), npc.canTrade(), npc.canRevive());
+                npc.tradeCount(), npc.canTrade(), npc.canHire(), npc.hasQuests(), npc.canRevive(),
+                npc.getBaseMaxHealth(), npc.getHealth(), npc.getMaxHealth());
     }
 
     /** 編輯畫面預填 JSON。 */
@@ -330,6 +358,14 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         }
         tradesObj.add("custom", custom);
         o.add("trades", tradesObj);
+        // 1.15 編輯預填：目前互動開關（有效值）與血量上限
+        JsonObject inter = new JsonObject();
+        inter.addProperty("trade", npc.canTrade());
+        inter.addProperty("hire", npc.canHire());
+        inter.addProperty("quest", npc.hasQuests());
+        inter.addProperty("revive", npc.canRevive());
+        o.add("interactions", inter);
+        o.addProperty("maxHealth", npc.getBaseMaxHealth());
         return o.toString();
     }
 }

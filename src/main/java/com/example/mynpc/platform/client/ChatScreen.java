@@ -41,8 +41,8 @@ public class ChatScreen extends Screen {
         super(Component.literal(npcName));
         this.npcUuid = npcUuid;
         this.npcName = npcName;
-        // 牧師（canRevive）不交易：就算 Server 資料殘留 canTrade，Client 也不顯示交易鈕
-        this.canTrade = canTrade && !canRevive;
+        // 1.15 互動多選：交易與復活可同時開，Server 傳什麼就顯示什麼（舊牧師殘留由 Server 防線擋）
+        this.canTrade = canTrade;
         this.canHire = canHire;
         this.canRevive = canRevive;
         this.hirePrice = hirePrice;
