@@ -29,7 +29,7 @@ public final class ModNetworking {
                 ModNetworking::handleCreateNpc);
         registrar.playToClient(OpenCreateGuiPayload.TYPE, OpenCreateGuiPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(
-                        () -> ClientPayloadHandlers.openCreateGui(payload.canUseAi())));
+                        () -> ClientPayloadHandlers.openCreateGui(payload.canUseAi(), payload.professionsJson())));
         registrar.playToServer(EditNpcPayload.TYPE, EditNpcPayload.STREAM_CODEC,
                 ModNetworking::handleEditNpc);
         registrar.playToClient(OpenEditGuiPayload.TYPE, OpenEditGuiPayload.STREAM_CODEC,
@@ -99,7 +99,8 @@ public final class ModNetworking {
                     }
                     net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                             new OpenCreateGuiPayload(
-                                    com.example.mynpc.platform.chat.ChatService.canUseAiEnrich()));
+                                    com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(),
+                                    com.example.mynpc.platform.config.PresetStore.professionListJson()));
                 }
                 case "god" -> {
                     if (!player.hasPermissions(2)) {

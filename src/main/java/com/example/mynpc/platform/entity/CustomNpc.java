@@ -205,6 +205,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private boolean routePingPong = false;
     private long routeDwellUntilTick = -1;
     private long routePauseUntilTick = -1;
+    private BlockPos routeNavTarget = null; // 1.16.3 已下令的目標，避免每0.5秒重算路徑抖動
     private int routeFailStreak = 0;
     // 1.16 商店/攤位指定：工作時間回攤位站好（存 NBT）
     private BlockPos stallPos;
@@ -298,7 +299,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         routeIndex = Math.min(routeIndex, Math.max(0, routePoints.size() - 1));
         return "";
     }
-    public void clearRoute() { routePoints.clear(); routeIndex = 0; routeDirection = 1; routeDwellUntilTick = -1; }
+    public void clearRoute() { routePoints.clear(); routeIndex = 0; routeDirection = 1; routeDwellUntilTick = -1; routeNavTarget = null; }
     public void setRoutePingPong(boolean pingPong) { routePingPong = pingPong; routeDirection = 1; }
     public String routeInfo() {
         if (routePoints.isEmpty()) return "路線=無（用 /mynpc route \"<名>\" add 站在定點加點）";
@@ -339,12 +340,21 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         data.name, routeIndex + 1, routePoints.size(), target.toShortString());
             } else if (now >= routeDwellUntilTick) {
                 routeDwellUntilTick = -1;
+                routeNavTarget = null;
                 advanceRouteIndex();
             }
             return true;
         }
+        // 停留中被推離半徑不重置計時（1.16.3 米米重複行為）：計時到才前進
+        if (routeDwellUntilTick >= 0 && now < routeDwellUntilTick) {
+            this.getNavigation().stop();
+            return true;
+        }
         routeDwellUntilTick = -1;
-        this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
+        if (!target.equals(routeNavTarget) || this.getNavigation().isDone()) {
+            routeNavTarget = target.immutable();
+            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
+        }
         return true;
     }
     /** 卡死跳點：連續 3 點走不到就暫停 30 秒，不高速跳點洗版。 */
@@ -2483,7 +2493,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                             new com.example.mynpc.platform.network.OpenEditGuiPayload(
                                     this.getUUID().toString(), data.name, data.personaPrompt, data.skinId,
                                     com.example.mynpc.platform.spawn.AdvancedOptions.toJson(this),
-                                    com.example.mynpc.platform.chat.ChatService.canUseAiEnrich()));
+                                    com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(),
+                                    com.example.mynpc.platform.config.PresetStore.professionListJson()));
                 } else {
                     serverPlayer.sendSystemMessage(Component.literal(
                             "編輯 NPC 需要 OP 權限（單人模式請開作弊）"));
@@ -2805,9 +2816,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && b != Behavior.PATROL && stallBehavior(level)) {
                 return;
             }
-            // 1.16 路線：有指定路線就照路線走（巡邏行為或巡邏模塊，工作時間）
+            // 1.16.3 路線：有指定路線就照路線走，不綁巡邏行為（村民米米作息行為
+            // 以前被 strollNear 蓋掉：跑到第一點後亂走重複）。工作時間執行，
+            // 休息/睡覺交還作息；跟隨/僱傭/戰鬥/對話仍優先（外層已擋）。
+            if (routePoints.size() >= 2 && level.getGameTime() % 200 == 0) {
+                LOGGER.info("[MyNPC] route check npc={} phase={} behavior={} point={}/{} pos={}",
+                        data.name, currentPhase(), b, routeIndex + 1, routePoints.size(),
+                        this.blockPosition().toShortString());
+            }
             if (routePoints.size() >= 2 && currentPhase() == Depth.Phase.WORK
-                    && (b == Behavior.PATROL || hasModule("patrol_area"))
                     && routeBehavior(level)) {
                 return;
             }

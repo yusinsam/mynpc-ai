@@ -105,7 +105,7 @@ public final class ModCommands {
                                 "GUI 只能在遊戲裡開，主控台請用 /mynpc spawn"));
                         return 0;
                     }
-                    PacketDistributor.sendToPlayer(player, new OpenCreateGuiPayload(com.example.mynpc.platform.chat.ChatService.canUseAiEnrich()));
+                    PacketDistributor.sendToPlayer(player, new OpenCreateGuiPayload(com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(), com.example.mynpc.platform.config.PresetStore.professionListJson()));
                     return 1;
                 }))
                 .then(Commands.literal("spawn").requires(src -> src.hasPermission(2))

@@ -35,7 +35,7 @@ public class CreateNpcScreen extends Screen {
             "老錘風", "青囊風", "星婆風", "阿海風", "墨先生風", "小六風", "小爵爺風", "鍋爺風",
             "鐵皮風", "阿泉風", "老金風", "白鴿風", "黑牙風", "小波風", "安瑟風",
             "老霧風", "阿月風", "大川風", "小滿風", "鈴風", "紅梅風", "巴雪風", "冬青風", "鐵柱風", "阿風風"};
-    private static final String[][] PROFESSIONS = {
+    private static final String[][] BUILTIN_PROFESSIONS = {
             {"villager", "村民（作息生活）"}, {"merchant", "商人（開店交易）"},
             {"mercenary", "雇傭兵（可僱傭護衛）"}, {"guard", "守衛（巡邏打怪）"},
             {"wanderer", "旅人（到處遊走）"}, {"blacksmith", "鐵匠"}, {"herbalist", "藥師"},
@@ -50,6 +50,7 @@ public class CreateNpcScreen extends Screen {
     private String persona;
     private int skinId;
     private boolean slimSkin = false; // 1.13a classic/slim
+    private final List<String[]> professions = new ArrayList<>();
     private int professionIdx = 0;
     private int factionIdx = 0;
     private boolean customFaction = false;   // 目前選的是自訂勢力（非既有 7 個）
@@ -114,20 +115,39 @@ public class CreateNpcScreen extends Screen {
     private Button confirmButton;
     private Button aiButton;
 
-    public CreateNpcScreen(boolean canUseAi) {
-        this(null, "", "", 0, "", canUseAi);
+    public CreateNpcScreen(boolean canUseAi, String professionsJson) {
+        this(null, "", "", 0, "", canUseAi, professionsJson);
     }
 
     public CreateNpcScreen(String editUuid, String name, String persona, int skinId,
-                           String extraJson, boolean canUseAi) {
+                           String extraJson, boolean canUseAi, String professionsJson) {
         super(Component.literal(editUuid == null ? "創建 NPC" : "編輯 NPC"));
         this.editUuid = editUuid;
         this.canUseAi = canUseAi;
         this.name = name == null ? "" : name;
         this.persona = persona == null ? "" : persona;
         this.skinId = Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, skinId));
+        loadProfessions(professionsJson);
         parseExtra(extraJson);
         initialProfessionIdx = professionIdx;
+    }
+
+    /** 1.16.3：職業清單由 Server 送來（含自訂職業，如魔法師）；解析失敗退回內建 9 種。 */
+    private void loadProfessions(String json) {
+        professions.clear();
+        try {
+            if (json != null && !json.isBlank()) {
+                for (var el : JsonParser.parseString(json).getAsJsonArray()) {
+                    var o = el.getAsJsonObject();
+                    String id = o.get("id").getAsString();
+                    String nm = o.has("name") ? o.get("name").getAsString() : id;
+                    if (!id.isBlank()) professions.add(new String[]{id, nm});
+                }
+            }
+        } catch (Exception ignored) { professions.clear(); }
+        if (professions.isEmpty()) {
+            for (String[] b : BUILTIN_PROFESSIONS) professions.add(new String[]{b[0], b[1]});
+        }
     }
 
     private void parseExtra(String json) {
@@ -135,8 +155,13 @@ public class CreateNpcScreen extends Screen {
         try {
             JsonObject o = JsonParser.parseString(json).getAsJsonObject();
             String prof = o.has("professionId") ? o.get("professionId").getAsString() : "";
-            for (int i = 0; i < PROFESSIONS.length; i++) {
-                if (PROFESSIONS[i][0].equals(prof)) professionIdx = i;
+            boolean foundProf = false;
+            for (int i = 0; i < professions.size(); i++) {
+                if (professions.get(i)[0].equals(prof)) { professionIdx = i; foundProf = true; }
+            }
+            if (!foundProf && !prof.isBlank()) {
+                professions.add(new String[]{prof, prof + "（自訂）"});
+                professionIdx = professions.size() - 1;
             }
             if (o.has("traits") && o.get("traits").isJsonArray()) {
                 for (var el : o.getAsJsonArray("traits")) {
@@ -224,7 +249,7 @@ public class CreateNpcScreen extends Screen {
 
     private int contentHeight() {
         int h = layH, g = layGap;
-        if (professionPage) return 11 + 3 * (h + g) - g + g + h;
+        if (professionPage) { int rows = Math.max(1, (professions.size() + 2) / 3); return 11 + rows * (h + g) - g + g + h; }
         if (skinPage) return 11 + 8 * (h + g) - g + g + h + g + h; // 31 skin 8 列+模型切換+返回
         if (factionPage) return 11 + 4 * (h + g) - g + g
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
@@ -394,21 +419,21 @@ public class CreateNpcScreen extends Screen {
     private void initProfession() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "選職業（點一個就好）"; label1Y = y; label2 = ""; y += 11;
+        label1 = "選職業（點一個就好，共 " + professions.size() + " 種，含自訂）"; label1Y = y; label2 = ""; y += 11;
         int colW = (w - 12) / 3;
-        for (int i = 0; i < PROFESSIONS.length; i++) {
+        for (int i = 0; i < professions.size(); i++) {
             final int idx = i;
             int bx = x + (i % 3) * (colW + 6);
             int by = y + (i / 3) * (h + g);
             addRenderableWidget(Button.builder(Component.literal(
-                            (idx == professionIdx ? "✔ " : "") + PROFESSIONS[idx][1]), b -> {
+                            (idx == professionIdx ? "✔ " : "") + professions.get(idx)[1]), b -> {
                         professionIdx = idx;
                         professionPage = false;
-                        statusLine = "職業選好了：" + PROFESSIONS[idx][1] + "。";
+                        statusLine = "職業選好了：" + professions.get(idx)[1] + "。";
                         rebuildWidgets();
                     }).bounds(bx, by, colW, h).build());
         }
-        y += 3 * (h + g) - g + g;
+        y += Math.max(1, (professions.size() + 2) / 3) * (h + g) - g + g;
         addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改職業）"), b -> {
                     professionPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
@@ -506,7 +531,7 @@ public class CreateNpcScreen extends Screen {
 
     /** 自動推導預覽：與 Server 同規則（職業脾氣/特質/弱點等級2/守衛），只顯示不寫入。 */
     private Set<String> autoModules() {
-        String prof = PROFESSIONS[professionIdx][0];
+        String prof = professions.get(professionIdx)[0];
         int temperament = (prof.equals("blacksmith") || prof.equals("mercenary")) ? 3 : 1;
         return BehaviorModules.defaults(temperament, new ArrayList<>(selectedTraits),
                 prof.equals("guard") ? "守衛" : "",
@@ -546,7 +571,7 @@ public class CreateNpcScreen extends Screen {
 
     /** 互動預設（依職業）：與 Server 職業套餐一致，沒碰過選單就照這個。 */
     private boolean[] interactionDefaults() {
-        String prof = PROFESSIONS[professionIdx][0];
+        String prof = professions.get(professionIdx)[0];
         boolean trade = switch (prof) {
             case "villager", "merchant", "blacksmith", "herbalist", "fortuneteller" -> true;
             default -> false;
@@ -870,7 +895,7 @@ public class CreateNpcScreen extends Screen {
     }
 
     private Component professionLabel() {
-        return Component.literal("職業：" + PROFESSIONS[professionIdx][1] + " ▼");
+        return Component.literal("職業：" + professions.get(professionIdx)[1] + " ▼");
     }
 
     private Component factionLabel() {
@@ -902,7 +927,7 @@ public class CreateNpcScreen extends Screen {
         statusLine = "AI 正在幫你完善，幾秒就好…";
         JsonObject draft = new JsonObject();
         draft.addProperty("name", name);
-        draft.addProperty("profession", PROFESSIONS[professionIdx][1]);
+        draft.addProperty("profession", professions.get(professionIdx)[1]);
         draft.addProperty("persona", persona);
         draft.addProperty("secretTopic", secretTopic);
         PacketDistributor.sendToServer(
@@ -943,7 +968,7 @@ public class CreateNpcScreen extends Screen {
 
     private String extraJson() {
         JsonObject o = new JsonObject();
-        o.addProperty("professionId", PROFESSIONS[professionIdx][0]);
+        o.addProperty("professionId", professions.get(professionIdx)[0]);
         o.addProperty("skinModel", slimSkin ? "slim" : "classic");
         JsonArray arr = new JsonArray();
         selectedTraits.forEach(arr::add);

@@ -10,8 +10,8 @@ public final class ClientPayloadHandlers {
     private ClientPayloadHandlers() {
     }
 
-    public static void openCreateGui(boolean canUseAi) {
-        Minecraft.getInstance().setScreen(new CreateNpcScreen(canUseAi));
+    public static void openCreateGui(boolean canUseAi, String professionsJson) {
+        Minecraft.getInstance().setScreen(new CreateNpcScreen(canUseAi, professionsJson));
     }
 
     public static void personaResult(com.example.mynpc.platform.network.PersonaPayloads.Result payload) {
@@ -61,6 +61,6 @@ public final class ClientPayloadHandlers {
     public static void openEditGui(com.example.mynpc.platform.network.OpenEditGuiPayload payload) {
         Minecraft.getInstance().setScreen(new CreateNpcScreen(
                 payload.npcUuid(), payload.name(), payload.persona(), payload.skinId(),
-                payload.extra(), payload.canUseAi()));
+                payload.extra(), payload.canUseAi(), payload.professionsJson()));
     }
 }

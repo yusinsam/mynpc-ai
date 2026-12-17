@@ -293,6 +293,31 @@ public final class PresetStore {
         return pid == null ? null : profession(pid);
     }
 
+    /** 1.16.3：給 GUI 的職業清單（內建在前、自訂在後），reload 後新職業立刻出現。 */
+    public static synchronized String professionListJson() {
+        ensureLoaded();
+        com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (String id : DEFAULT_PROFESSIONS) {
+            ProfessionPreset pr = professions.get(id);
+            if (pr == null) continue;
+            com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+            o.addProperty("id", pr.id());
+            o.addProperty("name", pr.name() == null || pr.name().isBlank() ? pr.id() : pr.name());
+            arr.add(o); seen.add(id);
+        }
+        professions.values().stream()
+                .filter(pr -> !seen.contains(pr.id()))
+                .sorted(java.util.Comparator.comparing(ProfessionPreset::id))
+                .forEach(pr -> {
+                    com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+                    o.addProperty("id", pr.id());
+                    o.addProperty("name", (pr.name() == null || pr.name().isBlank() ? pr.id() : pr.name()) + "（自訂）");
+                    arr.add(o);
+                });
+        return arr.toString();
+    }
+
     public static synchronized List<String> professionIds() {
         ensureLoaded();
         return new ArrayList<>(professions.keySet());

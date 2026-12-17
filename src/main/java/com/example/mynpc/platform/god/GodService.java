@@ -89,7 +89,8 @@ public final class GodService {
                         npc.getUUID().toString(), npc.getNpcName(),
                         npc.getData().personaPrompt, npc.getSkinId(),
                         com.example.mynpc.platform.spawn.AdvancedOptions.toJson(npc),
-                        com.example.mynpc.platform.chat.ChatService.canUseAiEnrich()));
+                        com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(),
+                        com.example.mynpc.platform.config.PresetStore.professionListJson()));
             }
             case "rule" -> {
                 NpcRegistryData registry = NpcRegistryData.get(level);

@@ -29,7 +29,7 @@ import java.util.List;
  * 兩段式拉取、seq＋uuid 防舊快照、法則 Server 確認才翻轉（同 1.6）。
  */
 public class GodScreen extends Screen {
-    private static final String[] TABS = {"詳情與關係圖", "歷史年表", "世界法則"};
+    private static final String[] TABS = {"詳情", "關係圖", "歷史年表", "世界法則"}; // 1.16.3 分頁：詳情與關係圖分開，不再擠一坨
     private static final int ROW_H = 26;
     private static final int INNER_MAX = 6;
     private static final int OUTER_MAX = 12;
@@ -141,14 +141,13 @@ public class GodScreen extends Screen {
         addRenderableWidget(searchBox);
         // 頁籤（中欄頂）＋重新整理/關閉（右欄頂；窄版擠在主欄右）
         int tabAreaW = narrow() ? centerW() - 96 : centerW();
-        int tabW = Math.max(20, (tabAreaW - 8) / 3); // 窄版不壓到重新整理/關閉
+        int tabW = Math.max(20, (tabAreaW - 12) / 4); // 窄版不壓到重新整理/關閉
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
-            String label = tabW < 44 ? new String[]{"詳情", "年表", "法則"}[i]
-                    : narrow() ? new String[]{"詳情/關係圖", "年表", "法則"}[i] : TABS[i];
+            String label = tabW < 44 ? new String[]{"詳情", "關係", "年表", "法則"}[i] : TABS[i];
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                         tab = t;
-                        if (t == 1) request(2);
+                        if (t == 2) request(2);
                         rebuildWidgets();
                     }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
         }
@@ -168,20 +167,20 @@ public class GodScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("下一頁"),
                 b -> { page++; request(0); })
                 .bounds(10 + (lw - 16) / 2, height - 24, (lw - 16) / 2, 18).build());
-        if (tab == 0 && data.has("detail")) {
+        if ((tab == 0 || tab == 1) && data.has("detail")) {
             String uuid = str(data.getAsJsonObject("detail"), "uuid");
             int by = height - 24;
             addRenderableWidget(Button.builder(Component.literal("傳送"),
                     b -> action("teleport", uuid, "")).bounds(centerX(), by, 52, 18).build());
             addRenderableWidget(Button.builder(Component.literal("編輯"),
                     b -> action("edit", uuid, "")).bounds(centerX() + 56, by, 52, 18).build());
-            addRenderableWidget(Button.builder(Component.literal("< 圖"),
+            if (tab == 1) addRenderableWidget(Button.builder(Component.literal("< 圖"),
                     b -> { if (graphPage > 0) graphPage--; })
                     .bounds(centerX() + centerW() - 108, by, 52, 18).build());
-            addRenderableWidget(Button.builder(Component.literal("圖 >"),
+            if (tab == 1) addRenderableWidget(Button.builder(Component.literal("圖 >"),
                     b -> graphPage++).bounds(centerX() + centerW() - 52, by, 52, 18).build());
         }
-        if (tab == 2 && data.has("rules")) {
+        if (tab == 3 && data.has("rules")) {
             JsonArray rules = data.getAsJsonArray("rules");
             int bw = Math.min(200, centerW() - 8);
             int ruleStep = rules.isEmpty() ? 26
@@ -211,9 +210,10 @@ public class GodScreen extends Screen {
         g.drawString(font, "上帝視角", 8, 10, 0xFFFFCC44);
         renderList(g, mouseX, mouseY);
         switch (tab) {
-            case 0 -> renderDetailGraph(g);
-            case 1 -> renderHistory(g);
-            case 2 -> g.drawString(font, trunc("世界法則（Server 確認後才翻轉，立即生效並存檔）",
+            case 0 -> renderDetail(g);
+            case 1 -> renderGraphPage(g);
+            case 2 -> renderHistory(g);
+            case 3 -> g.drawString(font, trunc("世界法則（Server 確認後才翻轉，立即生效並存檔）",
                     centerW()), centerX(), 36, 0xFFFFAA);
             default -> { }
         }
@@ -272,7 +272,7 @@ public class GodScreen extends Screen {
                         + "/" + rows.size(), 8, listBottom - 1, 0x777777);
     }
 
-    private void renderDetailGraph(GuiGraphics g) {
+    private void renderDetail(GuiGraphics g) {
         int rx = centerX();
         if (!data.has("detail")) { g.drawString(font, "載入詳情中…", rx, 40, 0xFFFFFF); return; }
         JsonObject d = data.getAsJsonObject("detail");
@@ -289,10 +289,10 @@ public class GodScreen extends Screen {
                 + " (" + d.get("x").getAsInt() + "," + d.get("y").getAsInt() + "," + d.get("z").getAsInt() + ")");
         if (!str(d, "persona").isBlank()) lines.add("人設：" + str(d, "persona"));
         if (!str(d, "memory").isBlank()) lines.add("記憶：" + str(d, "memory"));
-        int top = graphTop();
+        int bottom = height - 30 - drawerH();
         List<String> wrapped = new ArrayList<>();
         for (String line : lines) wrapped.addAll(wrap(line, centerW() - 4));
-        int visible = Math.max(1, (top - 14 - 34) / 12 + 1);
+        int visible = Math.max(1, (bottom - 34) / 12);
         detailScroll = Math.max(0, Math.min(Math.max(0, wrapped.size() - visible), detailScroll));
         int y = 34;
         for (int i = detailScroll; i < Math.min(wrapped.size(), detailScroll + visible); i++) {
@@ -300,9 +300,15 @@ public class GodScreen extends Screen {
         }
         if (wrapped.size() > visible) {
             g.drawString(font, "（詳情滾輪捲動 " + (detailScroll + 1) + "/"
-                    + wrapped.size() + " 行）", rx, top - 12, 0x888888);
+                    + wrapped.size() + " 行）", rx, bottom - 2, 0x888888);
         }
-        renderGraph(g, rx, top);
+    }
+
+    /** 1.16.3 關係圖獨立分頁：整欄都是圖，不跟詳情文字搶空間。 */
+    private void renderGraphPage(GuiGraphics g) {
+        int rx = centerX();
+        if (!data.has("graph")) { g.drawString(font, "載入關係圖中…", rx, 40, 0xFFFFFF); return; }
+        renderGraph(g, rx, 48);
     }
 
     /** 邊依 |好感| 排序的索引（內圈最強、外圈其餘；保留原索引供選邊）。 */
@@ -450,7 +456,7 @@ public class GodScreen extends Screen {
         int wrapW = Math.max(60, pw - 6);
         g.enableScissor(px, py, px + pw, pBottom);
         int y = py + 2 - factorScroll * 12;
-        if (tab == 0 && selectedEdge >= 0 && data.has("graph")
+        if (tab == 1 && selectedEdge >= 0 && data.has("graph")
                 && selectedEdge < data.getAsJsonObject("graph").getAsJsonArray("edges").size()) {
             JsonObject graph = data.getAsJsonObject("graph");
             JsonArray edges = graph.getAsJsonArray("edges");
@@ -506,7 +512,7 @@ public class GodScreen extends Screen {
             g.drawString(font, "點左邊清單選一隻 NPC", px, y, 0xAAAAAA); y += 12;
         }
         y += 4;
-        if (tab == 2 && data.has("rules")) {
+        if (tab == 3 && data.has("rules")) {
             g.drawString(font, "法則目前狀態：", px, y, 0xFFFFAA); y += 13;
             for (JsonElement el : data.getAsJsonArray("rules")) {
                 JsonObject r = el.getAsJsonObject();
@@ -520,13 +526,13 @@ public class GodScreen extends Screen {
             }
             return y;
         }
-        if (tab == 1) {
+        if (tab == 2) {
             for (String w : wrap("年表記大事：出生、死亡、復活、關係大變。滾輪捲動中欄看更早的紀錄。", wrapW)) {
                 g.drawString(font, w, px, y, 0xAAAAAA); y += 12;
             }
             return y;
         }
-        if (data.has("graph")) {
+        if (tab == 1 && data.has("graph")) {
             JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
             g.drawString(font, "關係排行（點一條看理由）：", px, y, 0xFFFFAA); y += 13;
             if (edges.isEmpty()) {
@@ -586,9 +592,9 @@ public class GodScreen extends Screen {
         int dir = scrollY < 0 ? 1 : -1;
         if (mouseX < leftW()) listScroll = Math.max(0, listScroll + dir);
         else if (!narrow() && mouseX >= rightX()) factorScroll = Math.max(0, Math.min(40, factorScroll + dir));
-        else if (tab == 1) histScroll = Math.max(0, histScroll + dir);
-        else if (tab == 0 && mouseY < graphTop()) detailScroll = Math.max(0, detailScroll + dir);
-        else if (tab == 0) factorScroll = Math.max(0, Math.min(40, factorScroll + dir));
+        else if (tab == 2) histScroll = Math.max(0, histScroll + dir);
+        else if (tab == 0) detailScroll = Math.max(0, detailScroll + dir);
+        else if (tab == 1) factorScroll = Math.max(0, Math.min(40, factorScroll + dir));
         return true;
     }
 
@@ -607,7 +613,7 @@ public class GodScreen extends Screen {
         for (int[] box : rankBoxes) {
             if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; factorScroll = 0; return true; }
         }
-        if (tab == 0 && data.has("graph")) {
+        if (tab == 1 && data.has("graph")) {
             JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
             for (int[] box : capsuleBoxes) {
                 if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; factorScroll = 0; return true; }
