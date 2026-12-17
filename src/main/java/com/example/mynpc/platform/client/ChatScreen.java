@@ -151,6 +151,12 @@ public class ChatScreen extends Screen {
         else if (pendingSendTicks == 0) { pendingSendTicks = -1; send(); }
     }
 
+    /** Server 強關：不回送 kind=1（Server 已清狀態），直接關畫面。 */
+    public void forceClose() {
+        closedSent = true;
+        super.onClose();
+    }
+
     @Override
     public void onClose() {
         if (!closedSent) {

@@ -645,6 +645,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 || getAffinity(provokerId) >= 50) {
             warnProvoker(sl, provokerId, "夠了！給我滾，我不想再看到你！");
             retaliateCooldownByPlayer.put(provokerId, now + 2400);
+            // 降級不動手也要補耐心保底，否則耐心停在 0 永遠拒聊（紅線驗證抓到）
+            patienceByPlayer.put(provokerId,
+                    Math.min(patienceMax, Math.max(getPatience(provokerId), 25)));
+            retaliateWarnStageByPlayer.put(provokerId, 1);
+            syncGlobalPatience();
             LOGGER.info("[MyNPC] behavior retaliate downgraded npc={} target={} reason={} peaceful={} affinity={}",
                     data.name, target.getName().getString(), reason,
                     sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL,
@@ -658,13 +663,26 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         retaliateEscalated = false;
         if (this.isSleeping()) this.stopSleeping();
         setEmotion(Depth.Emotion.IRRITATED, 3, "retaliate");
-        // 前搖當下強關交易與對話，不讓玩家卡在視窗裡被打
+        // 前搖當下強關交易與對話，不讓玩家卡在視窗裡被打（紅線）：
+        // 惹他的人、正在交易的人、正在對話的人可能是不同玩家，全部都要關。
+        boolean closedTrade = tradingPlayer instanceof ServerPlayer;
         if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
         setTradingPlayer(null);
-        if (conversingWith != null && sl.getEntity(conversingWith) instanceof ServerPlayer sp2) {
-            ChatService.stopConversation(sp2);
+        currentOffers = null;
+        offerStates.clear();
+        boolean closedChat = false;
+        java.util.Set<UUID> toClose = new java.util.LinkedHashSet<>();
+        toClose.add(provokerId);
+        if (conversingWith != null) toClose.add(conversingWith);
+        for (UUID id : toClose) {
+            if (sl.getEntity(id) instanceof ServerPlayer sp2) {
+                closedChat |= ChatService.forceCloseUi(sp2, this);
+                sp2.closeContainer();
+            }
         }
         conversingWith = null;
+        LOGGER.info("[MyNPC] behavior retaliate forceclose npc={} closedTrade={} closedChat={} tradingPlayer=null conversingWith=null",
+                data.name, closedTrade, closedChat);
         this.getNavigation().stop();
         this.getLookControl().setLookAt(target, 30.0F, 30.0F);
         LOGGER.info("[MyNPC] behavior retaliate windup npc={} target={} reason={} temperament={} patience=0 windupTicks=30 nonLethal=true",
@@ -679,8 +697,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         Entity e = sl.getEntity(retaliateTargetUuid);
         if (!(e instanceof LivingEntity target) || !target.isAlive()
                 || this.distanceToSqr(target) > 20.0D * 20.0D
-                || sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL) {
-            endRetaliate(sl, "target-gone-or-far");
+                || sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL
+                || (target instanceof Player pl && (pl.isCreative() || pl.isSpectator()))) {
+            // 和平/創造/旁觀中途切換也立刻收手（紅線，不只開始時檢查）
+            endRetaliate(sl, "target-gone-far-peaceful-or-creative");
             return;
         }
         if (now < retaliateWindupUntilTick) {
@@ -702,16 +722,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         UUID provoker = retaliateTargetUuid;
         if (provoker != null) {
             retaliateCooldownByPlayer.put(provoker, sl.getGameTime() + 2400); // 冷卻 2 分鐘
-            // 耐心補回保底 25，冷卻期間拒聊但不再攻擊，之後自然恢復
-            patienceByPlayer.put(provoker, Math.max(getPatience(provoker), 25));
+            // 耐心補回保底 25（不超過上限），冷卻期間拒聊但不再攻擊，之後自然恢復
+            patienceByPlayer.put(provoker,
+                    Math.min(patienceMax, Math.max(getPatience(provoker), 25)));
             retaliateWarnStageByPlayer.put(provoker, 1);
             syncGlobalPatience();
         }
         if (this.getTarget() != null && this.getTarget().getUUID().equals(provoker)) {
             this.setTarget(null);
         }
-        LOGGER.info("[MyNPC] behavior retaliate end npc={} target={} why={} hits={} escalated={} cooldownTicks=2400",
-                data.name, provoker, why, retaliateHits, retaliateEscalated);
+        LOGGER.info("[MyNPC] behavior retaliate end npc={} target={} why={} hits={} escalated={} cooldownTicks=2400 patienceAfter={}",
+                data.name, provoker, why, retaliateHits, retaliateEscalated,
+                provoker == null ? -1 : getPatience(provoker));
         retaliateTargetUuid = null;
         retaliateWindupUntilTick = -1;
         retaliateUntilTick = -1;
@@ -920,6 +942,41 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
     public boolean canTrade() { return canTrade && !isPriest(); }
     public int tradeCount() { return tradeStates.size(); }
+    public int getTemperament() { return temperament; }
+    public void setTemperament(int v) { temperament = Math.max(0, Math.min(4, v)); }
+
+    /** 1.12 作息自訂：選單/指令套用（職業套餐之後，玩家選的贏）。存既有 Schedule NBT。 */
+    public void setSchedule(com.example.mynpc.core.Depth.Schedule s) {
+        if (s == null) return;
+        schedule = s.clamped();
+        lastPhase = null;
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] schedule set npc={} work={}-{} rest={}-{} sleep={}-{} phase={}",
+                    data.name, schedule.workStart(), schedule.workEnd(), schedule.restStart(),
+                    schedule.restEnd(), schedule.sleepStart(), schedule.sleepEnd(), currentPhase());
+        }
+    }
+
+    /** 1.12 交易表自訂：牧師強制清表永不賣；空表=不賣東西。存既有 Trades NBT。 */
+    public void setCustomTrades(java.util.List<EconomyPreset.TradeDef> defs) {
+        tradeStates.clear();
+        if (!isPriest() && defs != null) {
+            defs.stream().limit(16).map(EconomyPreset.TradeDef::clamped)
+                    .forEach(d -> tradeStates.add(new TradeState(d, 0)));
+        }
+        canTrade = !tradeStates.isEmpty() && !isPriest();
+        currentOffers = null;
+        offerStates.clear();
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] trades set npc={} trades={} canTrade={} priest={}",
+                    data.name, tradeStates.size(), canTrade, isPriest());
+        }
+    }
+
+    /** 目前交易表快照（編輯預填/指令查詢用）。 */
+    public java.util.List<EconomyPreset.TradeDef> tradeDefs() {
+        return tradeStates.stream().map(st -> st.def).toList();
+    }
     public boolean canHire() { return canHire; }
     public String getFactionId() { return factionId; }
     public void setFactionId(String id) { factionId = com.example.mynpc.core.Factions.sanitize(id); }
@@ -953,6 +1010,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tradingPlayer = null;
         currentOffers = null;
         offersOwner = null;
+        // 復活不帶回惹毛狀態：目標/前搖/冷卻全清（組長 P1）
+        retaliateTargetUuid = null;
+        retaliateWindupUntilTick = -1;
+        retaliateUntilTick = -1;
+        retaliateHits = 0;
+        retaliateEscalated = false;
+        retaliateCooldownByPlayer.clear();
+        retaliateWarnStageByPlayer.clear();
         employerUuid = null;
         paidUntilGameTime = -1L;
         employerHitCount = 0;
@@ -2061,6 +2126,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override
     public boolean doHurtTarget(Entity target) {
         boolean wasAlive = target instanceof LivingEntity le0 && le0.isAlive();
+        // 紅線：和平模式或創造/旁觀玩家永遠不打（自衛升級也不例外）
+        if (!this.level().isClientSide && target instanceof Player pl
+                && (pl.isCreative() || pl.isSpectator()
+                    || this.level().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL)) {
+            return false;
+        }
         // 1.11.1 不致命：惹毛就打的命中傷害封頂，至少留玩家 2 心（4 HP），不靠停手時機賭
         if (!this.level().isClientSide && !retaliateEscalated
                 && target instanceof LivingEntity le && isRetaliateTarget(le)) {

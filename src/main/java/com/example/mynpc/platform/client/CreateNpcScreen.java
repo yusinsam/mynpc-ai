@@ -64,6 +64,21 @@ public class CreateNpcScreen extends Screen {
     private boolean skinPage = false;
     private boolean factionPage = false;
     private boolean behaviorPage = false;
+    private boolean schedulePage = false;
+    private boolean tradePage = false;
+    private int initialProfessionIdx = -1; // 編輯時職業沒換就保留原作息/交易
+    private String schedulePreset = "profession"; // profession/early/nightowl/guard/custom
+    private int workStartHour = 6, workEndHour = 18, sleepStartHour = 22;
+    private boolean scheduleTouched = false;
+    private String tradePreset = "profession"; // profession/none/food/grocery/smith/custom
+    private final Set<String> selectedTradeItems = new LinkedHashSet<>();
+    private int tradePrice = 1, tradeCount = 1;
+    private boolean tradeTouched = false;
+    private final java.util.List<String[]> parsedTrades = new ArrayList<>(); // 編輯預填原交易表（逐筆價格數量）
+    private static final String[][] TRADE_ITEMS = {
+            {"apple","蘋果"},{"bread","麵包"},{"torch","火把"},{"coal","煤炭"},
+            {"iron_ingot","鐵錠"},{"cake","蛋糕"},{"cookie","餅乾"},{"pumpkin_pie","南瓜派"},
+            {"cooked_beef","熟牛肉"},{"sugar","糖"},{"wheat","小麥"},{"egg","雞蛋"}};
     private final Set<String> selectedModules = new LinkedHashSet<>(); // 行為模塊多選
     private boolean modulesTouched = false; // 沒碰過模塊就不送欄位（自動推導預設）
     private String selectedBehavior = ""; // ""=依職業預設
@@ -100,6 +115,7 @@ public class CreateNpcScreen extends Screen {
         this.persona = persona == null ? "" : persona;
         this.skinId = Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, skinId));
         parseExtra(extraJson);
+        initialProfessionIdx = professionIdx;
     }
 
     private void parseExtra(String json) {
@@ -145,6 +161,32 @@ public class CreateNpcScreen extends Screen {
                 customFactionDraft = customFactionName;
                 if (customFactionName.isBlank()) customFaction = false;
             }
+            if (o.has("schedule") && o.get("schedule").isJsonObject()) {
+                var sc = o.getAsJsonObject("schedule");
+                if (sc.has("workStart")) workStartHour = sc.get("workStart").getAsInt();
+                if (sc.has("workEnd")) workEndHour = sc.get("workEnd").getAsInt();
+                if (sc.has("sleepStart")) sleepStartHour = sc.get("sleepStart").getAsInt();
+                schedulePreset = "custom";
+            }
+            if (o.has("trades") && o.get("trades").isJsonObject()) {
+                var tr = o.getAsJsonObject("trades");
+                if (tr.has("custom") && tr.get("custom").isJsonArray()) {
+                    for (var el : tr.getAsJsonArray("custom")) {
+                        if (el.isJsonObject() && el.getAsJsonObject().has("sell")) {
+                            var co = el.getAsJsonObject();
+                            parsedTrades.add(new String[]{co.get("sell").getAsString(),
+                                    co.has("price") ? co.get("price").getAsString() : "1",
+                                    co.has("count") ? co.get("count").getAsString() : "1"});
+                            selectedTradeItems.add(el.getAsJsonObject().get("sell").getAsString());
+                            if (el.getAsJsonObject().has("price"))
+                                tradePrice = el.getAsJsonObject().get("price").getAsInt();
+                            if (el.getAsJsonObject().has("count"))
+                                tradeCount = el.getAsJsonObject().get("count").getAsInt();
+                        }
+                    }
+                }
+                tradePreset = "custom";
+            }
         } catch (Exception ignored) { }
     }
 
@@ -165,8 +207,10 @@ public class CreateNpcScreen extends Screen {
         if (factionPage) return 11 + 4 * (h + g) - g + g
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
+        if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
+        if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品3列+2滑桿+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + 11 + h + g + h; // +弱點列
-        return 11 + h + g + 11 + h + g + h + g + h + g + h + g + h; // +行為模塊列
+        return 11 + h + g + 11 + h + g + h + g + h + g + h + g + h + g + h; // +行為模塊列+作息交易列
     }
 
     private void computeLayout() {
@@ -196,6 +240,8 @@ public class CreateNpcScreen extends Screen {
         else if (professionPage) initProfession();
         else if (factionPage) initFaction();
         else if (behaviorPage) initBehavior();
+        else if (schedulePage) initSchedule();
+        else if (tradePage) initTrade();
         else if (!advancedPage) initBasic();
         else initAdvanced();
         int cx = this.width / 2;
@@ -262,6 +308,13 @@ public class CreateNpcScreen extends Screen {
         addRenderableWidget(Button.builder(behaviorLabel(), b -> {
                     saveBoxes(); behaviorPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
+        y += h + g;
+        addRenderableWidget(Button.builder(scheduleLabel(), b -> {
+                    saveBoxes(); schedulePage = true; rebuildWidgets();
+                }).bounds(x, y, half, h).build());
+        addRenderableWidget(Button.builder(tradeLabel(), b -> {
+                    saveBoxes(); tradePage = true; rebuildWidgets();
+                }).bounds(x + half + 6, y, w - half - 6, h).build());
         y += h + g;
         addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
@@ -366,6 +419,124 @@ public class CreateNpcScreen extends Screen {
         String shown = modulesTouched
                 ? BehaviorModules.names(selectedModules) : "依個性自動";
         return Component.literal("行為模塊：" + shown + " ▼");
+    }
+
+    private Component scheduleLabel() {
+        String shown = switch (schedulePreset) {
+            case "early" -> "早起店家"; case "nightowl" -> "夜貓子"; case "guard" -> "守夜";
+            case "custom" -> workStartHour + "點上班 " + workEndHour + "點下班 " + sleepStartHour + "點睡";
+            default -> "依職業";
+        };
+        return Component.literal("作息：" + shown + " ▼");
+    }
+    private Component tradeLabel() {
+        String shown = switch (tradePreset) {
+            case "none" -> "不賣東西"; case "food" -> "食物攤"; case "grocery" -> "雜貨";
+            case "smith" -> "鐵匠";
+            case "custom" -> selectedTradeItems.isEmpty() ? "自訂（未選）"
+                    : "自訂 " + selectedTradeItems.size() + " 種";
+            default -> "依職業";
+        };
+        return Component.literal("交易：" + shown + " ▼");
+    }
+
+    /** 作息頁：預設選單＋三個小時滑桿自訂（上班/下班/睡覺）。 */
+    private void initSchedule() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "作息（幾點上班下班睡覺，打烊跟著變）"; label1Y = y; label2 = ""; y += 11;
+        String[][] presets = {{"profession","依職業"},{"early","早起店家 6-18"},
+                {"nightowl","夜貓子 12-2"},{"guard","守夜 18-6"},{"custom","自訂小時"}};
+        int colW = (w - 12) / 3;
+        for (int i = 0; i < presets.length; i++) {
+            String pid = presets[i][0];
+            addRenderableWidget(Button.builder(Component.literal(
+                            (pid.equals(schedulePreset) ? "✔ " : "") + presets[i][1]), b -> {
+                        schedulePreset = pid; scheduleTouched = true;
+                        if (pid.equals("early")) { workStartHour = 6; workEndHour = 18; sleepStartHour = 22; }
+                        if (pid.equals("nightowl")) { workStartHour = 12; workEndHour = 2; sleepStartHour = 4; }
+                        if (pid.equals("guard")) { workStartHour = 18; workEndHour = 6; sleepStartHour = 8; }
+                        rebuildWidgets();
+                    }).bounds(x + (i % 3) * (colW + 6), y + (i / 3) * (h + g), colW, h).build());
+        }
+        y += 2 * (h + g) - g + g;
+        y = hourSlider(x, y, w, h, "上班", workStartHour, v -> workStartHour = v);
+        y += g;
+        y = hourSlider(x, y, w, h, "下班", workEndHour, v -> workEndHour = v);
+        y += g;
+        y = hourSlider(x, y, w, h, "睡覺", sleepStartHour, v -> sleepStartHour = v);
+        y += g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+                    schedulePage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+    private int hourSlider(int x, int y, int w, int h, String name, int value,
+                           java.util.function.IntConsumer set) {
+        addRenderableWidget(new AbstractSliderButton(x, y, w, h,
+                Component.literal(name + "：" + value + " 點（拖動調整）"), value / 23.0) {
+            @Override protected void updateMessage() {
+                setMessage(Component.literal(name + "：" + Math.round(this.value * 23) + " 點（拖動調整）"));
+            }
+            @Override protected void applyValue() {
+                set.accept((int) Math.round(this.value * 23));
+                schedulePreset = "custom"; scheduleTouched = true;
+            }
+        });
+        return y + h;
+    }
+
+    /** 交易頁：預設選單＋自選物品多選＋價格/數量滑桿。 */
+    private void initTrade() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "交易（賣什麼、幾顆綠寶石；牧師永遠不賣）"; label1Y = y; label2 = ""; y += 11;
+        String[][] presets = {{"profession","依職業"},{"none","不賣東西"},{"food","食物攤"},
+                {"grocery","雜貨"},{"smith","鐵匠"},{"custom","自訂物品"}};
+        int colW = (w - 12) / 3;
+        for (int i = 0; i < presets.length; i++) {
+            String pid = presets[i][0];
+            addRenderableWidget(Button.builder(Component.literal(
+                            (pid.equals(tradePreset) ? "✔ " : "") + presets[i][1]), b -> {
+                        tradePreset = pid; tradeTouched = true; rebuildWidgets();
+                    }).bounds(x + (i % 3) * (colW + 6), y + (i / 3) * (h + g), colW, h).build());
+        }
+        y += 2 * (h + g) - g + g;
+        label2 = "自訂要賣的東西（點選，價格數量用下面滑桿）"; label2Y = y; y += 11;
+        int itemW = (w - 18) / 4;
+        for (int i = 0; i < TRADE_ITEMS.length; i++) {
+            String iid = TRADE_ITEMS[i][0];
+            addRenderableWidget(Button.builder(Component.literal(
+                            (selectedTradeItems.contains(iid) ? "✔ " : "") + TRADE_ITEMS[i][1]), b -> {
+                        if (!selectedTradeItems.remove(iid)) selectedTradeItems.add(iid);
+                        tradePreset = "custom"; tradeTouched = true; rebuildWidgets();
+                    }).bounds(x + (i % 4) * (itemW + 6), y + (i / 4) * (h + g), itemW, h).build());
+        }
+        y += 3 * (h + g) - g + g;
+        addRenderableWidget(new AbstractSliderButton(x, y, w, h,
+                Component.literal("價格：" + tradePrice + " 綠寶石（拖動調整）"), (tradePrice - 1) / 7.0) {
+            @Override protected void updateMessage() {
+                setMessage(Component.literal("價格：" + (1 + Math.round(this.value * 7)) + " 綠寶石（拖動調整）"));
+            }
+            @Override protected void applyValue() {
+                tradePrice = 1 + (int) Math.round(this.value * 7);
+                tradePreset = "custom"; tradeTouched = true;
+            }
+        });
+        y += h + g;
+        addRenderableWidget(new AbstractSliderButton(x, y, w, h,
+                Component.literal("每次給：" + tradeCount + " 個（拖動調整）"), (tradeCount - 1) / 15.0) {
+            @Override protected void updateMessage() {
+                setMessage(Component.literal("每次給：" + (1 + Math.round(this.value * 15)) + " 個（拖動調整）"));
+            }
+            @Override protected void applyValue() {
+                tradeCount = 1 + (int) Math.round(this.value * 15);
+                tradePreset = "custom"; tradeTouched = true;
+            }
+        });
+        y += h + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+                    tradePage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
     }
 
     /**
@@ -587,6 +758,41 @@ public class CreateNpcScreen extends Screen {
                 ? "custom:" + customFactionName : FACTION_IDS[factionIdx]);
         if (modulesTouched) o.addProperty("behaviorModules", String.join(",", selectedModules));
         if (!selectedBehavior.isBlank()) o.addProperty("behavior", selectedBehavior);
+        // 作息/交易：碰過選單才送；編輯且職業沒換時送目前值保留原設定
+        boolean keepExisting = editUuid != null && professionIdx == initialProfessionIdx;
+        if (scheduleTouched || keepExisting) {
+            JsonObject sc = new JsonObject();
+            sc.addProperty("preset", schedulePreset);
+            sc.addProperty("workStart", workStartHour);
+            sc.addProperty("workEnd", workEndHour);
+            sc.addProperty("sleepStart", sleepStartHour);
+            o.add("schedule", sc);
+        }
+        if (tradeTouched || keepExisting) {
+            JsonObject tr = new JsonObject();
+            tr.addProperty("preset", tradePreset);
+            JsonArray custom = new JsonArray();
+            if (!tradeTouched && !parsedTrades.isEmpty()) {
+                // 沒碰交易頁：原交易表逐筆原樣送回，不壓成同一價格
+                for (String[] row : parsedTrades) {
+                    JsonObject c = new JsonObject();
+                    c.addProperty("sell", row[0]);
+                    c.addProperty("price", Integer.parseInt(row[1]));
+                    c.addProperty("count", Integer.parseInt(row[2]));
+                    custom.add(c);
+                }
+            } else {
+                for (String item : selectedTradeItems) {
+                    JsonObject c = new JsonObject();
+                    c.addProperty("sell", item);
+                    c.addProperty("price", tradePrice);
+                    c.addProperty("count", tradeCount);
+                    custom.add(c);
+                }
+            }
+            tr.add("custom", custom);
+            o.add("trades", tr);
+        }
         return o.toString();
     }
 
@@ -601,6 +807,7 @@ public class CreateNpcScreen extends Screen {
             statusLine = "名字不能空，先幫他取個名字。";
             advancedPage = false; professionPage = false;
             skinPage = false; factionPage = false; factionCustomEditing = false; behaviorPage = false;
+            schedulePage = false; tradePage = false;
             rebuildWidgets();
             return;
         }
@@ -640,7 +847,8 @@ public class CreateNpcScreen extends Screen {
         g.fill(cx - panelW / 2, layPanelTop, cx + panelW / 2, layPanelBottom, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
-                : factionPage ? "選勢力" : behaviorPage ? "行為模塊" : title.getString(), cx, layTitleY, 0xFFFFFF);
+                : factionPage ? "選勢力" : behaviorPage ? "行為模塊"
+                : schedulePage ? "作息" : tradePage ? "交易" : title.getString(), cx, layTitleY, 0xFFFFFF);
         if (!label1.isBlank()) g.drawString(font, label1, layX, label1Y, 0xA0A0A0);
         if (!label2.isBlank()) g.drawString(font, label2, layX, label2Y, 0xA0A0A0);
         if (!statusLine.isBlank()) {

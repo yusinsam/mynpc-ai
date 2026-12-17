@@ -47,6 +47,14 @@ public final class ClientPayloadHandlers {
         }
     }
 
+    /** Server 強關對話 GUI（前搖紅線）：只關對應 NPC 的畫面，不誤關其他畫面。 */
+    public static void closeChatGui(com.example.mynpc.platform.network.ChatPayloads.Close payload) {
+        var mc = Minecraft.getInstance();
+        if (mc.screen instanceof ChatScreen chat && chat.npcUuid().equals(payload.npcUuid())) {
+            chat.forceClose();
+        }
+    }
+
     public static void openEditGui(com.example.mynpc.platform.network.OpenEditGuiPayload payload) {
         Minecraft.getInstance().setScreen(new CreateNpcScreen(
                 payload.npcUuid(), payload.name(), payload.persona(), payload.skinId(),

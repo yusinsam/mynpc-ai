@@ -38,6 +38,15 @@ public final class ChatPayloads {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    /** Server → Client：強關對話 GUI（惹毛前搖紅線：不讓玩家卡在視窗裡被打）。 */
+    public record Close(String npcUuid) implements CustomPacketPayload {
+        public static final Type<Close> TYPE = new Type<>(
+                ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "close_chat_gui"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Close> STREAM_CODEC =
+                StreamCodec.composite(ByteBufCodecs.stringUtf8(36), Close::npcUuid, Close::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     /** Client → Server：kind=0 送出一句話，kind=1 關閉 GUI，kind=2 開交易介面（商人）。 */
     public record Send(String npcUuid, int kind, String text) implements CustomPacketPayload {
         public static final Type<Send> TYPE = new Type<>(

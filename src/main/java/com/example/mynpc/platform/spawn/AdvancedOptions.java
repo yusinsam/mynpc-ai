@@ -1,6 +1,8 @@
 package com.example.mynpc.platform.spawn;
 
 import com.example.mynpc.core.BehaviorModules;
+import com.example.mynpc.core.Depth;
+import com.example.mynpc.platform.config.EconomyPreset;
 import com.example.mynpc.core.Factions;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.platform.config.PresetStore;
@@ -24,13 +26,15 @@ import org.slf4j.Logger;
  */
 public record AdvancedOptions(String professionId, List<String> traits, int patience,
                               String secretTopic, String secretEvade, String factionId,
-                              String weaknesses, String behavior, String behaviorModules) {
+                              String weaknesses, String behavior, String behaviorModules,
+                              Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades) {
+    // schedule/trades=null 表示封包沒帶（依職業預設不覆寫）；trades 空清單=明確不賣
 
     /** weaknesses=null 表示封包沒帶欄位（舊 GUI）：不覆寫既有弱點，凱怕水保底不壞。 */
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null);
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null);
 
     public static AdvancedOptions parse(String json) {
         if (json == null || json.isBlank()) return DEFAULT;
@@ -53,7 +57,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String evade = cut(str(o, "secretEvade"), 80);
             String faction = Factions.sanitize(str(o, "factionId"));
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
-                    parseWeaknesses(o), parseBehavior(o), parseModules(o));
+                    parseWeaknesses(o), parseBehavior(o), parseModules(o),
+                    parseSchedule(o), parseTrades(o));
         } catch (Exception e) {
             return DEFAULT;
         }
@@ -110,6 +115,111 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         return mods == null ? null : BehaviorModules.toCsv(mods);
     }
 
+
+    // ---- 1.12 作息自訂：GUI 送小時（0-23 時鐘），Server 換 dayTime 並夾限 ----
+    /** 時鐘小時 -> dayTime tick（0 tick=清晨 6 點）。 */
+    public static int hourToTick(int hour) {
+        return Math.floorMod(hour - 6, 24) * 1000;
+    }
+    public static int tickToHour(int tick) {
+        return (Math.floorMod(tick, 24000) / 1000 + 6) % 24;
+    }
+    /** 工作/休息/睡覺三段：工作 workStart-workEnd、休息 workEnd-sleepStart、睡 sleepStart-workStart。 */
+    public static Depth.Schedule scheduleFromHours(int workStart, int workEnd, int sleepStart) {
+        return new Depth.Schedule(hourToTick(workStart), hourToTick(workEnd),
+                hourToTick(workEnd), hourToTick(sleepStart),
+                hourToTick(sleepStart), hourToTick(workStart)).clamped();
+    }
+    /** 作息預設選單；profession/未知回 null=依職業。 */
+    public static Depth.Schedule schedulePreset(String id) {
+        return switch (id == null ? "" : id.strip().toLowerCase()) {
+            case "early" -> scheduleFromHours(6, 18, 22);      // 早起店家
+            case "nightowl" -> scheduleFromHours(12, 2, 4);    // 夜貓子
+            case "guard" -> scheduleFromHours(18, 6, 8);       // 守夜
+            case "default" -> Depth.Schedule.DEFAULT;
+            default -> null;
+        };
+    }
+    private static Depth.Schedule parseSchedule(JsonObject o) {
+        if (!o.has("schedule") || !o.get("schedule").isJsonObject()) return null;
+        JsonObject s = o.getAsJsonObject("schedule");
+        String preset = str(s, "preset");
+        if (!preset.isBlank() && !"custom".equals(preset)) return schedulePreset(preset);
+        int ws = clampHour(intOr(s, "workStart", 6));
+        int we = clampHour(intOr(s, "workEnd", 18));
+        int ss = clampHour(intOr(s, "sleepStart", 22));
+        if (ws == we || we == ss || ss == ws) return null; // 三段重疊不合法，退職業預設
+        return scheduleFromHours(ws, we, ss);
+    }
+    private static int clampHour(int h) { return Math.floorMod(h, 24); }
+    private static int intOr(JsonObject o, String k, int def) {
+        try { return o.has(k) ? o.get(k).getAsInt() : def; } catch (Exception e) { return def; }
+    }
+
+    // ---- 1.12 交易自訂：白名單物品、綠寶石價格夾限，Server 不信任 Client ----
+    public static final java.util.Set<String> TRADE_ITEMS = java.util.Set.of(
+            "apple", "bread", "torch", "coal", "iron_ingot", "cake", "cookie",
+            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", "emerald",
+            "iron_pickaxe", "iron_sword", "baked_potato", "carrot", "potato");
+    private static EconomyPreset.TradeDef trade(int emeralds, String sell, int count) {
+        return new EconomyPreset.TradeDef(
+                new EconomyPreset.ItemDef("minecraft:emerald", Math.max(1, Math.min(64, emeralds))),
+                null,
+                new EconomyPreset.ItemDef("minecraft:" + sell, Math.max(1, Math.min(64, count))),
+                12, "daily").clamped();
+    }
+    /** 交易預設選單；profession/未知回 null=依職業，none=明確不賣。 */
+    public static List<EconomyPreset.TradeDef> tradePreset(String id) {
+        return switch (id == null ? "" : id.strip().toLowerCase()) {
+            case "none" -> List.of();
+            case "food" -> List.of(trade(1, "bread", 3), trade(1, "apple", 4),
+                    trade(2, "cake", 1), trade(1, "cookie", 8));
+            case "grocery" -> List.of(trade(1, "torch", 8), trade(1, "sugar", 6),
+                    trade(1, "coal", 8), trade(1, "bread", 2));
+            case "smith" -> List.of(trade(3, "iron_ingot", 2), trade(2, "iron_pickaxe", 1),
+                    trade(1, "coal", 8), trade(4, "iron_sword", 1));
+            default -> null;
+        };
+    }
+    /** 自訂交易 csv：item:price:count,item:price:count（白名單外丟棄，最多 16 筆）。 */
+    public static List<EconomyPreset.TradeDef> parseCustomTradesCsv(String csv) {
+        List<EconomyPreset.TradeDef> out = new ArrayList<>();
+        if (csv == null) return out;
+        for (String part : csv.split(",")) {
+            String[] f = part.strip().split(":");
+            if (f.length < 1) continue;
+            String item = f[0].strip().toLowerCase().replace("minecraft:", "");
+            if (!TRADE_ITEMS.contains(item)) continue;
+            int price = f.length > 1 ? parseInt(f[1], 1) : 1;
+            int count = f.length > 2 ? parseInt(f[2], 1) : 1;
+            out.add(trade(price, item, count));
+            if (out.size() >= 16) break;
+        }
+        return out;
+    }
+    private static int parseInt(String s, int def) {
+        try { return Integer.parseInt(s.strip()); } catch (Exception e) { return def; }
+    }
+    private static List<EconomyPreset.TradeDef> parseTrades(JsonObject o) {
+        if (!o.has("trades") || !o.get("trades").isJsonObject()) return null;
+        JsonObject t = o.getAsJsonObject("trades");
+        String preset = str(t, "preset");
+        if (!preset.isBlank() && !"custom".equals(preset)) return tradePreset(preset);
+        if (t.has("custom") && t.get("custom").isJsonArray()) {
+            List<EconomyPreset.TradeDef> out = new ArrayList<>();
+            for (JsonElement el : t.getAsJsonArray("custom")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject c = el.getAsJsonObject();
+                String item = str(c, "sell").toLowerCase().replace("minecraft:", "");
+                if (!TRADE_ITEMS.contains(item)) continue;
+                out.add(trade(intOr(c, "price", 1), item, intOr(c, "count", 1)));
+                if (out.size() >= 16) break;
+            }
+            return out;
+        }
+        return parseCustomTradesCsv(str(t, "customCsv"));
+    }
+
     private static String str(JsonObject o, String key) {
         try { return o.has(key) ? o.get(key).getAsString().strip() : ""; }
         catch (Exception e) { return ""; }
@@ -144,6 +254,9 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                 npc.setBehavior(b, b == CustomNpc.Behavior.FOLLOW ? npc.getFollowTarget() : null);
             } catch (IllegalArgumentException ignored) { }
         }
+        // 1.12 作息/交易自訂在職業套餐之後套（玩家選的贏）；沒帶欄位不覆寫
+        if (schedule != null) npc.setSchedule(schedule);
+        if (trades != null) npc.setCustomTrades(trades);
         if ("priest".equals(professionId)) {
             // 防線三：就算職業模板全掛，牧師也清交易表、開復活，永不賣麵包。
             npc.setCanRevive(true);
@@ -169,6 +282,26 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         o.addProperty("weaknesses", npc.weaknessString());
         o.addProperty("behavior", npc.getBehavior().name());
         o.addProperty("behaviorModules", npc.behaviorModulesCsv());
+        // 1.12 編輯預填：目前作息（小時）與交易表
+        Depth.Schedule sc = npc.getSchedule();
+        JsonObject sched = new JsonObject();
+        sched.addProperty("preset", "custom");
+        sched.addProperty("workStart", tickToHour(sc.workStart()));
+        sched.addProperty("workEnd", tickToHour(sc.workEnd()));
+        sched.addProperty("sleepStart", tickToHour(sc.sleepStart()));
+        o.add("schedule", sched);
+        JsonObject tradesObj = new JsonObject();
+        tradesObj.addProperty("preset", "custom");
+        JsonArray custom = new JsonArray();
+        for (EconomyPreset.TradeDef d : npc.tradeDefs()) {
+            JsonObject c = new JsonObject();
+            c.addProperty("sell", d.sell().item().replace("minecraft:", ""));
+            c.addProperty("price", d.buy().count());
+            c.addProperty("count", d.sell().count());
+            custom.add(c);
+        }
+        tradesObj.add("custom", custom);
+        o.add("trades", tradesObj);
         return o.toString();
     }
 }

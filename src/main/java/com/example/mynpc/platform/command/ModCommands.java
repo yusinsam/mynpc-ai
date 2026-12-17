@@ -195,6 +195,22 @@ public final class ModCommands {
                                         .executes(ctx -> modulesNpc(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "name"),
                                                 StringArgumentType.getString(ctx, "csv"))))))
+                .then(Commands.literal("schedule").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> scheduleNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("spec", StringArgumentType.greedyString())
+                                        .executes(ctx -> scheduleNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "spec"))))))
+                .then(Commands.literal("tradeset").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> tradesetNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("spec", StringArgumentType.greedyString())
+                                        .executes(ctx -> tradesetNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"),
+                                                StringArgumentType.getString(ctx, "spec"))))))
                 .then(Commands.literal("info").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> infoNpc(ctx.getSource(),
@@ -812,6 +828,48 @@ public final class ModCommands {
                 npc.getNpcName() + " 行為模塊=" + com.example.mynpc.core.BehaviorModules.names(npc.getBehaviorModules())
                         + "（" + npc.behaviorModulesCsv() + "）壞脾氣=" + npc.isBadTemper()
                         + " 預設行為=" + npc.getBehavior()), false);
+        return 1;
+    }
+
+    /** 1.12 作息自訂：/mynpc schedule "<名>" [early|nightowl|guard|default|工作開始 工作結束 睡覺開始(小時)] */
+    private static int scheduleNpc(net.minecraft.commands.CommandSourceStack source, String name, String spec) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        if (spec != null && !spec.isBlank()) {
+            String[] f = spec.strip().split("\\s+");
+            Depth.Schedule s = com.example.mynpc.platform.spawn.AdvancedOptions.schedulePreset(f[0]);
+            if (s == null && f.length >= 3) {
+                try {
+                    s = com.example.mynpc.platform.spawn.AdvancedOptions.scheduleFromHours(
+                            Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]));
+                } catch (NumberFormatException ignored) { }
+            }
+            if (s == null) {
+                source.sendFailure(Component.literal("作息格式：early/nightowl/guard/default，或三個小時如 6 18 22"));
+                return 0;
+            }
+            npc.setSchedule(s);
+        }
+        Depth.Schedule sc = npc.getSchedule();
+        source.sendSuccess(() -> Component.literal(npc.getNpcName()
+                + " 作息 工作" + com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(sc.workStart())
+                + "-" + com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(sc.workEnd())
+                + " 睡覺" + com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(sc.sleepStart())
+                + " 現在=" + Depth.phaseName(npc.currentPhase())
+                + " 打烊原因=" + (npc.tradeClosedReason().isBlank() ? "（可交易）" : npc.tradeClosedReason())), false);
+        return 1;
+    }
+
+    /** 1.12 交易自訂：/mynpc tradeset "<名>" [none|food|grocery|smith|item:價格:數量,...] */
+    private static int tradesetNpc(net.minecraft.commands.CommandSourceStack source, String name, String spec) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) { source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC")); return 0; }
+        if (spec != null && !spec.isBlank()) {
+            var preset = com.example.mynpc.platform.spawn.AdvancedOptions.tradePreset(spec.strip());
+            npc.setCustomTrades(preset != null ? preset
+                    : com.example.mynpc.platform.spawn.AdvancedOptions.parseCustomTradesCsv(spec.strip()));
+        }
+        source.sendSuccess(() -> Component.literal(npc.tradeInfo()), false);
         return 1;
     }
 

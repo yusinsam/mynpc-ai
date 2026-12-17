@@ -52,6 +52,9 @@ public final class ModNetworking {
         registrar.playToClient(ChatPayloads.Reply.TYPE, ChatPayloads.Reply.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(
                         () -> ClientPayloadHandlers.chatReply(payload)));
+        registrar.playToClient(ChatPayloads.Close.TYPE, ChatPayloads.Close.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(
+                        () -> ClientPayloadHandlers.closeChatGui(payload)));
         registrar.playToServer(ChatPayloads.Send.TYPE, ChatPayloads.Send.STREAM_CODEC,
                 ModNetworking::handleChatGuiSend);
         registrar.playToServer(GodPayloads.Action.TYPE, GodPayloads.Action.STREAM_CODEC,

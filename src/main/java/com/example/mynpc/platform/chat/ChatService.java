@@ -525,6 +525,31 @@ public final class ChatService {
         }
     }
 
+    /**
+     * 紅線強關：清該玩家對這隻 NPC 的對話狀態並叫 Client 關對話 GUI。
+     * 回傳原本 GUI 是否開著（驗證 log 用）。交易視窗由呼叫端 closeContainer。
+     */
+    public static boolean forceCloseUi(ServerPlayer player, CustomNpc npc) {
+        if (player == null || npc == null) return false;
+        boolean wasOpen = npc.getUUID().equals(GUI_OPEN.get(player.getUUID()));
+        if (npc.getUUID().equals(PENDING.get(player.getUUID()))) {
+            PENDING.remove(player.getUUID());
+        }
+        if (wasOpen) GUI_OPEN.remove(player.getUUID());
+        npc.endConversation(player.getUUID());
+        try {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                    new com.example.mynpc.platform.network.ChatPayloads.Close(
+                            npc.getUUID().toString()));
+        } catch (UnsupportedOperationException e) {
+            // 對方 client 沒裝模組（optional 測試/原版玩家）：Server 狀態已清，
+            // 封包送不出去不能中斷前搖流程（實測抓到）
+            LOGGER.info("[MyNPC] forceclose packet skipped (client has no mod) player={}",
+                    player.getGameProfile().getName());
+        }
+        return wasOpen;
+    }
+
     /** 私人對話回覆：GUI 開著進 GUI，沒開只私訊該玩家，永不廣播。 */
     public static void replyPrivate(ServerPlayer player, CustomNpc npc, String line) {
         deliver(player, npc, line);
