@@ -677,6 +677,13 @@ public final class NpcNormalize {
                     clampField(t, "BuyBCount", 1, 1, 64, r);
                 }
             }
+            // 1.16.2 舊存檔遷移：蛋糕不再要小麥+綠寶石，改單一 3 綠寶石（真機回報）
+            if ("minecraft:cake".equals(t.getString("SellItem"))
+                    && "minecraft:wheat".equals(t.getString("BuyBItem"))) {
+                t.remove("BuyBItem"); t.remove("BuyBCount");
+                t.putString("BuyItem", "minecraft:emerald"); t.putInt("BuyCount", 3);
+                r.add("cakeTradeSingleCurrency");
+            }
             clampField(t, "SellCount", 1, 1, 64, r);
             int maxUses = clampField(t, "MaxUses", 1, 1, 999, r);
             clampField(t, "Uses", 0, 0, maxUses, r);
@@ -687,7 +694,17 @@ public final class NpcNormalize {
             }
             kept.add(t);
         }
-        if (kept.size() != trades.size()) tag.put("Trades", kept);
+        // 1.16.2：舊存檔的林好補上牛奶桶交易（新預設有、舊活體不會自動長出來）
+        if ("merchant_ama".equals(tag.getString("TemplateId")) && kept.size() < 16
+                && kept.stream().noneMatch(el -> "minecraft:milk_bucket".equals(
+                        ((CompoundTag) el).getString("SellItem")))) {
+            CompoundTag milk = new CompoundTag();
+            milk.putString("BuyItem", "minecraft:emerald"); milk.putInt("BuyCount", 2);
+            milk.putString("SellItem", "minecraft:milk_bucket"); milk.putInt("SellCount", 1);
+            milk.putInt("MaxUses", 4); milk.putInt("Uses", 0); milk.putString("Restock", "daily");
+            kept.add(milk); r.add("amaMilkBucketTradeAdded");
+        }
+        tag.put("Trades", kept);
     }
 
     private static void normalizeQuests(CompoundTag tag, Report r) {

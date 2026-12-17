@@ -130,7 +130,8 @@ public record EconomyPreset(List<TradeDef> trades, List<QuestDef> quests,
             case "merchant_ama" -> new EconomyPreset(
                     List.of(tr(1, "apple", 4, 12), tr(1, "bread", 2, 12),
                             tr(1, "torch", 8, 12), tr(1, "sugar", 6, 12),
-                            new TradeDef(em(2), it("wheat", 3), it("cake", 1), 4, "daily")),
+                            // 1.16.2 真機回報：交易就單一綠寶石，不再小麥+綠寶石換蛋糕；牛奶桶直接上架看得到
+                            tr(3, "cake", 1, 4), tr(2, "milk_bucket", 1, 4)),
                     List.of(new QuestDef("ama_coal", it("coal", 8), em(2), 5, 3, "攤子缺煤炭（1/2）", "", "ama_wheat"),
                             new QuestDef("ama_wheat", it("wheat", 16), it("bread", 4), 3, 2, "幫阿嬤收小麥（2/2）", "ama_coal", "")),
                     List.of(), true, false, it("sugar", 1), 30);

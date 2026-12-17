@@ -517,7 +517,8 @@ public final class ChatService {
                         npc.getUUID().toString(), npc.getNpcName(), npc.hasTrades(),
                         npc.canHire(), npc.canRevive(), npc.hirePrice(player.getUUID()),
                         npc.tradeClosedReason(), npc.hasQuests(),
-                        npc.hasActiveQuest(player.getUUID())));
+                        npc.hasActiveQuest(player.getUUID()),
+                        npc.isHiredBy(player.getUUID()), npc.hireRemainingMinutes()));
     }
 
     public static void stopConversation(ServerPlayer player) {

@@ -21,7 +21,8 @@ import java.util.List;
  * 寬版（width>=600）三欄 24% / 48% / 28%——左清單（搜尋＋列高 26）、
  * 中詳情＋關係圖、右資訊欄永遠有內容（沒選邊時顯示總覽＋關係排行，
  * 選邊後顯示雙向因子），不再出現右側一大片空白。
- * 關係圖雙層同心圓：內圈最強 6 條、外圈最多 12 條（每頁 18），
+ * 關係圖雙層同心圓，依畫面大小自適應每頁 8/12/18 條（1.16.2 真機回報
+ * 「面板還是一坨」：小視窗塞 18 條必重疊，改少條＋短名＋分數只標重點），
  * 標籤靜態排斥（固定迭代推開重疊標籤，確定性、無動畫抖動）。
  * 窄版（width<600，Scale 大）：兩欄——左清單、中圖，右欄改底部抽屜
  * 永遠顯示總覽/因子摘要。
@@ -115,7 +116,16 @@ public class GodScreen extends Screen {
     private int drawerH() { return narrow() ? 74 : 0; }
     private int graphTop() { return Math.max(104, Math.min(148, height * 36 / 100)); }
     private int graphBottom() { return height - 30 - drawerH(); }
-    private int graphPageSize() { return INNER_MAX + OUTER_MAX; }
+    private int graphPageSize() {
+        if (centerW() < 300 || height < 320) return 8;
+        if (centerW() < 400) return 12;
+        return INNER_MAX + OUTER_MAX;
+    }
+    /** 標籤只顯示名字本體（去掉「阿嬤商人・」這類前綴），小圖才塞得下。 */
+    private static String shortName(String name) {
+        int i = name == null ? -1 : name.lastIndexOf('・');
+        return i >= 0 && i + 1 < name.length() ? name.substring(i + 1) : (name == null ? "" : name);
+    }
 
     @Override
     protected void init() {
@@ -320,14 +330,15 @@ public class GodScreen extends Screen {
         int from = graphPage * pageSize;
         int count = Math.min(pageSize, ranked.size() - from);
         int areaX = rx, areaW = centerW() - 4;
-        int areaY = top + 14, areaH = Math.max(60, graphBottom() - areaY);
+        int areaY = top + 14, areaH = Math.max(40, graphBottom() - areaY);
+        g.enableScissor(areaX, areaY - 2, areaX + areaW, areaY + areaH);
         int cx = areaX + areaW / 2;
         int cy = areaY + areaH / 2;
         int outerRX = Math.max(52, areaW / 2 - 46);
         int outerRY = Math.max(40, areaH / 2 - 18);
         int innerRX = Math.max(30, outerRX * 52 / 100);
         int innerRY = Math.max(24, outerRY * 52 / 100);
-        int innerCount = Math.min(INNER_MAX, count);
+        int innerCount = Math.min(count <= 8 ? 3 : count <= 12 ? 4 : INNER_MAX, count);
         int outerCount = count - innerCount;
         // 先算節點與標籤位置，再靜態排斥標籤，最後才畫（確定性）
         record Node(int edgeIdx, int nx, int ny, double ang, boolean inner) { }
@@ -346,7 +357,7 @@ public class GodScreen extends Screen {
         List<int[]> labels = new ArrayList<>(); // x,y,w
         for (Node n : nodes) {
             JsonObject e = edges.get(n.edgeIdx()).getAsJsonObject();
-            String label = trunc(str(e, "toName"), 60);
+            String label = trunc(shortName(str(e, "toName")), 42);
             int lw2 = font.width(label);
             double cos = Math.cos(n.ang()), sin = Math.sin(n.ang());
             int lx, ly;
@@ -369,13 +380,16 @@ public class GodScreen extends Screen {
             int my = (cy + n.ny()) / 2 + (int) (Math.cos(n.ang()) * off);
             String score = String.valueOf(aff);
             int cw = font.width(score) + 8;
-            g.fill(mx - cw / 2, my - 6, mx + cw / 2, my + 6, aff >= 0 ? 0xFF2E6B2E : 0xFF7A2E2E);
-            if (n.edgeIdx() == selectedEdge) g.fill(mx - cw / 2, my - 8, mx + cw / 2, my - 6, 0xFFFFFF44);
-            g.drawString(font, score, mx - font.width(score) / 2, my - 4, 0xFFFFFF);
+            // 分數膠囊只標內圈/強關係/選中，其餘只畫線與名字，畫面不糊成一坨
+            if (n.inner() || Math.abs(aff) >= 25 || n.edgeIdx() == selectedEdge) {
+                g.fill(mx - cw / 2, my - 6, mx + cw / 2, my + 6, aff >= 0 ? 0xFF2E6B2E : 0xFF7A2E2E);
+                if (n.edgeIdx() == selectedEdge) g.fill(mx - cw / 2, my - 8, mx + cw / 2, my - 6, 0xFFFFFF44);
+                g.drawString(font, score, mx - font.width(score) / 2, my - 4, 0xFFFFFF);
+            }
             capsuleBoxes.add(new int[]{mx - cw / 2, my - 7, cw, 14, n.edgeIdx()});
             g.fill(n.nx() - 4, n.ny() - 4, n.nx() + 5, n.ny() + 5, color);
             int[] lb = labels.get(k);
-            String label = trunc(str(e, "toName"), 60);
+            String label = trunc(shortName(str(e, "toName")), 42);
             g.fill(lb[0] - 2, lb[1] - 1, lb[0] + lb[2] + 2, lb[1] + 10, 0x90000000);
             g.drawString(font, label, lb[0], lb[1],
                     e.get("gone").getAsBoolean() ? 0x777777 : 0xFFFFFF);
@@ -388,6 +402,7 @@ public class GodScreen extends Screen {
         g.fill(cx - cwx / 2 - 2, cy - 22, cx + cwx / 2 + 2, cy - 10, 0xC0000000);
         g.drawString(font, cname, cx - cwx / 2, cy - 20, 0xFFFFCC44);
         if (edges.isEmpty()) g.drawString(font, "這隻還沒有關係邊", cx - 40, cy + 26, 0xAAAAAA);
+        g.disableScissor();
     }
 
     /** 靜態排斥：固定 60 次迭代把重疊標籤推開並夾回圖區（同輸入同輸出）。 */
@@ -478,10 +493,12 @@ public class GodScreen extends Screen {
                             + d.get("patience").getAsInt() + "/" + d.get("patienceMax").getAsInt()
                             + "・對你好感 " + d.get("affinity").getAsInt(),
                     "關係邊 " + (d.has("edgeCount") ? d.get("edgeCount").getAsInt() : 0) + " 條"}) {
+                if (y + 12 > pBottom) break;
                 g.drawString(font, trunc(line, wrapW), px, y, 0xFFFFFF); y += 12;
             }
             if (!str(d, "pinned").isBlank()) {
                 for (String w : wrap("釘選記憶：" + str(d, "pinned"), wrapW)) {
+                    if (y + 12 > pBottom) break;
                     g.drawString(font, w, px, y, 0xBBBBBB); y += 12;
                 }
             }

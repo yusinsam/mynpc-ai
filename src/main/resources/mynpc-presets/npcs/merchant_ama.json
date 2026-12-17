@@ -103,14 +103,22 @@
     {
       "buy": {
         "item": "minecraft:emerald",
-        "count": 2
-      },
-      "buyB": {
-        "item": "minecraft:wheat",
         "count": 3
       },
       "sell": {
         "item": "minecraft:cake",
+        "count": 1
+      },
+      "maxUses": 4,
+      "restock": "daily"
+    },
+    {
+      "buy": {
+        "item": "minecraft:emerald",
+        "count": 2
+      },
+      "sell": {
+        "item": "minecraft:milk_bucket",
         "count": 1
       },
       "maxUses": 4,

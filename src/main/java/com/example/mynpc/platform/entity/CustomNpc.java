@@ -922,11 +922,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /**
      * 1.11.1 惹毛就打（組長紅線版）：模塊開＋壞脾氣＋對該玩家耐心歸零才進入前搖。
      * 前搖 1.5 秒（拔武器警告、強關交易/對話）後才攻擊；預設不致命：
-     * 最多 3 下、玩家血量 <=4（2 心）停手、追擊 15 秒、距離 >20 格收手。
+     * 最多 6 下、玩家血量 <=4（2 心）停手、追擊 30 秒、距離 >20 格收手。
+     * 1.16.2 真機回報「打兩下就不打了」：舊上限 3 下＋低血停手太早收手，
+     * 放寬到 6 下並在收手時明講原因；冷卻中再被打會重新自衛（升級）。
      * 玩家在前搖/攻擊期間反擊才升級自衛解除限制。結束後對該玩家冷卻 2 分鐘。
      * 不打僱主/創造/旁觀/和平模式，好感 >=50 只怒吼拒聊，法則反擊關閉不打。
      */
     public void maybeRetaliate(UUID provokerId, String reason) {
+        maybeRetaliate(provokerId, reason, false);
+    }
+    public void maybeRetaliate(UUID provokerId, String reason, boolean force) {
         if (provokerId == null || this.level().isClientSide) return;
         if (!(this.level() instanceof ServerLevel sl)) return;
         if (!hasModule("retaliate") || !isBadTemper()) return;
@@ -935,14 +940,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (provokerId.equals(employerUuid)) return;
         if (retaliateTargetUuid != null) return; // 已在前搖/攻擊中，不重入
         long now = sl.getGameTime();
-        if (now < retaliateCooldownByPlayer.getOrDefault(provokerId, -1L)) return;
+        boolean inCooldown = now < retaliateCooldownByPlayer.getOrDefault(provokerId, -1L);
+        if (inCooldown && !force) return; // force=冷卻中又被打，自衛不被冷卻擋
         Entity e = sl.getEntity(provokerId);
         if (!(e instanceof LivingEntity target) || !target.isAlive() || target == this) return;
         if (target instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
         if (sl.getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL
                 || getAffinity(provokerId) >= 50) {
             warnProvoker(sl, provokerId, "夠了！給我滾，我不想再看到你！");
-            retaliateCooldownByPlayer.put(provokerId, now + 2400);
+            retaliateCooldownByPlayer.put(provokerId, now + 600);
             // 降級不動手也要補耐心保底，否則耐心停在 0 永遠拒聊（紅線驗證抓到）
             patienceByPlayer.put(provokerId,
                     Math.min(patienceMax, Math.max(getPatience(provokerId), 25)));
@@ -956,9 +962,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         retaliateTargetUuid = provokerId;
         retaliateWindupUntilTick = now + 30; // 1.5 秒前搖
-        retaliateUntilTick = retaliateWindupUntilTick + 300; // 追擊上限 15 秒
+        retaliateUntilTick = retaliateWindupUntilTick + 600; // 追擊上限 30 秒
         retaliateHits = 0;
-        retaliateEscalated = false;
+        retaliateEscalated = inCooldown && force; // 收手後還打他=自衛升級，不再留手
         if (this.isSleeping()) this.stopSleeping();
         setEmotion(Depth.Emotion.IRRITATED, 3, "retaliate");
         // 前搖當下強關交易與對話，不讓玩家卡在視窗裡被打（紅線）：
@@ -1008,8 +1014,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             return;
         }
         if (!retaliateEscalated
-                && (retaliateHits >= 3 || target.getHealth() <= 4.0F || now >= retaliateUntilTick)) {
-            endRetaliate(sl, retaliateHits >= 3 ? "hit-limit"
+                && (retaliateHits >= 6 || target.getHealth() <= 4.0F || now >= retaliateUntilTick)) {
+            endRetaliate(sl, retaliateHits >= 6 ? "hit-limit"
                     : target.getHealth() <= 4.0F ? "low-hp" : "timeout");
             return;
         }
@@ -1019,7 +1025,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void endRetaliate(ServerLevel sl, String why) {
         UUID provoker = retaliateTargetUuid;
         if (provoker != null) {
-            retaliateCooldownByPlayer.put(provoker, sl.getGameTime() + 2400); // 冷卻 2 分鐘
+            retaliateCooldownByPlayer.put(provoker, sl.getGameTime() + 600); // 冷卻 30 秒
+            if (!retaliateEscalated) warnProvoker(sl, provoker,
+                    "這次先放過你。再惹我，我不會只打幾下就停。");
             // 耐心補回保底 25（不超過上限），冷卻期間拒聊但不再攻擊，之後自然恢復
             patienceByPlayer.put(provoker,
                     Math.min(patienceMax, Math.max(getPatience(provoker), 25)));
@@ -1029,7 +1037,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (this.getTarget() != null && this.getTarget().getUUID().equals(provoker)) {
             this.setTarget(null);
         }
-        LOGGER.info("[MyNPC] behavior retaliate end npc={} target={} why={} hits={} escalated={} cooldownTicks=2400 patienceAfter={}",
+        LOGGER.info("[MyNPC] behavior retaliate end npc={} target={} why={} hits={} escalated={} cooldownTicks=600 patienceAfter={}",
                 data.name, provoker, why, retaliateHits, retaliateEscalated,
                 provoker == null ? -1 : getPatience(provoker));
         retaliateTargetUuid = null;
@@ -1842,6 +1850,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     // ================= 7d 僱傭 =================
     public boolean isHired() { return employerUuid != null && paidUntilGameTime > 0; }
+    public boolean isHiredBy(UUID playerId) {
+        return isHired() && playerId != null && playerId.equals(employerUuid);
+    }
+    public int hireRemainingMinutes() {
+        if (!isHired() || !(this.level() instanceof ServerLevel sl)) return 0;
+        return (int) Math.max(0, (paidUntilGameTime - sl.getGameTime() + 1199) / 1200);
+    }
     public UUID getEmployerUuid() { return employerUuid; }
     public long getPaidUntilGameTime() { return paidUntilGameTime; }
     public EconomyPreset.HireDef getHireDef() { return hireDef; }
@@ -1994,6 +2009,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
     public String hireOfferLine(UUID playerId) {
         if (!canHire || hireDef == null) return data.name + "：我不接僱傭。";
+        if (isHiredBy(playerId)) return data.name + "：合約還剩約 " + hireRemainingMinutes()
+                + " 分鐘。要解僱按面板「解僱」，要延長按「續約」，不用再付一次僱傭錢。";
         String line = hireLines.getOrDefault("offer", "護衛一趟 {price}，{minutes} 分鐘。先付，路上不加價，提前解僱不退錢。");
         return data.name + "：" + line.replace("{price}", itemLabel(new EconomyPreset.ItemDef(hireDef.price().item(), hirePrice(playerId))))
                 .replace("{minutes}", String.valueOf(hireDef.durationMinutes()))
@@ -2005,8 +2022,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
     /** 付費前檢查（server 六道）：回 null=可付費，否則拒絕台詞。不扣物品。 */
     public String hireRefusal(UUID playerId, int hiresOfPlayer) {
+        return hireRefusal(playerId, hiresOfPlayer, false);
+    }
+    /** allowRenew=false 時已僱傭一律拒絕不扣錢（防反覆按僱傭一直扣，真機回報）。 */
+    public String hireRefusal(UUID playerId, int hiresOfPlayer, boolean allowRenew) {
         if (!canHire || hireDef == null || !hireDef.valid()) return hireLine("refuse", "不接。");
         if (isHired() && !employerUuid.equals(playerId)) return hireLine("busy", "我已經有僱主了。");
+        if (isHiredBy(playerId) && !allowRenew)
+            return "合約還剩約 " + hireRemainingMinutes() + " 分鐘，不用再付錢。"
+                    + "要解僱按面板「解僱」，要延長按「續約」。";
         if (isHired() && employerUuid.equals(playerId) && (!hireDef.renewable() || renewalsUsed >= hireDef.maxRenewals()))
             return "我得休息，改天再談。";
         if (!isHired() && hiresOfPlayer >= 2) return "你已經僱了兩個人，我就不湊熱鬧了。";
@@ -2033,12 +2057,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         LOGGER.info("[MyNPC] hire started npc={} employer={} paid={} until={} renew={} renewals={}",
                 data.name, playerId, paidCount, paidUntilGameTime, renew, renewalsUsed);
         return data.name + "：" + hireLine("accept", "成交。跟緊我，別亂跑。")
-                + "（合約成立：" + data.name + "護衛你約 " + Math.max(1, durationTicks / 1200)
-                + " 分鐘，付 " + paidCount + " 顆綠寶石）";
+                + "（合約成立：護衛你約 " + Math.max(1, durationTicks / 1200)
+                + " 分鐘，付 " + paidCount + " 顆綠寶石；右鍵面板可解僱/續約）";
     }
     /** 手拿指定物品蹲下右鍵付費：檢查全過才扣，檢查與扣除同一方法（防競態）。 */
     public String tryHire(ServerPlayer player, int hiresOfPlayer) {
-        String refusal = hireRefusal(player.getUUID(), hiresOfPlayer);
+        return tryHire(player, hiresOfPlayer, false);
+    }
+    public String tryHire(ServerPlayer player, int hiresOfPlayer, boolean allowRenew) {
+        String refusal = hireRefusal(player.getUUID(), hiresOfPlayer, allowRenew);
         if (refusal != null) {
             LOGGER.info("[MyNPC] hire refused npc={} player={} reason={}", data.name, player.getGameProfile().getName(), refusal);
             return data.name + "：" + refusal;
@@ -2528,7 +2555,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 retaliateEscalated = true; // 警告後還反擊 -> 自衛，解除不致命限制
                 LOGGER.info("[MyNPC] behavior retaliate escalated npc={} target={}", data.name, attackerId);
             }
-            if (attackerId != null && getPatience(attackerId) == 0) maybeRetaliate(attackerId, "hurt-zero");
+            if (attackerId != null && getPatience(attackerId) == 0)
+                maybeRetaliate(attackerId, "hurt-zero", true); // 被打觸發不吃冷卻
             if (source.getEntity() instanceof Player attacker && !attacker.getUUID().equals(employerUuid)) {
                 addAffinity(attacker.getUUID(), Traits.attackAffinityPenalty(traits), "hurt");
                 pinMemory("曾被玩家攻擊，心裡有疙瘩");
@@ -2589,7 +2617,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 1.11.1 不致命：惹毛就打的命中傷害封頂，至少留玩家 2 心（4 HP），不靠停手時機賭
         if (!this.level().isClientSide && !retaliateEscalated
                 && target instanceof LivingEntity le && isRetaliateTarget(le)) {
-            if (le.getHealth() <= 4.0F || retaliateHits >= 3) return false;
+            if (le.getHealth() <= 4.0F || retaliateHits >= 6) return false;
             float dmg = (float) Math.min(4.0D, Math.min(
                     this.getAttributeValue(Attributes.ATTACK_DAMAGE), le.getHealth() - 4.0F));
             boolean hit = dmg > 0 && le.hurt(this.damageSources().mobAttack(this), dmg);
@@ -2597,7 +2625,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 retaliateHits++;
                 double dx = le.getX() - getX(), dz = le.getZ() - getZ();
                 le.knockback(0.4D, -dx, -dz);
-                LOGGER.info("[MyNPC] behavior retaliate hit npc={} target={} hits={}/3 dmg={} targetHp={}",
+                LOGGER.info("[MyNPC] behavior retaliate hit npc={} target={} hits={}/6 dmg={} targetHp={}",
                         data.name, le.getName().getString(), retaliateHits, dmg, le.getHealth());
             }
             return hit;
@@ -2647,6 +2675,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setTarget(null);
             combat = null;
         }
+        protectEmployerTick(serverLevel);
         behaviorModuleTick(serverLevel);
         stuckTick(serverLevel);
         if (combat == null && --decisionCooldown <= 0) {
@@ -2679,6 +2708,37 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 offerStates.clear();
                 LOGGER.info("[MyNPC] trade closed (state) npc={} menuGone={}", data.name, menuGone);
             }
+        }
+    }
+
+    /**
+     * 1.16.2 護衛保護僱主（真機回報「僱傭兵沒有保護我」）：
+     * 舊索敵只認 Monster，攻擊僱主的是 NPC/玩家時完全不理。
+     * 現在僱主最近被誰打、或僱主正在打誰（10 秒內），就鎖定那個目標，
+     * 含 NPC 與玩家；不打僱主本人/自己/同僱主的其他僱傭兵/創造旁觀。
+     */
+    private void protectEmployerTick(ServerLevel level) {
+        if (!isHired() || hireDef == null || !hireDef.combat()) return;
+        if (level.getGameTime() % 10 != Math.floorMod(getUUID().hashCode(), 10)) return;
+        if (!(employerEntity() instanceof LivingEntity employer) || !employer.isAlive()) return;
+        long now = employer.tickCount; // lastHurt*Timestamp 是實體 tickCount，不是 gameTime
+        LivingEntity threat = null;
+        LivingEntity attacker = employer.getLastHurtByMob();
+        if (attacker != null && now - employer.getLastHurtByMobTimestamp() <= 200) threat = attacker;
+        if (threat == null) {
+            LivingEntity employerTarget = employer.getLastHurtMob();
+            if (employerTarget != null && now - employer.getLastHurtMobTimestamp() <= 200)
+                threat = employerTarget;
+        }
+        if (threat == null || !threat.isAlive() || threat == this || threat == employer) return;
+        if (threat instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
+        if (threat instanceof CustomNpc other && other.isHiredBy(employerUuid)) return;
+        if (threat.distanceToSqr(employer) > 32.0D * 32.0D) return;
+        if (getTarget() != threat) {
+            setTarget(threat);
+            LOGGER.info("[MyNPC] hire protect npc={} employer={} threat={} dist={}",
+                    data.name, employer.getName().getString(), threat.getName().getString(),
+                    Math.round(Math.sqrt(distanceToSqr(threat))));
         }
     }
 

@@ -32,12 +32,15 @@ public class ChatScreen extends Screen {
     private final String tradeClosedReason;
     private int questState; // 0 無委託 1 可接 2 進行中（Server 同步）
     private boolean questExpanded = false;
+    private boolean hiredByMe;
+    private int hireRemainingMin;
     private int actionRows = 1;
     private String inputDraft = ""; // rebuild（任務展開/狀態同步）不吃掉打到一半的字
 
     public ChatScreen(String npcUuid, String npcName, boolean canTrade,
                       boolean canHire, boolean canRevive, int hirePrice,
-                      String tradeClosedReason, boolean hasQuests, boolean questActive) {
+                      String tradeClosedReason, boolean hasQuests, boolean questActive,
+                      boolean hiredByMe, int hireRemainingMin) {
         super(Component.literal(npcName));
         this.npcUuid = npcUuid;
         this.npcName = npcName;
@@ -48,6 +51,8 @@ public class ChatScreen extends Screen {
         this.hirePrice = hirePrice;
         this.tradeClosedReason = tradeClosedReason == null ? "" : tradeClosedReason;
         this.questState = !hasQuests ? 0 : questActive ? 2 : 1;
+        this.hiredByMe = hiredByMe;
+        this.hireRemainingMin = hireRemainingMin;
         lines.add("（跟" + npcName + "對話中：打字按 Enter 送出，Esc 結束）");
         if (this.canTrade && !this.tradeClosedReason.isBlank()) {
             lines.add("（" + this.tradeClosedReason + "）");
@@ -70,6 +75,12 @@ public class ChatScreen extends Screen {
     }
 
     public String npcUuid() { return npcUuid; }
+
+    /** 僱傭/解僱/續約後 Server 同步，面板按鈕立刻切換，不用關掉重開。 */
+    public void setHireState(int state) {
+        boolean hired = state == 1;
+        if (hired != hiredByMe) { hiredByMe = hired; if (font != null) rebuildWidgets(); }
+    }
 
     public void addLine(String line) {
         for (String part : line.split("\n")) lines.add(part);
@@ -104,8 +115,16 @@ public class ChatScreen extends Screen {
             acts.add(new Act(closed ? "🛒 交易（打烊）" : "🛒 交易", closed ? 110 : 70, !closed,
                     () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 2, ""))));
         }
-        if (canHire) acts.add(new Act("⚔ 僱傭（" + hirePrice + " 綠寶石）", 130, true,
-                () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 3, ""))));
+        if (canHire && hiredByMe) {
+            // 1.16.2 真機回報：已僱傭不再顯示僱傭鈕反覆扣錢，改解僱＋續約分開
+            acts.add(new Act("⚔ 解僱（剩約" + hireRemainingMin + "分，不退錢）", 190, true,
+                    () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 7, ""))));
+            acts.add(new Act("續約（" + hirePrice + " 綠寶石）", 120, true,
+                    () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 8, ""))));
+        } else if (canHire) {
+            acts.add(new Act("⚔ 僱傭（" + hirePrice + " 綠寶石）", 130, true,
+                    () -> PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 3, ""))));
+        }
         String questLabel = questState == 2 ? "📋 任務（進行中）"
                 : questState == 1 ? "📋 任務（可接）" : "📋 任務（無委託）";
         acts.add(new Act(questLabel, 118, questState > 0, () -> {

@@ -201,8 +201,8 @@ public final class ModNetworking {
             if (!(player.serverLevel().getEntity(uuid) instanceof CustomNpc npc)) return;
             // 只認 Server 端記錄的對話對象，不認 Client 宣稱
             if (!uuid.equals(com.example.mynpc.platform.chat.ChatService.pendingNpc(player))) return;
-            if (payload.kind() < 0 || payload.kind() > 6) return;
-            if ((payload.kind() >= 2 && payload.kind() <= 6)
+            if (payload.kind() < 0 || payload.kind() > 8) return;
+            if ((payload.kind() >= 2 && payload.kind() <= 8)
                     && player.distanceToSqr(npc) > 64.0D) {
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                         new ChatPayloads.Reply(npc.getUUID().toString(), "太遠了，走近一點（8 格內）再操作。"));
@@ -220,12 +220,20 @@ public final class ModNetworking {
                 }
                 return;
             }
-            if (payload.kind() == 3) {
-                // 1.7 對話畫面僱傭按鈕：報價確認後走 tryHire（手拿綠寶石檢查在 tryHire 內）
-                String msg = npc.tryHire(player, CustomNpc.countHires(player.serverLevel(), player.getUUID()));
-                // 私人對話：結果進對話 GUI，不跳世界聊天欄；不結束對話，玩家 Esc 才結束
+            if (payload.kind() == 3 || payload.kind() == 7 || payload.kind() == 8) {
+                // 1.16.2：僱傭(3)不續約防反覆扣錢、解僱(7)只有僱主、續約(8)才扣錢延長
+                String msg;
+                if (payload.kind() == 7) {
+                    msg = npc.isHiredBy(player.getUUID()) ? npc.endContract("dismiss")
+                            : npc.getNpcName() + "：你不是我的僱主，沒得解僱。";
+                } else {
+                    msg = npc.tryHire(player,
+                            CustomNpc.countHires(player.serverLevel(), player.getUUID()),
+                            payload.kind() == 8);
+                }
                 net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
-                        new ChatPayloads.Reply(npc.getUUID().toString(), msg));
+                        new ChatPayloads.Reply(npc.getUUID().toString(), msg, -1,
+                                npc.isHiredBy(player.getUUID()) ? 1 : 0));
                 return;
             }
             if (payload.kind() == 4) {
