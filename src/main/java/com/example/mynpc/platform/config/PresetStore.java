@@ -957,7 +957,7 @@ public final class PresetStore {
             id = base + "_" + n++;
         }
         NpcData out = new NpcData(id, data.name, data.profession, data.personaPrompt,
-                data.worldId, data.skinId, NpcData.CURRENT_FORMAT_VERSION, data.idleLines);
+                data.worldId, data.skinId, NpcData.CURRENT_FORMAT_VERSION, data.idleLines, data.skinModel);
         Files.writeString(dir.resolve(id + ".json"), out.toJson() + "\n", StandardCharsets.UTF_8);
         LOGGER.info("[MyNPC] template exported id={} name={} file={}", id, data.name, dir.resolve(id + ".json"));
         return id;

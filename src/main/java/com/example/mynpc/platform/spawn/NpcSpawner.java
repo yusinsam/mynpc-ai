@@ -78,7 +78,7 @@ public final class NpcSpawner {
         npc.moveTo(pos.x, pos.y, pos.z, yaw, 0.0F);
         npc.applyData(new NpcData(null, cleanName, template.profession,
                 template.personaPrompt, template.worldId, cleanSkinId,
-                NpcData.CURRENT_FORMAT_VERSION, template.idleLines));
+                NpcData.CURRENT_FORMAT_VERSION, template.idleLines, template.skinModel));
         // D1：深度預設依模板 id 套用（耐心/情緒/作息/弱點/台詞複製進活體）。
         npc.applyDepthPreset(PresetStore.depthPreset(template.id));
         // 第七步：交易/任務/秘密依模板 id 套用（實體 id 之後換 UUID，這裡先套）。
@@ -93,7 +93,7 @@ public final class NpcSpawner {
             if (template.idleLines.isEmpty() && !prof.idleLines().isEmpty()) {
                 npc.applyData(new NpcData(npc.getData().id, cleanName, template.profession,
                         template.personaPrompt, template.worldId, cleanSkinId,
-                        NpcData.CURRENT_FORMAT_VERSION, prof.idleLines()));
+                        NpcData.CURRENT_FORMAT_VERSION, prof.idleLines(), template.skinModel));
             }
         }
         npc.setTemplateId(template.id);

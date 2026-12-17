@@ -18,7 +18,8 @@ public final class NpcData {
     public final String profession;    // 職業：商人/雇傭兵/村民/守衛/自訂
     public final String personaPrompt; // 人設（背景、個性、說話風格全寫這一段）
     public final String worldId;       // 所屬世界觀 ID，可為空字串
-    public final int skinId;           // 內建貼圖編號（不做動態 Skin）
+    public final int skinId;           // 內建貼圖編號（1.13a 內建庫，不做外部動態 Skin）
+    public final String skinModel;     // classic/slim（1.13a，舊檔缺欄位=classic）
     public final int formatVersion;
     public final List<String> idleLines; // 閒置台詞（第六步），可為空清單
 
@@ -29,12 +30,19 @@ public final class NpcData {
 
     public NpcData(String id, String name, String profession, String personaPrompt,
                    String worldId, int skinId, int formatVersion, List<String> idleLines) {
+        this(id, name, profession, personaPrompt, worldId, skinId, formatVersion, idleLines, "classic");
+    }
+
+    public NpcData(String id, String name, String profession, String personaPrompt,
+                   String worldId, int skinId, int formatVersion, List<String> idleLines,
+                   String skinModel) {
         this.id = id == null || id.isBlank() ? UUID.randomUUID().toString() : id;
         this.name = name == null ? "" : name;
         this.profession = profession == null ? "" : profession;
         this.personaPrompt = personaPrompt == null ? "" : personaPrompt;
         this.worldId = worldId == null ? "" : worldId;
         this.skinId = skinId;
+        this.skinModel = SkinModel.sanitize(skinModel).id();
         this.formatVersion = formatVersion;
         this.idleLines = idleLines == null ? List.of() : List.copyOf(idleLines);
     }
@@ -53,6 +61,7 @@ public final class NpcData {
                 + "\"personaPrompt\":\"" + JsonUtil.escape(personaPrompt) + "\","
                 + "\"worldId\":\"" + JsonUtil.escape(worldId) + "\","
                 + "\"skinId\":" + skinId + ","
+                + "\"skinModel\":\"" + skinModel + "\","
                 + "\"idleLines\":" + idleLinesJson()
                 + "}";
     }
@@ -77,7 +86,8 @@ public final class NpcData {
                 m.getOrDefault("worldId", ""),
                 parseIntOr(m.get("skinId"), 0),
                 parseIntOr(m.get("formatVersion"), CURRENT_FORMAT_VERSION),
-                JsonUtil.parseStringArray(json, "idleLines"));
+                JsonUtil.parseStringArray(json, "idleLines"),
+                m.getOrDefault("skinModel", "classic"));
     }
 
     private static int parseIntOr(String s, int fallback) {
@@ -87,14 +97,14 @@ public final class NpcData {
 
     @Override public boolean equals(Object o) {
         if (!(o instanceof NpcData other)) return false;
-        return skinId == other.skinId && formatVersion == other.formatVersion
+        return skinId == other.skinId && skinModel.equals(other.skinModel) && formatVersion == other.formatVersion
                 && id.equals(other.id) && name.equals(other.name)
                 && profession.equals(other.profession) && personaPrompt.equals(other.personaPrompt)
                 && worldId.equals(other.worldId) && idleLines.equals(other.idleLines);
     }
 
     @Override public int hashCode() {
-        return Objects.hash(id, name, profession, personaPrompt, worldId, skinId, formatVersion, idleLines);
+        return Objects.hash(id, name, profession, personaPrompt, worldId, skinId, skinModel, formatVersion, idleLines);
     }
 
     @Override public String toString() {

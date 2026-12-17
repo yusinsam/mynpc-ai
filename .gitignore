@@ -28,3 +28,8 @@ repo
 config/mynpc.properties
 *.properties.local
 .env
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+saves/
+ai_config.json
+hs_err_pid*.log

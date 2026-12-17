@@ -79,6 +79,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Integer> SKIN_ID =
             SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<String> SKIN_MODEL =
+            SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.STRING);
 
     /** 行為白名單。STOP 是 LLM 用的說法，進來轉成 STAY；SCHEDULE 是村民作息（內部用）。 */
     public enum Behavior {NONE, FOLLOW, STAY, PATROL, WANDER, HOME, SCHEDULE}
@@ -344,10 +346,22 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         super.defineSynchedData(builder);
         builder.define(NPC_NAME, "");
         builder.define(SKIN_ID, 0);
+        builder.define(SKIN_MODEL, "classic");
     }
 
     public NpcData getData() { return data; }
     public int getSkinId() { return this.entityData.get(SKIN_ID); }
+    /** 1.13a：classic/slim，SynchedEntityData 同步，多人一致。 */
+    public String getSkinModel() { return this.entityData.get(SKIN_MODEL); }
+    public boolean isSlimSkin() { return "slim".equals(getSkinModel()); }
+    public void setSkinModel(String model) {
+        String clean = com.example.mynpc.core.SkinModel.sanitize(model).id();
+        applyData(new NpcData(data.id, data.name, data.profession, data.personaPrompt,
+                data.worldId, data.skinId, data.formatVersion, data.idleLines, clean));
+        if (!this.level().isClientSide) {
+            LOGGER.info("[MyNPC] skin model set npc={} skinId={} model={}", data.name, data.skinId, clean);
+        }
+    }
     public String getNpcName() { return this.entityData.get(NPC_NAME); }
     public Behavior getBehavior() { return behavior == null ? Behavior.NONE : behavior; }
     public BlockPos getHomePos() { return homePos; }
@@ -819,7 +833,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             LOGGER.info("[MyNPC] schedule phase npc={} phase={} dayTime={}",
                     data.name, phase, level.getDayTime() % 24000L);
             lastPhase = phase;
-            if (phase != Depth.Phase.SLEEP && this.isSleeping()) this.stopSleeping();
+            // 1.13 防呆：交易/對話開著不切作息（不吵醒、不走開關窗）；結束後下一輪自然切
+            boolean interacting = tradingPlayer != null || conversingWith != null;
+            if (!interacting && phase != Depth.Phase.SLEEP && this.isSleeping()) this.stopSleeping();
         }
         // 弱點情緒觸發：打雷怕雷者、夜晚怕黑者（設計第 5 節）
         if (level.isThundering() && weaknessThunder >= 2) {
@@ -961,7 +977,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void setCustomTrades(java.util.List<EconomyPreset.TradeDef> defs) {
         tradeStates.clear();
         if (!isPriest() && defs != null) {
-            defs.stream().limit(16).map(EconomyPreset.TradeDef::clamped)
+            // 1.13 防呆：綠寶石換綠寶石（套利）丟棄；同物品只留最便宜一筆
+            java.util.Map<String, EconomyPreset.TradeDef> best = new java.util.LinkedHashMap<>();
+            for (EconomyPreset.TradeDef d0 : defs) {
+                EconomyPreset.TradeDef d = d0.clamped();
+                if ("minecraft:emerald".equals(d.buy().item())
+                        && "minecraft:emerald".equals(d.sell().item())) continue;
+                best.merge(d.sell().item(), d,
+                        (a, b) -> a.buy().count() <= b.buy().count() ? a : b);
+            }
+            best.values().stream().limit(16)
                     .forEach(d -> tradeStates.add(new TradeState(d, 0)));
         }
         canTrade = !tradeStates.isEmpty() && !isPriest();
@@ -1267,7 +1292,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 data.name, buyer == null ? "?" : buyer.getGameProfile().getName(),
                 offer.getResult().getHoverName().getString(), offer.getUses(), offer.getMaxUses());
         if (buyer instanceof ServerPlayer sp) {
-            if (dailyCount(sp.getUUID(), "trade") < 3) {
+            // 1.13 防呆：付的跟拿的是同一種東西（等價互換）不給好感/經驗，防刷
+            boolean sameItemSwap = matched != null
+                    && matched.def.buy().item().equals(matched.def.sell().item());
+            if (!sameItemSwap && dailyCount(sp.getUUID(), "trade") < 3) {
                 bumpDaily(sp.getUUID(), "trade");
                 addAffinity(sp.getUUID(), 1, "trade");
                 gainGrowthXp(Growth.XP_TRADE, "trade");
@@ -1854,7 +1882,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     public void setNpcName(String name) {
         applyData(new NpcData(data.id, name, data.profession, data.personaPrompt,
-                data.worldId, data.skinId, data.formatVersion, data.idleLines));
+                data.worldId, data.skinId, data.formatVersion, data.idleLines, data.skinModel));
     }
 
     /** 1.0 編輯：改人設（寫回 NBT 由 addAdditionalSaveData 統一處理）。 */
@@ -1867,14 +1895,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 1.0 編輯：改外觀（SynchedEntityData 同步 client）。 */
     public void setSkinId(int skinId) {
         applyData(new NpcData(data.id, data.name, data.profession, data.personaPrompt,
-                data.worldId, skinId, data.formatVersion, data.idleLines));
+                data.worldId, skinId, data.formatVersion, data.idleLines, data.skinModel));
     }
 
     /** 1.0 編輯：改職業，行為跟著換成新職業預設、水域成本重算。 */
     public void setProfession(String profession) {
         String prof = profession == null ? "" : profession.strip();
         applyData(new NpcData(data.id, data.name, prof, data.personaPrompt,
-                data.worldId, data.skinId, data.formatVersion, data.idleLines));
+                data.worldId, data.skinId, data.formatVersion, data.idleLines, data.skinModel));
         if (!"雇傭兵".equals(prof)) {
             this.setPathfindingMalus(PathType.WATER, 8.0F);
             this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
@@ -1892,6 +1920,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.data = newData;
         this.entityData.set(NPC_NAME, data.name);
         this.entityData.set(SKIN_ID, data.skinId);
+        this.entityData.set(SKIN_MODEL, data.skinModel);
         if (!data.name.isEmpty()) {
             this.setCustomName(Component.literal(data.name));
             this.setCustomNameVisible(true);
@@ -2299,8 +2328,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 return;
             }
         }
-        // D1 作息覆蓋層（設計 3.1）：跟隨/戰鬥優先於作息，其餘到點切換。
-        if (b != Behavior.FOLLOW && this.getTarget() == null) {
+        // D1 作息覆蓋層（設計 3.1）：跟隨/戰鬥/交易/對話優先於作息，其餘到點切換。
+        if (b != Behavior.FOLLOW && this.getTarget() == null
+                && tradingPlayer == null && conversingWith == null && !isHired()) {
             Depth.Phase phase = currentPhase();
             if (phase == Depth.Phase.SLEEP) {
                 if (scheduleTimeout(level, phase)) return;
@@ -2696,6 +2726,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tag.putString("Profession", data.profession);
         tag.putString("Persona", data.personaPrompt);
         tag.putInt("SkinId", data.skinId);
+        tag.putString("SkinModel", data.skinModel);
         tag.putString("NpcId", data.id);
         tag.putString("WorldId", data.worldId);
         tag.putString("MemorySummary", memorySummary);
@@ -2887,7 +2918,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         applyData(new NpcData(id, tag.getString("NpcName"), tag.getString("Profession"),
                 tag.getString("Persona"), tag.getString("WorldId"),
-                tag.getInt("SkinId"), formatVersion, idleLines));
+                tag.getInt("SkinId"), formatVersion, idleLines,
+                tag.contains("SkinModel") ? tag.getString("SkinModel") : "classic"));
         // D1 深度狀態還原（舊存檔缺欄位給預設，不爆）
         patienceMax = tag.contains("PatienceMax") ? Math.max(10, Math.min(120, tag.getInt("PatienceMax"))) : 60; // 含特質 delta 的合法範圍
         patience = tag.contains("Patience")

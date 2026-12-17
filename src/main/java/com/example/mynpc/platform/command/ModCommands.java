@@ -274,6 +274,16 @@ public final class ModCommands {
                                                     npc.setSkinId(id);
                                                     return "「" + npc.getNpcName() + "」外觀改為 skinId=" + id;
                                                 })))))
+                .then(Commands.literal("setskinmodel").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("model", StringArgumentType.word())
+                                        .executes(ctx -> editNpc(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name"), npc -> {
+                                                    String m = StringArgumentType.getString(ctx, "model");
+                                                    npc.setSkinModel(m);
+                                                    return "「" + npc.getNpcName() + "」手臂改為 "
+                                                            + npc.getSkinModel() + "（slim=細/classic=粗）";
+                                                })))))
                 .then(Commands.literal("setprofession").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("profession", StringArgumentType.string())
@@ -840,12 +850,12 @@ public final class ModCommands {
             Depth.Schedule s = com.example.mynpc.platform.spawn.AdvancedOptions.schedulePreset(f[0]);
             if (s == null && f.length >= 3) {
                 try {
-                    s = com.example.mynpc.platform.spawn.AdvancedOptions.scheduleFromHours(
+                    s = com.example.mynpc.platform.spawn.AdvancedOptions.scheduleFromHoursValid(
                             Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]));
                 } catch (NumberFormatException ignored) { }
             }
             if (s == null) {
-                source.sendFailure(Component.literal("作息格式：early/nightowl/guard/default，或三個小時如 6 18 22"));
+                source.sendFailure(Component.literal("作息不合法：工作/休息/睡覺每段至少 1 小時，如 6 18 22；或用 early/nightowl/guard/default"));
                 return 0;
             }
             npc.setSchedule(s);
@@ -886,6 +896,7 @@ public final class ModCommands {
                         + " 跟隨目標=" + npc.getFollowTarget()
                         + " 水域尋路成本=" + npc.getWaterMalus()
                         + " 閒置台詞=" + npc.getData().idleLines.size() + " 句"
+                        + " 外觀=skin" + npc.getSkinId() + "/" + npc.getSkinModel()
                         + " 行為模塊=" + npc.behaviorModulesCsv()
                         + " 成長等級=" + npc.getGrowthLevel() + " 經驗=" + npc.getGrowthXp()
                         + " 裝備=" + npc.equipmentSummary()), false);

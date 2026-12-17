@@ -48,6 +48,7 @@ public class CreateNpcScreen extends Screen {
     private String name;
     private String persona;
     private int skinId;
+    private boolean slimSkin = false; // 1.13a classic/slim
     private int professionIdx = 0;
     private int factionIdx = 0;
     private boolean customFaction = false;   // 目前選的是自訂勢力（非既有 7 個）
@@ -142,6 +143,7 @@ public class CreateNpcScreen extends Screen {
                 }
                 modulesTouched = true;
             }
+            if (o.has("skinModel")) slimSkin = "slim".equals(o.get("skinModel").getAsString());
             if (o.has("behavior") && o.get("behavior").isJsonPrimitive()) {
                 selectedBehavior = o.get("behavior").getAsString();
             }
@@ -203,7 +205,7 @@ public class CreateNpcScreen extends Screen {
     private int contentHeight() {
         int h = layH, g = layGap;
         if (professionPage) return 11 + 3 * (h + g) - g + g + h;
-        if (skinPage) return 11 + 8 * (h + g) - g + g + h; // 31 skin / 4 欄 = 8 列
+        if (skinPage) return 11 + 8 * (h + g) - g + g + h + g + h; // 31 skin 8 列+模型切換+返回
         if (factionPage) return 11 + 4 * (h + g) - g + g
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
@@ -365,7 +367,14 @@ public class CreateNpcScreen extends Screen {
                         rebuildWidgets();
                     }).bounds(bx, by, colW, h).build());
         }
-        y += 6 * (h + g) - g + g;
+        y += 8 * (h + g) - g + g;
+        addRenderableWidget(Button.builder(Component.literal(
+                        "手臂粗細：" + (slimSkin ? "細手臂 Slim（3px）" : "粗手臂 Classic（4px）") + "（點我切換）"), b -> {
+                    slimSkin = !slimSkin;
+                    statusLine = "手臂改成" + (slimSkin ? "細手臂 Slim" : "粗手臂 Classic") + "。";
+                    rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        y += h + g;
         addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改外觀）"), b -> {
                     skinPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
@@ -669,7 +678,7 @@ public class CreateNpcScreen extends Screen {
     }
 
     private Component skinLabel() {
-        return Component.literal("外觀：" + SKIN_NAMES[skinId] + " ▼");
+        return Component.literal("外觀：" + SKIN_NAMES[skinId] + (slimSkin ? "・細手臂" : "・粗手臂") + " ▼");
     }
 
     private Component professionLabel() {
@@ -746,6 +755,7 @@ public class CreateNpcScreen extends Screen {
     private String extraJson() {
         JsonObject o = new JsonObject();
         o.addProperty("professionId", PROFESSIONS[professionIdx][0]);
+        o.addProperty("skinModel", slimSkin ? "slim" : "classic");
         JsonArray arr = new JsonArray();
         selectedTraits.forEach(arr::add);
         o.add("traits", arr);

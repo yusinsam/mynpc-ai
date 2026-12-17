@@ -61,7 +61,7 @@ public record EconomyPreset(List<TradeDef> trades, List<QuestDef> quests,
                            String restock) {
         public TradeDef clamped() {
             return new TradeDef(buy.clamped(), buyB == null ? null : buyB.clamped(),
-                    sell.clamped(), Math.max(1, Math.min(999, maxUses)),
+                    sell.clamped(), Math.max(1, Math.min(64, maxUses)), // 1.13 防呆上限 64
                     "never".equals(restock) ? "never" : "daily");
         }
     }

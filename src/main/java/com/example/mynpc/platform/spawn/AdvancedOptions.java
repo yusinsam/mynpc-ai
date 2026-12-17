@@ -27,17 +27,20 @@ import org.slf4j.Logger;
 public record AdvancedOptions(String professionId, List<String> traits, int patience,
                               String secretTopic, String secretEvade, String factionId,
                               String weaknesses, String behavior, String behaviorModules,
-                              Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades) {
+                              Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades,
+                              String skinModel) {
     // schedule/trades=null 表示封包沒帶（依職業預設不覆寫）；trades 空清單=明確不賣
 
     /** weaknesses=null 表示封包沒帶欄位（舊 GUI）：不覆寫既有弱點，凱怕水保底不壞。 */
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null);
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null);
 
     public static AdvancedOptions parse(String json) {
         if (json == null || json.isBlank()) return DEFAULT;
+        // 1.13 防呆：extraJson 大小上限，防惡意 client 塞爆
+        if (json.length() > 8192) { LOGGER.warn("[MyNPC] extraJson too large len={}", json.length()); return DEFAULT; }
         try {
             JsonObject o = JsonParser.parseString(json).getAsJsonObject();
             String prof = str(o, "professionId");
@@ -56,9 +59,11 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String topic = cut(str(o, "secretTopic"), 60);
             String evade = cut(str(o, "secretEvade"), 80);
             String faction = Factions.sanitize(str(o, "factionId"));
+            String skinModel = o.has("skinModel")
+                    ? com.example.mynpc.core.SkinModel.sanitize(str(o, "skinModel")).id() : null;
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
                     parseWeaknesses(o), parseBehavior(o), parseModules(o),
-                    parseSchedule(o), parseTrades(o));
+                    parseSchedule(o), parseTrades(o), skinModel);
         } catch (Exception e) {
             return DEFAULT;
         }
@@ -130,6 +135,12 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                 hourToTick(workEnd), hourToTick(sleepStart),
                 hourToTick(sleepStart), hourToTick(workStart)).clamped();
     }
+    /** 1.13 防呆：指令/GUI 共用作息驗證，三段各至少 1 小時，非法回 null。 */
+    public static Depth.Schedule scheduleFromHoursValid(int ws, int we, int ss) {
+        ws = clampHour(ws); we = clampHour(we); ss = clampHour(ss);
+        if (segLen(ws, we) < 1 || segLen(we, ss) < 1 || segLen(ss, ws) < 1) return null;
+        return scheduleFromHours(ws, we, ss);
+    }
     /** 作息預設選單；profession/未知回 null=依職業。 */
     public static Depth.Schedule schedulePreset(String id) {
         return switch (id == null ? "" : id.strip().toLowerCase()) {
@@ -149,9 +160,12 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         int we = clampHour(intOr(s, "workEnd", 18));
         int ss = clampHour(intOr(s, "sleepStart", 22));
         if (ws == we || we == ss || ss == ws) return null; // 三段重疊不合法，退職業預設
+        // 1.13 防呆：每段至少 1 小時（>=1000 ticks），跨午夜用環形長度算
+        if (segLen(ws, we) < 1 || segLen(we, ss) < 1 || segLen(ss, ws) < 1) return null;
         return scheduleFromHours(ws, we, ss);
     }
     private static int clampHour(int h) { return Math.floorMod(h, 24); }
+    private static int segLen(int from, int to) { return Math.floorMod(to - from, 24); }
     private static int intOr(JsonObject o, String k, int def) {
         try { return o.has(k) ? o.get(k).getAsInt() : def; } catch (Exception e) { return def; }
     }
@@ -159,13 +173,20 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     // ---- 1.12 交易自訂：白名單物品、綠寶石價格夾限，Server 不信任 Client ----
     public static final java.util.Set<String> TRADE_ITEMS = java.util.Set.of(
             "apple", "bread", "torch", "coal", "iron_ingot", "cake", "cookie",
-            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", "emerald",
+            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", // 1.13 防呆：綠寶石不可賣，防套利
             "iron_pickaxe", "iron_sword", "baked_potato", "carrot", "potato");
     private static EconomyPreset.TradeDef trade(int emeralds, String sell, int count) {
+        // 1.13 防呆：數量不超過該物品堆疊上限（蛋糕/工具=1），價格至少 1
+        int maxStack = 64;
+        try {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("minecraft", sell));
+            if (item != null) maxStack = new net.minecraft.world.item.ItemStack(item).getMaxStackSize();
+        } catch (Exception ignored) { }
         return new EconomyPreset.TradeDef(
                 new EconomyPreset.ItemDef("minecraft:emerald", Math.max(1, Math.min(64, emeralds))),
                 null,
-                new EconomyPreset.ItemDef("minecraft:" + sell, Math.max(1, Math.min(64, count))),
+                new EconomyPreset.ItemDef("minecraft:" + sell, Math.max(1, Math.min(maxStack, count))),
                 12, "daily").clamped();
     }
     /** 交易預設選單；profession/未知回 null=依職業，none=明確不賣。 */
@@ -226,7 +247,9 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     }
 
     private static String cut(String s, int max) {
-        return s.length() > max ? s.substring(0, max) : s;
+        // 1.13 防呆：清控制字元/換行，防 prompt 分隔符注入
+        String clean = s.replaceAll("\\p{Cntrl}", " ").replace("|", " ").strip();
+        return clean.length() > max ? clean.substring(0, max) : clean;
     }
 
     /** 套到活體：職業（行為/作息/交易任務僱傭套餐）、特質、耐心、秘密、勢力。 */
@@ -255,6 +278,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             } catch (IllegalArgumentException ignored) { }
         }
         // 1.12 作息/交易自訂在職業套餐之後套（玩家選的贏）；沒帶欄位不覆寫
+        if (skinModel != null) npc.setSkinModel(skinModel);
         if (schedule != null) npc.setSchedule(schedule);
         if (trades != null) npc.setCustomTrades(trades);
         if ("priest".equals(professionId)) {
@@ -282,6 +306,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         o.addProperty("weaknesses", npc.weaknessString());
         o.addProperty("behavior", npc.getBehavior().name());
         o.addProperty("behaviorModules", npc.behaviorModulesCsv());
+        o.addProperty("skinModel", npc.getSkinModel());
         // 1.12 編輯預填：目前作息（小時）與交易表
         Depth.Schedule sc = npc.getSchedule();
         JsonObject sched = new JsonObject();

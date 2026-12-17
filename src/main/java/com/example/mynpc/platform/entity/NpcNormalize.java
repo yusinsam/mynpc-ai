@@ -103,6 +103,12 @@ public final class NpcNormalize {
             tag.putInt("SkinId", 0);
             r.add("skinIdReset");
         }
+        // 1.13a：skinModel 只認 classic/slim，舊存檔缺欄位補 classic
+        String sm = tag.getString("SkinModel");
+        if (!"classic".equals(sm) && !"slim".equals(sm)) {
+            tag.putString("SkinModel", "classic");
+            r.add("skinModelReset");
+        }
 
         // ---- 行為/家點/跟隨 ----
         String behavior = tag.getString("Behavior");
@@ -265,6 +271,11 @@ public final class NpcNormalize {
             if (skinId < 0 || skinId >= NpcSpawner.SKIN_COUNT) {
                 t.putInt("SkinId", 0);
                 r.add("skinIdReset");
+            }
+            String sm2 = t.getString("SkinModel");
+            if (!"classic".equals(sm2) && !"slim".equals(sm2)) {
+                t.putString("SkinModel", "classic");
+                r.add("skinModelReset");
             }
             boolField(t, "Gone", false, r);
             if (!t.contains("Alive", Tag.TAG_BYTE)) {
