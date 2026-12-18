@@ -26,6 +26,9 @@ import java.util.List;
  * 點擊與拖拉用位移門檻 <4px 區分，切換中心 NPC 視角歸零，可重置視角。
  * 兩段式拉取、seq＋uuid 防舊快照、法則 Server 確認才翻轉（同 1.6）。
  * 真人 GUI 拖拉手感未驗證，屬 beta。
+ * 1.16.5（真機回報）：選中邊明細欄改不透明實心底＋邊框（舊半透明底
+ * 讓圖上名字分數透出來疊字看不清），加「關閉」鈕；再點同一分數或
+ * 點圖區空白處也可關。拖拉/縮放邏輯不動（真機已通過）。
  */
 public class GodScreen extends Screen {
     private static final String[] TABS = {"總覽", "詳情", "關係圖", "歷史年表", "世界法則"};
@@ -44,6 +47,8 @@ public class GodScreen extends Screen {
     private String selected = "";
     private String center = "";
     private int selectedEdge = -1;
+    private int detailPanelScroll = 0; // 明細欄內捲動（長因子清單不溢出）
+    private int detailContentH = 0;
     private int listScroll = 0;
     private int detailScroll = 0;
     private int factorScroll = 0;
@@ -91,8 +96,9 @@ public class GodScreen extends Screen {
                     if (r.get("alive").getAsBoolean()) { selected = str(r, "uuid"); center = selected; break; }
                 }
             }
-            if (!center.equals(lastGraphCenter)) { // 切換中心 NPC：視角歸零
+            if (!center.equals(lastGraphCenter)) { // 切換中心 NPC：視角歸零＋關明細欄
                 lastGraphCenter = center;
+                selectedEdge = -1;
                 resetGraphView();
             }
             if (widgetsReady && font != null) rebuildWidgets();
@@ -157,13 +163,15 @@ public class GodScreen extends Screen {
             String label = tabW < 52 ? TABS_SHORT[i] : TABS[i];
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                         tab = t;
+                        selectedEdge = -1; // 切分頁清明細欄，不殘留到別頁
                         if (t == TAB_HISTORY) request(2);
                         rebuildWidgets();
                     }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
         }
         int btnX = width - btnW * 2 - 10;
         addRenderableWidget(Button.builder(Component.literal(narrow() ? "整理" : "重新整理"),
-                b -> { request(0); request(1); }).bounds(btnX, 6, btnW, 18).build());
+                b -> { selectedEdge = -1; request(0); request(1); })
+                .bounds(btnX, 6, btnW, 18).build());
         addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
                 .bounds(btnX + btnW + 4, 6, btnW, 18).build());
         addRenderableWidget(Button.builder(Component.literal(aliveOnly ? "只看存活：開" : "只看存活：關"),
@@ -203,7 +211,13 @@ public class GodScreen extends Screen {
         }
     }
 
-    @Override public void onClose() { action("close", "", ""); super.onClose(); }
+    @Override public void onClose() { selectedEdge = -1; action("close", "", ""); super.onClose(); }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 256) selectedEdge = -1; // Esc：先清明細欄再關畫面
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
     @Override public boolean isPauseScreen() { return false; }
 
     @Override
@@ -219,7 +233,7 @@ public class GodScreen extends Screen {
         switch (tab) {
             case TAB_SUMMARY -> renderSummaryTab(g, mouseX, mouseY);
             case TAB_DETAIL -> renderDetail(g);
-            case TAB_GRAPH -> renderGraphPage(g);
+            case TAB_GRAPH -> renderGraphPage(g, mouseX, mouseY);
             case TAB_HISTORY -> renderHistory(g);
             case TAB_RULES -> renderRules(g);
             default -> { }
@@ -418,7 +432,7 @@ public class GodScreen extends Screen {
      * 1.16.4 關係圖地圖式：固定間隔（內圈半徑 95、外圈 180、第三圈 265 世界座標），
      * 不依視窗大小壓縮；全部邊一次畫，拖拉平移、滾輪縮放看全圖。
      */
-    private void renderGraphPage(GuiGraphics g) {
+    private void renderGraphPage(GuiGraphics g, int mouseX, int mouseY) {
         nodeBoxes.clear(); capsuleBoxes.clear();
         int rx = centerX();
         if (!data.has("graph")) { g.drawString(font, "載入關係圖中…", rx, 40, 0xFFFFFF); return; }
@@ -428,7 +442,7 @@ public class GodScreen extends Screen {
                         + " 眼中的大家（拖拉移動、滾輪縮放、點名字換中心、點分數看理由）共 "
                         + edges.size() + " 條", centerW() - 4),
                 rx, 36, 0xFFFFAA);
-        g.drawString(font, trunc("縮放 " + Math.round(zoom * 100) + "%（beta：真人拖拉手感未驗證）",
+        g.drawString(font, trunc("縮放 " + Math.round(zoom * 100) + "%（點分數看明細，再點一次或點空白關閉）",
                 centerW() - 4), rx, 48, 0x888888);
         int areaX = rx, areaW = centerW() - 4;
         int areaY = graphTop(), areaH = Math.max(40, graphBottom() - areaY);
@@ -521,18 +535,71 @@ public class GodScreen extends Screen {
         if (edges.isEmpty()) g.drawString(font, "這隻還沒有關係邊",
                 centerScr[0] - 40, centerScr[1] + 26, 0xAAAAAA);
         g.disableScissor();
-        // 選中邊因子覆蓋框（圖區左下，不再佔固定右欄）
-        if (selectedEdge >= 0 && selectedEdge < edges.size()) {
-            int boxW = Math.min(300, areaW - 8);
-            int boxX = areaX + 4;
-            int boxY = areaY + areaH - 92;
-            if (boxY > areaY + 8) {
-                g.fill(boxX - 3, boxY - 3, boxX + boxW + 3, areaY + areaH - 2, 0xD0000000);
-                g.enableScissor(boxX, boxY, boxX + boxW, areaY + areaH - 4);
-                renderSelectedEdgeFactors(g, boxX, boxY, boxW);
-                g.disableScissor();
+        // 選中邊明細欄（圖區左下覆蓋框）：1.16.5 不透明實心底＋邊框，
+        // 圖內容不再透出來疊字；右上「關閉」鈕（自繪在最上層，widget 會被覆蓋框蓋住）。
+        // 欄底在 graphBottom 之上，不擋傳送/編輯/重置視角按鈕。
+        if (selectedEdge >= 0 && selectedEdge < edges.size() && detailPanelVisible()) {
+            // 明細欄 z-order 最高：先 flush 圖層，再整欄抬 z 繪製，
+            // 否則圖上文字（z 較高）會浮到明細欄底之上疊字
+            g.flush();
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 200);
+            int boxX = detailBoxX(), boxY = detailBoxY();
+            int boxW = detailBoxW(), boxH = detailBoxH();
+            g.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0xFF11161C);
+            g.fill(boxX, boxY, boxX + boxW, boxY + 1, 0xFF8A93A3);
+            g.fill(boxX, boxY + boxH - 1, boxX + boxW, boxY + boxH, 0xFF8A93A3);
+            g.fill(boxX, boxY, boxX + 1, boxY + boxH, 0xFF8A93A3);
+            g.fill(boxX + boxW - 1, boxY, boxX + boxW, boxY + boxH, 0xFF8A93A3);
+            int maxScroll = Math.max(0, detailContentH - (boxH - 12));
+            detailPanelScroll = Math.max(0, Math.min(maxScroll, detailPanelScroll));
+            g.enableScissor(boxX + 2, boxY + 2, boxX + boxW - 2, boxY + boxH - 2);
+            int endY = renderSelectedEdgeFactors(g, boxX + 7,
+                    boxY + 6 - detailPanelScroll, boxW - 62);
+            detailContentH = endY - (boxY + 6 - detailPanelScroll);
+            g.disableScissor();
+            if (detailContentH > boxH - 12) {
+                String hint = "滾輪捲動";
+                g.drawString(font, hint, boxX + boxW - font.width(hint) - 6,
+                        boxY + boxH - 12, 0xFF888888);
             }
+            int[] cb = detailCloseBox();
+            boolean hover = mouseX >= cb[0] && mouseX < cb[0] + cb[2]
+                    && mouseY >= cb[1] && mouseY < cb[1] + cb[3];
+            g.fill(cb[0], cb[1], cb[0] + cb[2], cb[1] + cb[3], hover ? 0xFF4A5263 : 0xFF2E3542);
+            g.fill(cb[0], cb[1], cb[0] + cb[2], cb[1] + 1, 0xFF8A93A3);
+            g.fill(cb[0], cb[1] + cb[3] - 1, cb[0] + cb[2], cb[1] + cb[3], 0xFF8A93A3);
+            g.fill(cb[0], cb[1], cb[0] + 1, cb[1] + cb[3], 0xFF8A93A3);
+            g.fill(cb[0] + cb[2] - 1, cb[1], cb[0] + cb[2], cb[1] + cb[3], 0xFF8A93A3);
+            String label = "關閉";
+            g.drawString(font, label, cb[0] + (cb[2] - font.width(label)) / 2, cb[1] + 5, 0xFFFFFF);
+            g.flush();
+            g.pose().popPose();
         }
+    }
+
+    // ---- 1.16.5 明細欄幾何（render 與點擊共用，窄視窗夾在圖區內）----
+    private int detailBoxW() { return Math.max(90, Math.min(320, centerW() - 4 - 8)); }
+    private int detailBoxH() {
+        int areaH = Math.max(40, graphBottom() - graphTop());
+        return Math.min(160, Math.max(64, areaH - 12));
+    }
+    private int detailBoxX() { return centerX() + 4; }
+    private int detailBoxY() {
+        int areaH = Math.max(40, graphBottom() - graphTop());
+        return graphTop() + areaH - detailBoxH() - 4;
+    }
+    private boolean detailPanelVisible() {
+        return tab == TAB_GRAPH && selectedEdge >= 0 && detailBoxY() > graphTop() + 4;
+    }
+    private int[] detailCloseBox() {
+        // 命中區 44×18（組長規格至少 16×16）
+        return new int[]{detailBoxX() + detailBoxW() - 50, detailBoxY() + 5, 44, 18};
+    }
+    private boolean inDetailPanel(double x, double y) {
+        return detailPanelVisible()
+                && x >= detailBoxX() && x < detailBoxX() + detailBoxW()
+                && y >= detailBoxY() && y < detailBoxY() + detailBoxH();
     }
 
     /** 相機夾邊界：內容邊緣＋邊距不離開圖區太遠，拖不丟。 */
@@ -612,6 +679,12 @@ public class GodScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         int dir = scrollY < 0 ? 1 : -1;
+        // 滑鼠在明細欄上：滾輪被明細欄消費（捲因子清單），不縮放背後地圖
+        if (inDetailPanel(mouseX, mouseY)) {
+            int maxScroll = Math.max(0, detailContentH - (detailBoxH() - 12));
+            detailPanelScroll = Math.max(0, Math.min(maxScroll, detailPanelScroll + dir * 24));
+            return true;
+        }
         if (mouseX < leftW()) listScroll = Math.max(0, listScroll + dir);
         else if (inGraphArea(mouseX, mouseY)) {
             // 滾輪縮放以滑鼠為錨點：滑鼠下的世界點不動，夾 0.4–1.6
@@ -650,6 +723,12 @@ public class GodScreen extends Screen {
         for (int[] box : rankBoxes) {
             if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
         }
+        if (button == 0 && inDetailPanel(mouseX, mouseY)) {
+            // 1.16.5 明細欄：點「關閉」鈕關欄；點欄內其他處吞掉，
+            // 不觸發欄下方的膠囊/節點，也不開始拖地圖
+            if (inBox(mouseX, mouseY, detailCloseBox())) selectedEdge = -1;
+            return true;
+        }
         if (button == 0 && inGraphArea(mouseX, mouseY)) {
             // 先記拖拉起點；放開時位移 <4px 才算點擊（節點/膠囊），否則是拖地圖
             graphDragging = true;
@@ -682,7 +761,12 @@ public class GodScreen extends Screen {
             if (moved < 4 && tab == TAB_GRAPH && data.has("graph")) {
                 JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
                 for (int[] box : capsuleBoxes) {
-                    if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
+                    if (inBox(mouseX, mouseY, box)) {
+                        // 再點同一分數＝關閉明細欄；點別的分數＝換一條看
+                        selectedEdge = selectedEdge == box[4] ? -1 : box[4];
+                        detailPanelScroll = 0;
+                        return true;
+                    }
                 }
                 for (int[] box : nodeBoxes) {
                     if (inBox(mouseX, mouseY, box) && box[4] < edges.size()) {
@@ -697,6 +781,8 @@ public class GodScreen extends Screen {
                         return true;
                     }
                 }
+                // 點圖區空白處（沒點到膠囊/節點）＝關閉明細欄；拖拉不關
+                if (selectedEdge >= 0 && !inDetailPanel(mouseX, mouseY)) selectedEdge = -1;
             }
             return true;
         }
