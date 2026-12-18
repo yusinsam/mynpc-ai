@@ -52,8 +52,17 @@ public final class NpcSpawner {
     /** 1.7 GUI 進階創建：職業/特質/耐心/秘密/勢力一次套好。 */
     public static CustomNpc spawnAdvanced(ServerLevel level, Vec3 pos, float yaw,
                                           String name, String persona, int skinId, String extraJson) {
+        return spawnAdvanced(level, pos, yaw, name, persona, skinId, extraJson, null);
+    }
+
+    public static CustomNpc spawnAdvanced(ServerLevel level, Vec3 pos, float yaw,
+                                          String name, String persona, int skinId, String extraJson,
+                                          net.minecraft.server.level.ServerPlayer player) {
         CustomNpc npc = spawn(level, pos, yaw, name, persona, skinId);
-        AdvancedOptions.parse(extraJson).applyTo(npc);
+        AdvancedOptions opts = AdvancedOptions.parse(extraJson, player);
+        opts.applyTo(npc);
+        if (player != null) opts.notices().forEach(n ->
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(n)));
         RelationService.syncRegistry(level, npc);
         return npc;
     }

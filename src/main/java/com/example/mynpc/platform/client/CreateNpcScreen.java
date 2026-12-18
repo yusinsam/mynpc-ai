@@ -76,6 +76,8 @@ public class CreateNpcScreen extends Screen {
     private boolean scheduleTouched = false;
     private String tradePreset = "profession"; // profession/none/food/grocery/smith/custom
     private final Set<String> selectedTradeItems = new LinkedHashSet<>();
+    private boolean handheldPicked = false; // 手持上架旗標：賣什麼由 Server 讀主手
+    private String handheldPickedId = "";   // 按下當下的 id（只用來從自訂清單排除，不送 Server）
     private int tradePrice = 1, tradeCount = 1;
     private boolean tradeTouched = false;
     private final java.util.List<String[]> parsedTrades = new ArrayList<>(); // 編輯預填原交易表（逐筆價格數量）
@@ -756,11 +758,14 @@ public class CreateNpcScreen extends Screen {
                     String id = handItemId();
                     if (id.isEmpty()) {
                         statusLine = "手上沒拿東西。把要賣的物品拿在手上再按。";
-                    } else if (!selectedTradeItems.remove(id)) {
-                        selectedTradeItems.add(id);
-                        statusLine = "已加入交易表：" + id + "（價格數量用下面滑桿）";
+                    } else if (handheldPicked && id.equals(handheldPickedId)) {
+                        handheldPicked = false; handheldPickedId = "";
+                        selectedTradeItems.remove(id);
+                        statusLine = "已取消手持上架：" + id;
                     } else {
-                        statusLine = "已從交易表移除：" + id;
+                        handheldPicked = true; handheldPickedId = id;
+                        selectedTradeItems.add(id);
+                        statusLine = "已加入交易表：" + id + "（存檔時以手上物品為準，價格數量用下面滑桿）";
                     }
                     tradePreset = "custom"; tradeTouched = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
@@ -1038,6 +1043,7 @@ public class CreateNpcScreen extends Screen {
                 }
             } else {
                 for (String item : selectedTradeItems) {
+                    if (handheldPicked && item.equals(handheldPickedId)) continue;
                     JsonObject c = new JsonObject();
                     c.addProperty("sell", item);
                     c.addProperty("price", tradePrice);
@@ -1046,6 +1052,13 @@ public class CreateNpcScreen extends Screen {
                 }
             }
             tr.add("custom", custom);
+            if (handheldPicked && tradeTouched) {
+                // 只送旗標＋價格數量，不送 id：Server 自己讀主手，防偽造
+                JsonObject hh = new JsonObject();
+                hh.addProperty("price", tradePrice);
+                hh.addProperty("count", tradeCount);
+                tr.add("handheld", hh);
+            }
             o.add("trades", tr);
         }
         // 1.15 互動多選＋血量永遠送目前有效值（沒碰過=職業預設，Server 照單套）

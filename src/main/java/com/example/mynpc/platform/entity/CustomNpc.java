@@ -1576,10 +1576,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return n;
     }
 
+    private static final java.util.Set<String> WARNED_MISSING_ITEMS =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static Item itemOf(EconomyPreset.ItemDef def) {
         ResourceLocation rl = def == null ? null : ResourceLocation.tryParse(def.item());
         Item item = rl == null ? null : BuiltInRegistries.ITEM.get(rl);
-        return item == null || item == Items.AIR ? null : item;
+        if (item == null || item == Items.AIR) {
+            // 拔模組缺項：跳過該筆並 WARN 一次，不 NPE、不清其他商品
+            if (def != null && WARNED_MISSING_ITEMS.add(def.item()))
+                LOGGER.warn("[MyNPC] trade item missing (mod removed?) item={} skipped", def.item());
+            return null;
+        }
+        return item;
     }
 
     private static ItemStack stackOf(EconomyPreset.ItemDef def) {
@@ -2810,8 +2819,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 含 NPC 與玩家；不打僱主本人/自己/同僱主的其他僱傭兵/創造旁觀。
      */
     /**
-     * 1.16.6 P0-3 追擊牽繩（組長）：鎖定後目標逃跑把傭兵帶遠、追出視距
-     * 被誤報蒸發。傭兵距僱主 >18 格或目標距僱主 >20 格即放棄追擊，
+     * 1.16.6 P0-3 追擊牽繩（組長）＋硬化遲滯對齊：鎖定 <=18 格；
+     * 放棄需目標距僱主 >22 且傭兵距僱主 >22 同時成立（單邊超距不放棄，
+     * 防 19-21 格鬼畜拉扯），
      * 掛 4 秒 returnToEmployerLock 切回 FOLLOW（期間不再索敵），
      * 超距沿用 FOLLOW 既有 >16 格安全傳送回僱主身邊。
      */
@@ -2834,13 +2844,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     private void protectEmployerTick(ServerLevel level) {
         if (!isHired() || hireDef == null || !hireDef.combat()) return;
-        if (level.getGameTime() < returnToEmployerLockUntilTick) return; // 回主鎖定期不重鎖
+        // 硬化：回主鎖定期不主動索敵，但僱主正在挨打不發呆——
+        // 攻擊者 2 秒內打過僱主且在鎖定範圍內，解除回主鎖立刻護主。
+        boolean inReturnLock = level.getGameTime() < returnToEmployerLockUntilTick;
 
         if (level.getGameTime() % 10 != Math.floorMod(getUUID().hashCode(), 10)) return;
         if (!(employerEntity() instanceof LivingEntity employer) || !employer.isAlive()) return;
         long now = employer.tickCount; // lastHurt*Timestamp 是實體 tickCount，不是 gameTime
         LivingEntity threat = null;
         LivingEntity attacker = employer.getLastHurtByMob();
+        boolean employerJustHit = attacker != null
+                && now - employer.getLastHurtByMobTimestamp() <= 40;
+        if (inReturnLock && !employerJustHit) return; // 回主中且僱主沒挨打：專心回主
         if (attacker != null && now - employer.getLastHurtByMobTimestamp() <= 200) threat = attacker;
         if (threat == null) {
             LivingEntity employerTarget = employer.getLastHurtMob();
@@ -2851,6 +2866,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (threat instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
         if (threat instanceof CustomNpc other && other.isHiredBy(employerUuid)) return;
         if (!HireGuardPolicy.shouldLock(Math.sqrt(threat.distanceToSqr(employer)))) return; // Slice0 遲滯鎖定18格
+        if (inReturnLock) returnToEmployerLockUntilTick = 0; // 護主優先，解除回主鎖
         if (getTarget() != threat) {
             setTarget(threat);
             LOGGER.info("[MyNPC] hire protect npc={} employer={} threat={} dist={}",
@@ -2871,7 +2887,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double best = Double.MAX_VALUE;
         for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(isHired() ? 24.0D : 16.0D))) {
             if (!m.isAlive() || !shouldAttack(m)) continue;
-            // 1.16.6 牽繩：僱傭中只打僱主 20 格內的怪，不被拉遠
+            // 硬化遲滯：僱傭中主動索敵只打僱主 18 格內的怪（與鎖定同值）
             if (employer != null && Math.sqrt(m.distanceToSqr(employer)) > HireGuardPolicy.ACQUIRE_RANGE) continue;
             double d = this.distanceToSqr(m);
             if (d < best) { best = d; nearest = m; }

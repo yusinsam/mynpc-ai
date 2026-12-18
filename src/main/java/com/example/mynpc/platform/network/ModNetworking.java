@@ -320,7 +320,9 @@ public final class ModNetworking {
             npc.setNpcName(name);
             npc.setPersona(persona);
             npc.setSkinId(Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, payload.skinId())));
-            com.example.mynpc.platform.spawn.AdvancedOptions.parse(payload.extra()).applyTo(npc);
+            var opts = com.example.mynpc.platform.spawn.AdvancedOptions.parse(payload.extra(), player);
+            opts.applyTo(npc);
+            opts.notices().forEach(n -> player.sendSystemMessage(Component.literal(n)));
             if (npc.getBehavior() == CustomNpc.Behavior.FOLLOW && npc.getFollowTarget() == null) {
                 npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
             }
@@ -343,7 +345,7 @@ public final class ModNetworking {
             try {
                 CustomNpc npc = NpcSpawner.spawnAdvanced(player.serverLevel(), player.position(),
                         player.getYRot(), payload.name(), payload.persona(), payload.skinId(),
-                        payload.extra());
+                        payload.extra(), player);
                 if (npc.getBehavior() == CustomNpc.Behavior.FOLLOW && npc.getFollowTarget() == null) {
                     npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
                 }

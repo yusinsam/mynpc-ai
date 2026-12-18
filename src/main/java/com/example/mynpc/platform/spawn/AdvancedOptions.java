@@ -5,6 +5,7 @@ import com.example.mynpc.core.Depth;
 import com.example.mynpc.platform.config.EconomyPreset;
 import com.example.mynpc.core.Factions;
 import com.example.mynpc.core.Traits;
+import com.example.mynpc.core.TradeCsvPolicy;
 import com.example.mynpc.core.TradeItemPolicy;
 import com.example.mynpc.platform.config.PresetStore;
 import com.example.mynpc.platform.config.ProfessionPreset;
@@ -29,7 +30,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                               String secretTopic, String secretEvade, String factionId,
                               String weaknesses, String behavior, String behaviorModules,
                               Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades,
-                              String skinModel, Interactions interactions, Integer maxHealth) {
+                              String skinModel, Interactions interactions, Integer maxHealth,
+                              List<String> notices) {
     /** 1.15 身分互動多選：四開關獨立可同時開；null=封包沒帶（依職業預設不覆寫）。 */
     public record Interactions(boolean trade, boolean hire, boolean quest, boolean revive) {}
     // schedule/trades=null 表示封包沒帶（依職業預設不覆寫）；trades 空清單=明確不賣
@@ -38,9 +40,13 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null);
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null, List.of());
 
-    public static AdvancedOptions parse(String json) {
+    public static AdvancedOptions parse(String json) { return parse(json, null); }
+
+    /** player 非 null 時手持上架以 Server 讀主手為準（不信 Client 宣稱的 id）。 */
+    public static AdvancedOptions parse(String json,
+            net.minecraft.server.level.ServerPlayer player) {
         if (json == null || json.isBlank()) return DEFAULT;
         // 1.13 防呆：extraJson 大小上限，防惡意 client 塞爆
         if (json.length() > 8192) { LOGGER.warn("[MyNPC] extraJson too large len={}", json.length()); return DEFAULT; }
@@ -64,10 +70,12 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String faction = Factions.sanitize(str(o, "factionId"));
             String skinModel = o.has("skinModel")
                     ? com.example.mynpc.core.SkinModel.sanitize(str(o, "skinModel")).id() : null;
+            List<String> notices = new ArrayList<>();
+            List<EconomyPreset.TradeDef> trades = parseTrades(o, player, notices);
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
                     parseWeaknesses(o), parseBehavior(o), parseModules(o),
-                    parseSchedule(o), parseTrades(o), skinModel,
-                    parseInteractions(o), parseMaxHealth(o));
+                    parseSchedule(o), trades, skinModel,
+                    parseInteractions(o), parseMaxHealth(o), notices);
         } catch (Exception e) {
             return DEFAULT;
         }
@@ -223,36 +231,24 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     /** 1.16.1 自訂交易解析結果：被拒的每一筆都要能回報，不可靜默丟棄。 */
     public record TradeParseResult(List<EconomyPreset.TradeDef> trades, List<String> rejected) {}
 
-    /** 自訂交易 csv：item:price:count,item:price:count（最多 16 筆）。
-     *  不存在/黑名單/格式壞的筆進 rejected（含原因），呼叫端必須告知玩家。 */
+    /** 自訂交易 csv：item:price:count（舊格式）或 namespace:item:price:count，
+     *  最多 24 筆。格式/黑名單/重複/非法數字逐筆拒收含原因，超量鉗制含警告。 */
     public static TradeParseResult parseCustomTradesCsvDetailed(String csv) {
+        TradeCsvPolicy.Result r = TradeCsvPolicy.parse(csv, AdvancedOptions::maxStackOf);
         List<EconomyPreset.TradeDef> out = new ArrayList<>();
-        List<String> rejected = new ArrayList<>();
-        if (csv == null || csv.isBlank()) return new TradeParseResult(out, rejected);
-        for (String part : csv.split(",")) {
-            String token = part.strip();
-            if (token.isEmpty()) continue;
-            if (out.size() >= 16) { rejected.add(token + "（超過 16 筆上限）"); continue; }
-            // 格式：item:價格:數量（原版）或 namespace:item:價格:數量（他牌模組）
-            String[] f = token.split(":");
-            String item;
-            int price, count;
-            if (f.length >= 4) {
-                item = f[0].strip() + ":" + f[1].strip();
-                price = parseInt(f[2], 1);
-                count = parseInt(f[3], 1);
-            } else {
-                item = f[0].strip();
-                price = f.length > 1 ? parseInt(f[1], 1) : 1;
-                count = f.length > 2 ? parseInt(f[2], 1) : 1;
-            }
-            if (!isSellableItem(item)) {
-                rejected.add(token + "（物品不存在或在黑名單）");
-                continue;
-            }
-            out.add(trade(price, item, count));
-        }
+        for (TradeCsvPolicy.Entry e : r.entries()) out.add(trade(e.price(), e.item(), e.count()));
+        List<String> rejected = new ArrayList<>(r.rejected());
+        rejected.addAll(r.warnings());
         return new TradeParseResult(out, rejected);
+    }
+
+    /** 註冊表查堆疊上限；物品不存在回 -1（拔模組缺項拒收該筆）。 */
+    private static int maxStackOf(String itemId) {
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+        if (rl == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(rl))
+            return -1;
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl);
+        return item == null ? -1 : new net.minecraft.world.item.ItemStack(item).getMaxStackSize();
     }
 
     public static List<EconomyPreset.TradeDef> parseCustomTradesCsv(String csv) {
@@ -261,30 +257,98 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             LOGGER.warn("[MyNPC] custom trades rejected={}", r.rejected());
         return r.trades();
     }
-    private static int parseInt(String s, int def) {
-        try { return Integer.parseInt(s.strip()); } catch (Exception e) { return def; }
-    }
-    private static List<EconomyPreset.TradeDef> parseTrades(JsonObject o) {
+    private static List<EconomyPreset.TradeDef> parseTrades(JsonObject o,
+            net.minecraft.server.level.ServerPlayer player, List<String> notices) {
         if (!o.has("trades") || !o.get("trades").isJsonObject()) return null;
         JsonObject t = o.getAsJsonObject("trades");
         String preset = str(t, "preset");
-        if (!preset.isBlank() && !"custom".equals(preset)) return tradePreset(preset);
-        if (t.has("custom") && t.get("custom").isJsonArray()) {
-            List<EconomyPreset.TradeDef> out = new ArrayList<>();
+        List<EconomyPreset.TradeDef> out;
+        if (!preset.isBlank() && !"custom".equals(preset)) {
+            if (tradePreset(preset) == null) return null; // 未知預設=依職業，不覆寫
+            out = new ArrayList<>(tradePreset(preset));
+        } else if (t.has("custom") && t.get("custom").isJsonArray()) {
+            out = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
             for (JsonElement el : t.getAsJsonArray("custom")) {
                 if (!el.isJsonObject()) continue;
                 JsonObject c = el.getAsJsonObject();
-                String item = str(c, "sell");
+                String item = TradeItemPolicy.normalize(str(c, "sell"));
+                int price = intOr(c, "price", 1);
+                int count = intOr(c, "count", 1);
+                if (out.size() >= TradeCsvPolicy.MAX_TRADES) {
+                    notices.add("交易表超過 " + TradeCsvPolicy.MAX_TRADES + " 筆，後面的沒上架");
+                    break;
+                }
                 if (!isSellableItem(item)) {
-                    LOGGER.warn("[MyNPC] custom trade rejected (missing/blacklist) item={}", item);
+                    notices.add("「" + str(c, "sell") + "」沒上架：物品不存在或在黑名單");
                     continue;
                 }
-                out.add(trade(intOr(c, "price", 1), item, intOr(c, "count", 1)));
-                if (out.size() >= 16) break;
+                if (price < 1 || count < 1) {
+                    notices.add("「" + item + "」沒上架：價格和數量至少 1");
+                    continue;
+                }
+                if (!seen.add(item)) {
+                    notices.add("「" + item + "」重複上架，保留第一筆");
+                    continue;
+                }
+                out.add(trade(price, item, count));
             }
-            return out;
+        } else {
+            TradeParseResult r = parseCustomTradesCsvDetailed(str(t, "customCsv"));
+            out = new ArrayList<>(r.trades());
+            r.rejected().forEach(x -> notices.add("交易沒上架：" + x));
         }
-        return parseCustomTradesCsv(str(t, "customCsv"));
+        applyHandheld(t, player, out, notices);
+        return out;
+    }
+
+    /**
+     * 手持上架（硬化）：Client 只送 handheld 旗標＋價格數量，
+     * 賣什麼以 Server 讀玩家主手為準。只複製 id 不消耗物品；
+     * 附魔/改名等 DataComponents 不複製（賣的是原版同 id 物品）。
+     */
+    private static void applyHandheld(JsonObject t,
+            net.minecraft.server.level.ServerPlayer player,
+            List<EconomyPreset.TradeDef> out, List<String> notices) {
+        if (!t.has("handheld") || !t.get("handheld").isJsonObject()) return;
+        JsonObject h = t.getAsJsonObject("handheld");
+        int price = intOr(h, "price", 1);
+        int count = intOr(h, "count", 1);
+        if (player == null || !player.hasPermissions(2)) {
+            notices.add("手持上架需要 OP 權限，這次沒上架");
+            return;
+        }
+        var stack = player.getMainHandItem();
+        if (stack == null || stack.isEmpty()) {
+            notices.add("手上沒拿東西，手持上架沒成功。把要賣的物品拿在手上再存一次");
+            return;
+        }
+        var key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        String id = key == null ? "" : key.toString();
+        if (!isSellableItem(id)) {
+            notices.add("「" + id + "」不能賣（黑名單物品），手持上架沒成功");
+            return;
+        }
+        if (price < 1 || count < 1) {
+            notices.add("手持上架沒成功：價格和數量至少 1");
+            return;
+        }
+        if (!stack.getComponentsPatch().isEmpty())
+            notices.add("提醒：「" + id + "」的附魔/改名不會跟著賣，賣的是普通版");
+        EconomyPreset.TradeDef def = trade(price, id, count);
+        for (int i = 0; i < out.size(); i++) {
+            if (out.get(i).sell().item().equals(id)) {
+                out.set(i, def);
+                notices.add("「" + id + "」已在交易表，價格數量已更新");
+                return;
+            }
+        }
+        if (out.size() >= TradeCsvPolicy.MAX_TRADES) {
+            notices.add("交易表已滿 " + TradeCsvPolicy.MAX_TRADES + " 筆，手持上架沒成功");
+            return;
+        }
+        out.add(def);
+        notices.add("已手持上架「" + id + "」");
     }
 
     /** 互動多選解析：只認布林欄位，缺欄位當關；整個 interactions 缺席回 null 不覆寫。 */

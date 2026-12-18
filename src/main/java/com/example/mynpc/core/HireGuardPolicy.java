@@ -6,8 +6,10 @@ import java.util.List;
  * 僱傭護衛政策（Slice 0）：護主鎖定/牽繩遲滯＋僱主誤傷滑窗。
  * 純邏輯不碰 Minecraft，供 L1 測試與 platform 共用同一組數字。
  *
- * 遲滯設計：鎖定距離 18、放棄距離 22（目標距僱主），中間 4 格緩衝，
- * 目標在邊界徘徊不會反覆鎖定/清除。傭兵自身距僱主 >20 也放棄回主。
+ * 遲滯設計（硬化對齊舊牽繩）：鎖定 <=18；放棄需「目標距僱主 >22
+ * 且傭兵距僱主 >22」兩者同時成立。舊規則傭兵 >18 就清目標會與
+ * 遲滯打架（19-21 格鬼畜拉扯），已廢除。單邊超距不放棄：
+ * 傭兵還在僱主附近就繼續護主，目標跑遠但傭兵沒被帶走也不清。
  */
 public final class HireGuardPolicy {
     private HireGuardPolicy() {}
@@ -15,7 +17,7 @@ public final class HireGuardPolicy {
     public static final double LOCK_RANGE = 18.0;        // 威脅距僱主 <=18 才鎖
     public static final double ACQUIRE_RANGE = 18.0;     // 主動索敵只打僱主 18 格內
     public static final double ABANDON_TARGET_RANGE = 22.0; // 目標距僱主 >22 放棄
-    public static final double ABANDON_NPC_RANGE = 20.0;    // 傭兵距僱主 >20 放棄
+    public static final double ABANDON_NPC_RANGE = 22.0;    // 傭兵距僱主 >22（且目標也 >22）才放棄
 
     public static boolean shouldLock(double threatDistToEmployer) {
         return threatDistToEmployer <= LOCK_RANGE;
@@ -23,7 +25,7 @@ public final class HireGuardPolicy {
 
     public static boolean shouldAbandon(double npcDistToEmployer, double targetDistToEmployer) {
         return npcDistToEmployer > ABANDON_NPC_RANGE
-                || targetDistToEmployer > ABANDON_TARGET_RANGE;
+                && targetDistToEmployer > ABANDON_TARGET_RANGE;
     }
 
     // ---- 僱主誤傷滑窗（1.16.4 方案一）----

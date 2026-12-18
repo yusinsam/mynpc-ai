@@ -34,10 +34,55 @@ class CorePolicyTest {
         assertTrue(HireGuardPolicy.shouldLock(18.0));
         assertFalse(HireGuardPolicy.shouldLock(18.1));
         assertFalse(HireGuardPolicy.shouldAbandon(10, 20));   // 已鎖定 20 格不放棄
+        assertFalse(HireGuardPolicy.shouldAbandon(20, 21));   // 19-21 格不鬼畜拉扯
         assertFalse(HireGuardPolicy.shouldAbandon(10, 22));
-        assertTrue(HireGuardPolicy.shouldAbandon(10, 22.1));
-        assertTrue(HireGuardPolicy.shouldAbandon(20.1, 10)); // 傭兵被帶太遠
+        assertFalse(HireGuardPolicy.shouldAbandon(10, 30));   // 單邊超距不放棄（傭兵還在僱主旁）
+        assertFalse(HireGuardPolicy.shouldAbandon(30, 10));   // 目標還在僱主旁不放棄
+        assertTrue(HireGuardPolicy.shouldAbandon(22.1, 22.1)); // 兩邊都 >22 才放棄回主
+        assertTrue(HireGuardPolicy.shouldAbandon(25, 30));
         assertTrue(HireGuardPolicy.LOCK_RANGE < HireGuardPolicy.ABANDON_TARGET_RANGE);
+    }
+
+    // ---- 交易 CSV 格式陷阱 ----
+    private static int fakeMaxStack(String id) {
+        return switch (id) {
+            case "minecraft:cake", "minecraft:iron_sword" -> 1;
+            case "farmersdelight:tomato", "minecraft:bread", "minecraft:apple" -> 64;
+            default -> -1;
+        };
+    }
+
+    @Test void tradeCsvFormats() {
+        var r = TradeCsvPolicy.parse(
+                "farmersdelight:tomato:5:1,bread:3:1, apple:2 ,cake", CorePolicyTest::fakeMaxStack);
+        assertEquals(4, r.entries().size());
+        assertEquals("farmersdelight:tomato", r.entries().get(0).item());
+        assertEquals(5, r.entries().get(0).price());
+        assertEquals("minecraft:bread", r.entries().get(1).item()); // 舊格式相容
+        assertEquals(1, r.entries().get(3).price());
+        assertTrue(r.rejected().isEmpty());
+    }
+
+    @Test void tradeCsvTraps() {
+        var r = TradeCsvPolicy.parse(
+                "\uFEFF bread:0:1,apple:-2:1,bread:abc:1,bread:3:0,bread:3:1,bread:5:2,"
+                + "minecraft:bedrock:1:1,minecraft:zombie_spawn_egg:1:1,"
+                + "minecraft:command_block:1:1,unknownmod:thing:1:1,cake:2:8,iron_sword:9:3",
+                CorePolicyTest::fakeMaxStack);
+        // 只剩 bread（第一筆合法）＋cake/iron_sword 鉗到 1
+        assertEquals(3, r.entries().size());
+        assertEquals(1, r.entries().get(1).count());
+        assertEquals(1, r.entries().get(2).count());
+        assertEquals(2, r.warnings().size());
+        assertEquals(9, r.rejected().size());
+    }
+
+    @Test void tradeCsvLimit() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 30; i++) sb.append("farmersdelight:tomato").append(i).append(":1:1,");
+        var r = TradeCsvPolicy.parse(sb.toString(), id -> 64);
+        assertEquals(TradeCsvPolicy.MAX_TRADES, r.entries().size());
+        assertEquals(6, r.rejected().size());
     }
 
     // ---- 僱主誤傷滑窗 ----

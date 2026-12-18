@@ -18,12 +18,14 @@ public final class TradeItemPolicy {
             "minecraft:barrier", "minecraft:command_block",
             "minecraft:chain_command_block", "minecraft:repeating_command_block",
             "minecraft:structure_block", "minecraft:jigsaw",
-            "minecraft:debug_stick", "minecraft:knowledge_book");
+            "minecraft:debug_stick", "minecraft:knowledge_book",
+            "minecraft:structure_void", "minecraft:light", "minecraft:spawner",
+            "minecraft:trial_spawner", "minecraft:vault");
 
     /** 正規化：去空白、小寫、無命名空間補 minecraft:。壞格式回 ""。 */
     public static String normalize(String raw) {
         if (raw == null) return "";
-        String s = raw.strip().toLowerCase(Locale.ROOT);
+        String s = raw.replace("\uFEFF", "").strip().toLowerCase(Locale.ROOT);
         if (s.isEmpty()) return "";
         if (!s.contains(":")) s = "minecraft:" + s;
         String[] p = s.split(":", -1);
@@ -33,12 +35,17 @@ public final class TradeItemPolicy {
     }
 
     public static boolean isBlacklisted(String raw) {
-        return BLACKLIST.contains(normalize(raw));
+        String id = normalize(raw);
+        if (id.isEmpty()) return false;
+        if (BLACKLIST.contains(id)) return true;
+        String path = id.substring(id.indexOf(':') + 1);
+        // 生怪蛋類（任何命名空間）：xxx_spawn_egg / spawn_egg 本身
+        return path.equals("spawn_egg") || path.endsWith("_spawn_egg");
     }
 
     /** 格式合法且不在黑名單（存在性另查註冊表）。 */
     public static boolean isSellableId(String raw) {
         String id = normalize(raw);
-        return !id.isEmpty() && !BLACKLIST.contains(id);
+        return !id.isEmpty() && !isBlacklisted(id);
     }
 }

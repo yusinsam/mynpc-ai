@@ -1458,6 +1458,7 @@ public final class ModCommands {
     }
 
     private static CustomNpc findNpcExact(ServerLevel level, String name) {
+        if (level == null || name == null) return null;
         for (var entity : level.getAllEntities()) {
             if (entity instanceof CustomNpc npc && npc.getNpcName().equals(name)) return npc;
         }
@@ -1466,6 +1467,7 @@ public final class ModCommands {
 
     /** 依名稱找 NPC：先完全相同，再包含（例打「凱」找得到「雇傭兵・凱」）。 */
     private static CustomNpc findNpcByName(ServerLevel level, String name) {
+        if (level == null || name == null) return null;
         CustomNpc partial = null;
         for (var entity : level.getAllEntities()) {
             if (entity instanceof CustomNpc npc) {
@@ -1478,6 +1480,7 @@ public final class ModCommands {
 
     /** 1.1：真找最近的 NPC（依指令來源座標），不再優先回傳名字含「凱」的（審查第 17 項）。 */
     private static CustomNpc findNpc(ServerLevel level, net.minecraft.world.phys.Vec3 from) {
+        if (level == null) return null;
         CustomNpc nearest = null;
         double best = Double.MAX_VALUE;
         for (var entity : level.getAllEntities()) {
