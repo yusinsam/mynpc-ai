@@ -29,6 +29,8 @@ import java.util.List;
  * 1.16.5（真機回報）：選中邊明細欄改不透明實心底＋邊框（舊半透明底
  * 讓圖上名字分數透出來疊字看不清），加「關閉」鈕；再點同一分數或
  * 點圖區空白處也可關。拖拉/縮放邏輯不動（真機已通過）。
+ * 1.16.6（組長 P0）：切分頁清暫存命中區＋總覽點擊 activeTab 守門，
+ * 修總覽舊排行列攔走關係圖明細欄點擊；Esc 第 1 次只關明細欄。
  */
 public class GodScreen extends Screen {
     private static final String[] TABS = {"總覽", "詳情", "關係圖", "歷史年表", "世界法則"};
@@ -162,8 +164,7 @@ public class GodScreen extends Screen {
             final int t = i;
             String label = tabW < 52 ? TABS_SHORT[i] : TABS[i];
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
-                        tab = t;
-                        selectedEdge = -1; // 切分頁清明細欄，不殘留到別頁
+                        switchTab(t);
                         if (t == TAB_HISTORY) request(2);
                         rebuildWidgets();
                     }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
@@ -213,9 +214,31 @@ public class GodScreen extends Screen {
 
     @Override public void onClose() { selectedEdge = -1; action("close", "", ""); super.onClose(); }
 
+    /**
+     * 1.16.6 P0-1：切分頁清所有暫存命中區。舊版 rankBoxes 只在 renderSummaryTab
+     * 開頭 clear，先去總覽再切關係圖，舊排行列座標殘留且 mouseClicked 排在
+     * 明細欄判斷之前，點明細欄被舊排行列攔走（關不掉/跳去別條）。
+     */
+    private void switchTab(int t) {
+        tab = t;
+        selectedEdge = -1; // 切分頁清明細欄，不殘留到別頁
+        detailPanelScroll = 0;
+        rankBoxes.clear();
+        nodeBoxes.clear();
+        capsuleBoxes.clear();
+        graphDragging = false;
+    }
+
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == 256) selectedEdge = -1; // Esc：先清明細欄再關畫面
+        // 1.16.6 P0-2：Esc 第 1 次只關明細欄（吃掉事件，不交原版關畫面），
+        // 第 2 次才退介面。舊版清欄後仍 super，整頁一起關。
+        if (keyCode == 256 && detailPanelVisible()) {
+            selectedEdge = -1;
+            detailPanelScroll = 0;
+            setFocused(null); // 清殘留焦點，避免搜尋框還吃鍵盤
+            return true;
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
     @Override public boolean isPauseScreen() { return false; }
@@ -720,14 +743,18 @@ public class GodScreen extends Screen {
                 return true;
             }
         }
-        for (int[] box : rankBoxes) {
-            if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
-        }
+        // 1.16.6 P0-1：明細欄判斷排最前，欄內點擊一律吃掉；
+        // 總覽排行列只在總覽分頁有效（activeTab 守門，舊座標殘留也不攔）
         if (button == 0 && inDetailPanel(mouseX, mouseY)) {
             // 1.16.5 明細欄：點「關閉」鈕關欄；點欄內其他處吞掉，
             // 不觸發欄下方的膠囊/節點，也不開始拖地圖
             if (inBox(mouseX, mouseY, detailCloseBox())) selectedEdge = -1;
             return true;
+        }
+        if (tab == TAB_SUMMARY) {
+            for (int[] box : rankBoxes) {
+                if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
+            }
         }
         if (button == 0 && inGraphArea(mouseX, mouseY)) {
             // 先記拖拉起點；放開時位移 <4px 才算點擊（節點/膠囊），否則是拖地圖
