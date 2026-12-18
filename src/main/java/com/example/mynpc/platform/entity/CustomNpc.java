@@ -1,6 +1,7 @@
 package com.example.mynpc.platform.entity;
 
 import com.example.mynpc.core.BehaviorModules;
+import com.example.mynpc.core.HireGuardPolicy;
 import com.example.mynpc.core.Depth;
 import com.example.mynpc.core.Growth;
 import com.example.mynpc.core.Economy;
@@ -2571,9 +2572,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 && source.getEntity() instanceof Player attacker
                 && attacker.getUUID().equals(employerUuid)) {
             long now = this.level().getGameTime();
-            employerHitTicks.removeIf(t -> now - t > 200); // 滑動窗 10 秒
+            employerHitTicks.removeIf(t -> now - t > HireGuardPolicy.HIT_WINDOW_TICKS);
             employerHitTicks.addLast(now);
-            employerHitCount = employerHitTicks.size();
+            employerHitCount = HireGuardPolicy.countHitsInWindow(
+                    new java.util.ArrayList<>(employerHitTicks), now);
             employerHitWindowTick = now;
             // 保底：目標/逃跑/反擊狀態若指向僱主立刻清掉，絕不還手不逃
             if (getTarget() != null && employerUuid.equals(getTarget().getUUID())) setTarget(null);
@@ -2581,7 +2583,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (employerUuid.equals(retaliateTargetUuid)) {
                 retaliateTargetUuid = null; retaliateWindupUntilTick = -1; retaliateUntilTick = -1;
             }
-            if (employerHitCount >= 5) {
+            if (HireGuardPolicy.isDismissHit(employerHitCount)) {
                 UUID employer = employerUuid;
                 String msg = endContract("attacked");
                 addAffinity(employer, -15, "hurt-employer");
@@ -2592,7 +2594,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         data.name, employer, 5, this.getHealth());
                 return false; // 解約這一下也免傷，解約後不反擊
             }
-            if (employerHitCount == 2 || employerHitCount == 4) {
+            if (HireGuardPolicy.isWarningHit(employerHitCount)) {
                 String warn = employerHitCount == 2
                         ? "喂，我是來保護你的。再打我就走。"
                         : "最後警告。再打一下，合約結束，我走人。";
@@ -2820,7 +2822,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!(employerEntity() instanceof LivingEntity employer) || !employer.isAlive()) return;
         double npcDist = Math.sqrt(distanceToSqr(employer));
         double targetDist = Math.sqrt(target.distanceToSqr(employer));
-        if (npcDist > 18.0D || targetDist > 20.0D) {
+        if (HireGuardPolicy.shouldAbandon(npcDist, targetDist)) { // Slice0 遲滯：鎖18/棄22
             LOGGER.info("[MyNPC] hire chase leash npc={} target={} npcDist={} targetDist={} abandon",
                     data.name, target.getName().getString(), Math.round(npcDist), Math.round(targetDist));
             setTarget(null);
@@ -2848,7 +2850,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (threat == null || !threat.isAlive() || threat == this || threat == employer) return;
         if (threat instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
         if (threat instanceof CustomNpc other && other.isHiredBy(employerUuid)) return;
-        if (threat.distanceToSqr(employer) > 20.0D * 20.0D) return; // 1.16.6 牽繩：20 格外不鎖
+        if (!HireGuardPolicy.shouldLock(Math.sqrt(threat.distanceToSqr(employer)))) return; // Slice0 遲滯鎖定18格
         if (getTarget() != threat) {
             setTarget(threat);
             LOGGER.info("[MyNPC] hire protect npc={} employer={} threat={} dist={}",
@@ -2870,7 +2872,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(isHired() ? 24.0D : 16.0D))) {
             if (!m.isAlive() || !shouldAttack(m)) continue;
             // 1.16.6 牽繩：僱傭中只打僱主 20 格內的怪，不被拉遠
-            if (employer != null && m.distanceToSqr(employer) > 20.0D * 20.0D) continue;
+            if (employer != null && Math.sqrt(m.distanceToSqr(employer)) > HireGuardPolicy.ACQUIRE_RANGE) continue;
             double d = this.distanceToSqr(m);
             if (d < best) { best = d; nearest = m; }
         }

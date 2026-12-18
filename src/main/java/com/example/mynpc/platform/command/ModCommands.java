@@ -915,16 +915,14 @@ public final class ModCommands {
                 if (parsed.trades().isEmpty() && !parsed.rejected().isEmpty()) {
                     source.sendFailure(Component.literal("交易表沒有改（原表保留）。以下被拒："
                             + String.join("、", parsed.rejected())
-                            + "。可賣白名單：" + String.join(",",
-                            com.example.mynpc.platform.spawn.AdvancedOptions.TRADE_ITEMS)));
+                            + "。格式 item:價格:數量，他牌模組用 namespace:item:價格:數量"));
                     return 0;
                 }
                 npc.setCustomTrades(parsed.trades());
                 if (!parsed.rejected().isEmpty()) {
                     source.sendSuccess(() -> Component.literal("⚠ 以下 " + parsed.rejected().size()
                             + " 筆被拒、沒有進交易表：" + String.join("、", parsed.rejected())
-                            + "。可賣白名單：" + String.join(",",
-                            com.example.mynpc.platform.spawn.AdvancedOptions.TRADE_ITEMS)), false);
+                            + "。格式 item:價格:數量，他牌模組用 namespace:item:價格:數量"), false);
                 }
             }
         }

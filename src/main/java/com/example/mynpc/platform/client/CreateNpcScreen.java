@@ -255,7 +255,7 @@ public class CreateNpcScreen extends Screen {
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
-        if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 4 * (h + g) - g + g + 2 * (h + g) - g + g + h; // 預設2列+物品4列（13 種含牛奶桶）+2滑桿+返回
+        if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 4 * (h + g) - g + g + (h + g) + 2 * (h + g) - g + g + h; // 預設2列+物品4列+手持上架1列+2滑桿+返回
         if (interactionPage) return 11 + 2 * (h + g) - g + g + 11 + (h + g) - g + g + h + g + h; // 互動2列+血量預設1列+滑桿+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
         // 基本頁：3 標籤＋9 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/互動血量/進階）
@@ -707,7 +707,20 @@ public class CreateNpcScreen extends Screen {
         return y + h;
     }
 
-    /** 交易頁：預設選單＋自選物品多選＋價格/數量滑桿。 */
+    /** 主手物品完整 id（他牌模組也行）；空手回 ""。 */
+    private String handItemId() {
+        try {
+            if (this.minecraft == null || this.minecraft.player == null) return "";
+            var stack = this.minecraft.player.getMainHandItem();
+            if (stack == null || stack.isEmpty()) return "";
+            var key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+            return key == null ? "" : key.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 交易頁：預設選單＋自選物品多選＋手持上架＋價格/數量滑桿。 */
     private void initTrade() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
@@ -734,6 +747,24 @@ public class CreateNpcScreen extends Screen {
                     }).bounds(x + (i % 4) * (itemW + 6), y + (i / 4) * (h + g), itemW, h).build());
         }
         y += 4 * (h + g) - g + g;
+        // Slice 0 手持上架：拿著任何模組的物品按這顆就加入自訂交易表（Server 再驗註冊表+黑名單）
+        String handId = handItemId();
+        addRenderableWidget(Button.builder(Component.literal(
+                        handId.isEmpty() ? "✋ 手持上架（先把要賣的東西拿在手上）"
+                                : (selectedTradeItems.contains(handId) ? "✔ 已上架 " : "✋ 手持上架 ")
+                                        + handId), b -> {
+                    String id = handItemId();
+                    if (id.isEmpty()) {
+                        statusLine = "手上沒拿東西。把要賣的物品拿在手上再按。";
+                    } else if (!selectedTradeItems.remove(id)) {
+                        selectedTradeItems.add(id);
+                        statusLine = "已加入交易表：" + id + "（價格數量用下面滑桿）";
+                    } else {
+                        statusLine = "已從交易表移除：" + id;
+                    }
+                    tradePreset = "custom"; tradeTouched = true; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        y += h + g;
         addRenderableWidget(new AbstractSliderButton(x, y, w, h,
                 Component.literal("價格：" + tradePrice + " 綠寶石（拖動調整）"), (tradePrice - 1) / 7.0) {
             @Override protected void updateMessage() {

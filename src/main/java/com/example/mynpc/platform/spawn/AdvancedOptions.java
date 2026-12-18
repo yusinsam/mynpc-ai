@@ -5,6 +5,7 @@ import com.example.mynpc.core.Depth;
 import com.example.mynpc.platform.config.EconomyPreset;
 import com.example.mynpc.core.Factions;
 import com.example.mynpc.core.Traits;
+import com.example.mynpc.core.TradeItemPolicy;
 import com.example.mynpc.platform.config.PresetStore;
 import com.example.mynpc.platform.config.ProfessionPreset;
 import com.example.mynpc.platform.entity.CustomNpc;
@@ -173,23 +174,37 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         try { return o.has(k) ? o.get(k).getAsInt() : def; } catch (Exception e) { return def; }
     }
 
-    // ---- 1.12 交易自訂：白名單物品、綠寶石價格夾限，Server 不信任 Client ----
+    // ---- 交易自訂（Slice 0 改註冊表放行＋黑名單，取代 1.12 白名單）----
+    // GUI 快速選項仍列常用原版物品，但可賣範圍不限於此：
+    // 任何命名空間物品只要存在於註冊表且不在黑名單（綠寶石/管理物品）就能上架，
+    // 他牌食物模組物品因此可賣。Server 不信任 Client，逐筆重新驗證。
     public static final java.util.Set<String> TRADE_ITEMS = java.util.Set.of(
             "apple", "bread", "torch", "coal", "iron_ingot", "cake", "cookie",
-            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", "milk_bucket", // 1.13 防呆：綠寶石不可賣，防套利；1.16.1 牛奶桶入白名單（堆疊上限 1 由 trade() 夾）
+            "pumpkin_pie", "cooked_beef", "sugar", "wheat", "egg", "milk_bucket",
             "iron_pickaxe", "iron_sword", "baked_potato", "carrot", "potato");
+
+    /** 物品可否上架：政策（格式+黑名單）＋註冊表真的存在。 */
+    public static boolean isSellableItem(String rawId) {
+        String id = TradeItemPolicy.normalize(rawId);
+        if (!TradeItemPolicy.isSellableId(id)) return false;
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(id);
+        return rl != null && net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(rl);
+    }
+
     private static EconomyPreset.TradeDef trade(int emeralds, String sell, int count) {
-        // 1.13 防呆：數量不超過該物品堆疊上限（蛋糕/工具=1），價格至少 1
+        // 數量不超過該物品堆疊上限（蛋糕/工具=1），價格至少 1
+        String sellId = TradeItemPolicy.normalize(sell);
         int maxStack = 64;
         try {
-            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(
-                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("minecraft", sell));
+            var rl = net.minecraft.resources.ResourceLocation.tryParse(sellId);
+            var item = rl == null ? null
+                    : net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl);
             if (item != null) maxStack = new net.minecraft.world.item.ItemStack(item).getMaxStackSize();
         } catch (Exception ignored) { }
         return new EconomyPreset.TradeDef(
                 new EconomyPreset.ItemDef("minecraft:emerald", Math.max(1, Math.min(64, emeralds))),
                 null,
-                new EconomyPreset.ItemDef("minecraft:" + sell, Math.max(1, Math.min(maxStack, count))),
+                new EconomyPreset.ItemDef(sellId, Math.max(1, Math.min(maxStack, count))),
                 12, "daily").clamped();
     }
     /** 交易預設選單；profession/未知回 null=依職業，none=明確不賣。 */
@@ -209,7 +224,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     public record TradeParseResult(List<EconomyPreset.TradeDef> trades, List<String> rejected) {}
 
     /** 自訂交易 csv：item:price:count,item:price:count（最多 16 筆）。
-     *  白名單外/格式壞的筆進 rejected（含原因），呼叫端必須告知玩家。 */
+     *  不存在/黑名單/格式壞的筆進 rejected（含原因），呼叫端必須告知玩家。 */
     public static TradeParseResult parseCustomTradesCsvDetailed(String csv) {
         List<EconomyPreset.TradeDef> out = new ArrayList<>();
         List<String> rejected = new ArrayList<>();
@@ -218,14 +233,23 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String token = part.strip();
             if (token.isEmpty()) continue;
             if (out.size() >= 16) { rejected.add(token + "（超過 16 筆上限）"); continue; }
+            // 格式：item:價格:數量（原版）或 namespace:item:價格:數量（他牌模組）
             String[] f = token.split(":");
-            String item = f[0].strip().toLowerCase().replace("minecraft:", "");
-            if (!TRADE_ITEMS.contains(item)) {
-                rejected.add(token + "（物品不在可賣白名單）");
+            String item;
+            int price, count;
+            if (f.length >= 4) {
+                item = f[0].strip() + ":" + f[1].strip();
+                price = parseInt(f[2], 1);
+                count = parseInt(f[3], 1);
+            } else {
+                item = f[0].strip();
+                price = f.length > 1 ? parseInt(f[1], 1) : 1;
+                count = f.length > 2 ? parseInt(f[2], 1) : 1;
+            }
+            if (!isSellableItem(item)) {
+                rejected.add(token + "（物品不存在或在黑名單）");
                 continue;
             }
-            int price = f.length > 1 ? parseInt(f[1], 1) : 1;
-            int count = f.length > 2 ? parseInt(f[2], 1) : 1;
             out.add(trade(price, item, count));
         }
         return new TradeParseResult(out, rejected);
@@ -250,9 +274,9 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             for (JsonElement el : t.getAsJsonArray("custom")) {
                 if (!el.isJsonObject()) continue;
                 JsonObject c = el.getAsJsonObject();
-                String item = str(c, "sell").toLowerCase().replace("minecraft:", "");
-                if (!TRADE_ITEMS.contains(item)) {
-                    LOGGER.warn("[MyNPC] custom trade rejected (not in whitelist) item={}", item);
+                String item = str(c, "sell");
+                if (!isSellableItem(item)) {
+                    LOGGER.warn("[MyNPC] custom trade rejected (missing/blacklist) item={}", item);
                     continue;
                 }
                 out.add(trade(intOr(c, "price", 1), item, intOr(c, "count", 1)));

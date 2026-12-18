@@ -1,6 +1,7 @@
 package com.example.mynpc.platform.config;
 
 import com.example.mynpc.core.Depth;
+import com.example.mynpc.core.MerchantMigration;
 import com.example.mynpc.core.NpcData;
 import com.example.mynpc.core.ParticleSkills;
 import com.google.gson.GsonBuilder;
@@ -856,37 +857,14 @@ public final class PresetStore {
     // 舊表（2 綠寶石＋3 小麥換蛋糕、沒牛奶桶）。方案 A（升版號整份換）已否決：
     // 會蓋掉玩家改過的人設/價格。改定點遷移：只認精確舊簽名才動那一條，
     // 其他欄位不碰、不升 formatVersion（不觸發 upgradePresetIfOld 整份換檔）。
-    private static final String MERCHANT_MIGRATION_ID = "merchant_ama-cake-milk-1164";
-
     private static boolean hasMigrationMarker(JsonObject root) {
-        if (root == null || !root.has("appliedMigrations")
-                || !root.get("appliedMigrations").isJsonArray()) return false;
-        for (JsonElement e : root.getAsJsonArray("appliedMigrations")) {
-            if (e.isJsonPrimitive() && MERCHANT_MIGRATION_ID.equals(e.getAsString())) return true;
-        }
-        return false;
-    }
-
-    private static boolean itemIs(JsonObject trade, String key, String item, int count) {
-        if (!trade.has(key) || !trade.get(key).isJsonObject()) return false;
-        JsonObject o = trade.getAsJsonObject(key);
-        return o.has("item") && item.equals(o.get("item").getAsString())
-                && o.has("count") && o.get("count").getAsInt() == count;
-    }
-
-    private static JsonObject itemJson(String item, int count) {
-        JsonObject o = new JsonObject();
-        o.addProperty("item", item);
-        o.addProperty("count", count);
-        return o;
+        return MerchantMigration.hasMarker(root);
     }
 
     /**
      * 只動 config/mynpc/npcs/merchant_ama.json 且 id==merchant_ama。
-     * 精確簽名 buy=emerald×2＋buyB=wheat×3＋sell=cake×1 → emerald×3、移除 buyB；
-     * 無 sell=milk_bucket → append 牛奶桶（emerald×2, maxUses 4, daily）。
-     * 玩家自訂價格（簽名不符）不改。改前備份 .bak-1163（存在不覆寫），冪等，
-     * appliedMigrations 標記避免玩家日後刪牛奶桶又被加回來。
+     * JSON 變換在 core MerchantMigration（L1 測試覆蓋冪等/自訂不誤傷）；
+     * 這裡負責讀檔、改前備份 .bak-1163（存在不覆寫）、寫回。
      */
     private static void migrateMerchantAmaTrades() {
         Path file = npcsDir().resolve("merchant_ama.json");
@@ -894,46 +872,14 @@ public final class PresetStore {
             if (!Files.exists(file)) return;
             JsonObject root = JsonParser.parseString(
                     Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
-            if (!root.has("id") || !"merchant_ama".equals(root.get("id").getAsString())) return;
-            if (hasMigrationMarker(root)) return;
-            if (!root.has("trades") || !root.get("trades").isJsonArray()) return;
-            JsonArray trades = root.getAsJsonArray("trades");
-            boolean changedCake = false;
-            boolean hasMilk = false;
-            for (JsonElement el : trades) {
-                if (!el.isJsonObject()) continue;
-                JsonObject t = el.getAsJsonObject();
-                if (itemIs(t, "sell", "minecraft:milk_bucket", 1)) hasMilk = true;
-                if (itemIs(t, "buy", "minecraft:emerald", 2)
-                        && itemIs(t, "buyB", "minecraft:wheat", 3)
-                        && itemIs(t, "sell", "minecraft:cake", 1)) {
-                    t.add("buy", itemJson("minecraft:emerald", 3));
-                    t.remove("buyB");
-                    changedCake = true;
-                }
-            }
-            boolean addedMilk = false;
-            if (!hasMilk) {
-                JsonObject milk = new JsonObject();
-                milk.add("buy", itemJson("minecraft:emerald", 2));
-                milk.add("sell", itemJson("minecraft:milk_bucket", 1));
-                milk.addProperty("maxUses", 4);
-                milk.addProperty("restock", "daily");
-                trades.add(milk);
-                addedMilk = true;
-            }
-            if (!changedCake && !addedMilk) return; // 已是新表/自訂表：不寫檔不備份
+            MerchantMigration.Result r = MerchantMigration.apply(root);
+            if (!r.changed()) return; // 已遷移/已是新表/自訂表：不寫檔不備份
             Path bak = file.resolveSibling("merchant_ama.json.bak-1163");
             if (!Files.exists(bak)) Files.copy(file, bak);
-            JsonArray markers = root.has("appliedMigrations")
-                    && root.get("appliedMigrations").isJsonArray()
-                    ? root.getAsJsonArray("appliedMigrations") : new JsonArray();
-            markers.add(MERCHANT_MIGRATION_ID);
-            root.add("appliedMigrations", markers);
             Files.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n",
                     StandardCharsets.UTF_8);
             LOGGER.info("[MyNPC] merchant_ama trade migration cakeFixed={} milkAdded={} backup={} marker={}",
-                    changedCake, addedMilk, bak.getFileName(), MERCHANT_MIGRATION_ID);
+                    r.cakeFixed(), r.milkAdded(), bak.getFileName(), MerchantMigration.MIGRATION_ID);
         } catch (Exception e) {
             // 寫回失敗不擋載入：loadEconomyPresets 解析後保底修正接手
             LOGGER.warn("[MyNPC] merchant_ama trade migration failed (fallback in load): {}", e.toString());
