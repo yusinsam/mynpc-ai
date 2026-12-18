@@ -3,6 +3,7 @@ package com.example.mynpc.platform.config;
 import com.example.mynpc.core.Depth;
 import com.example.mynpc.core.NpcData;
 import com.example.mynpc.core.ParticleSkills;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -126,6 +127,7 @@ public final class PresetStore {
         professions = loadProfessions();
         templateProfession = loadTemplateProfession();
         depthPresets = loadDepthPresets();
+        migrateMerchantAmaTrades(); // 1.16.4 蛋糕/牛奶桶定點遷移（方案 B，不整份換檔）
         economyPresets = loadEconomyPresets();
         relationPresets = loadRelationPresets();
         LOGGER.info("[MyNPC] presets loaded worlds={} templates={} worldIds={} templateIds={}",
@@ -847,6 +849,127 @@ public final class PresetStore {
      * 模板沒寫 trades/questPool 時用四位商人內建預設；寫空陣列=明確不賣/不給任務。
      * 秘密優先序：模板 depth > presets-depth.json（depthPresets 已含）。
      */
+
+    // ---- 1.16.4 蛋糕定點遷移（方案 B）----
+    // 根因：1.16.2 改了內建交易表（蛋糕 3 綠寶石、牛奶桶上架）卻沒升 formatVersion，
+    // 舊安裝 config/mynpc/npcs/merchant_ama.json 永遠不被新版覆蓋，新生成林好還是
+    // 舊表（2 綠寶石＋3 小麥換蛋糕、沒牛奶桶）。方案 A（升版號整份換）已否決：
+    // 會蓋掉玩家改過的人設/價格。改定點遷移：只認精確舊簽名才動那一條，
+    // 其他欄位不碰、不升 formatVersion（不觸發 upgradePresetIfOld 整份換檔）。
+    private static final String MERCHANT_MIGRATION_ID = "merchant_ama-cake-milk-1164";
+
+    private static boolean hasMigrationMarker(JsonObject root) {
+        if (root == null || !root.has("appliedMigrations")
+                || !root.get("appliedMigrations").isJsonArray()) return false;
+        for (JsonElement e : root.getAsJsonArray("appliedMigrations")) {
+            if (e.isJsonPrimitive() && MERCHANT_MIGRATION_ID.equals(e.getAsString())) return true;
+        }
+        return false;
+    }
+
+    private static boolean itemIs(JsonObject trade, String key, String item, int count) {
+        if (!trade.has(key) || !trade.get(key).isJsonObject()) return false;
+        JsonObject o = trade.getAsJsonObject(key);
+        return o.has("item") && item.equals(o.get("item").getAsString())
+                && o.has("count") && o.get("count").getAsInt() == count;
+    }
+
+    private static JsonObject itemJson(String item, int count) {
+        JsonObject o = new JsonObject();
+        o.addProperty("item", item);
+        o.addProperty("count", count);
+        return o;
+    }
+
+    /**
+     * 只動 config/mynpc/npcs/merchant_ama.json 且 id==merchant_ama。
+     * 精確簽名 buy=emerald×2＋buyB=wheat×3＋sell=cake×1 → emerald×3、移除 buyB；
+     * 無 sell=milk_bucket → append 牛奶桶（emerald×2, maxUses 4, daily）。
+     * 玩家自訂價格（簽名不符）不改。改前備份 .bak-1163（存在不覆寫），冪等，
+     * appliedMigrations 標記避免玩家日後刪牛奶桶又被加回來。
+     */
+    private static void migrateMerchantAmaTrades() {
+        Path file = npcsDir().resolve("merchant_ama.json");
+        try {
+            if (!Files.exists(file)) return;
+            JsonObject root = JsonParser.parseString(
+                    Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (!root.has("id") || !"merchant_ama".equals(root.get("id").getAsString())) return;
+            if (hasMigrationMarker(root)) return;
+            if (!root.has("trades") || !root.get("trades").isJsonArray()) return;
+            JsonArray trades = root.getAsJsonArray("trades");
+            boolean changedCake = false;
+            boolean hasMilk = false;
+            for (JsonElement el : trades) {
+                if (!el.isJsonObject()) continue;
+                JsonObject t = el.getAsJsonObject();
+                if (itemIs(t, "sell", "minecraft:milk_bucket", 1)) hasMilk = true;
+                if (itemIs(t, "buy", "minecraft:emerald", 2)
+                        && itemIs(t, "buyB", "minecraft:wheat", 3)
+                        && itemIs(t, "sell", "minecraft:cake", 1)) {
+                    t.add("buy", itemJson("minecraft:emerald", 3));
+                    t.remove("buyB");
+                    changedCake = true;
+                }
+            }
+            boolean addedMilk = false;
+            if (!hasMilk) {
+                JsonObject milk = new JsonObject();
+                milk.add("buy", itemJson("minecraft:emerald", 2));
+                milk.add("sell", itemJson("minecraft:milk_bucket", 1));
+                milk.addProperty("maxUses", 4);
+                milk.addProperty("restock", "daily");
+                trades.add(milk);
+                addedMilk = true;
+            }
+            if (!changedCake && !addedMilk) return; // 已是新表/自訂表：不寫檔不備份
+            Path bak = file.resolveSibling("merchant_ama.json.bak-1163");
+            if (!Files.exists(bak)) Files.copy(file, bak);
+            JsonArray markers = root.has("appliedMigrations")
+                    && root.get("appliedMigrations").isJsonArray()
+                    ? root.getAsJsonArray("appliedMigrations") : new JsonArray();
+            markers.add(MERCHANT_MIGRATION_ID);
+            root.add("appliedMigrations", markers);
+            Files.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n",
+                    StandardCharsets.UTF_8);
+            LOGGER.info("[MyNPC] merchant_ama trade migration cakeFixed={} milkAdded={} backup={} marker={}",
+                    changedCake, addedMilk, bak.getFileName(), MERCHANT_MIGRATION_ID);
+        } catch (Exception e) {
+            // 寫回失敗不擋載入：loadEconomyPresets 解析後保底修正接手
+            LOGGER.warn("[MyNPC] merchant_ama trade migration failed (fallback in load): {}", e.toString());
+        }
+    }
+
+    /** 解析後保底：同簽名修正 TradeDef 清單（config 寫回失敗時新生成仍是新表）。 */
+    private static java.util.List<EconomyPreset.TradeDef> fixMerchantTradeDefs(
+            java.util.List<EconomyPreset.TradeDef> trades) {
+        if (trades == null || trades.isEmpty()) return trades;
+        java.util.List<EconomyPreset.TradeDef> out = new ArrayList<>();
+        boolean hasMilk = false;
+        boolean changed = false;
+        for (EconomyPreset.TradeDef t : trades) {
+            if (t.sell() != null && "minecraft:milk_bucket".equals(t.sell().item())) hasMilk = true;
+            if (t.buy() != null && "minecraft:emerald".equals(t.buy().item()) && t.buy().count() == 2
+                    && t.buyB() != null && "minecraft:wheat".equals(t.buyB().item()) && t.buyB().count() == 3
+                    && t.sell() != null && "minecraft:cake".equals(t.sell().item()) && t.sell().count() == 1) {
+                out.add(new EconomyPreset.TradeDef(
+                        new EconomyPreset.ItemDef("minecraft:emerald", 3), null,
+                        t.sell(), t.maxUses(), t.restock()));
+                changed = true;
+            } else {
+                out.add(t);
+            }
+        }
+        if (!hasMilk) {
+            out.add(new EconomyPreset.TradeDef(
+                    new EconomyPreset.ItemDef("minecraft:emerald", 2), null,
+                    new EconomyPreset.ItemDef("minecraft:milk_bucket", 1), 4, "daily"));
+            changed = true;
+        }
+        if (changed) LOGGER.info("[MyNPC] merchant_ama trades fixed in-memory (config fallback) trades={}", out.size());
+        return out;
+    }
+
     private static Map<String, EconomyPreset> loadEconomyPresets() {
         Map<String, EconomyPreset> out = new LinkedHashMap<>();
         for (Path file : jsonFiles(npcsDir())) {
@@ -862,6 +985,11 @@ public final class PresetStore {
                         prof != null && !prof.trades().isEmpty() ? prof.trades() : builtin.trades();
                 if (root.has("trades") && root.get("trades").isJsonArray()) {
                     trades = parseTrades(root, id);
+                }
+                // 1.16.4 保底：config 寫回失敗時，解析後仍套同簽名修正，
+                // 新生成林好一定是新表；已遷移標記者不重套（尊重玩家之後的刪改）。
+                if ("merchant_ama".equals(id) && !hasMigrationMarker(root)) {
+                    trades = fixMerchantTradeDefs(trades);
                 }
                 java.util.List<EconomyPreset.QuestDef> quests =
                         prof != null && !prof.quests().isEmpty() ? prof.quests() : builtin.quests();

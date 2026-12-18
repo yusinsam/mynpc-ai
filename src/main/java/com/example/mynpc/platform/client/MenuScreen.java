@@ -55,7 +55,7 @@ public class MenuScreen extends Screen {
         int panelH = 34 + 6 * rowH() + 5 * rowGap() + 16;
         g.fill(cx - 130, top, cx + 130, top + panelH, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(font, "MyNPC", cx, top + 7, 0xFFFFFF);
+        g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta", cx, top + 7, 0xFFFFFF);
         g.drawCenteredString(font, "右鍵 NPC 聊天・Shift+右鍵編輯", cx, top + 19, 0xA0A0A0);
         if (!SeenTips.hasSeen("menu-first")) {
             g.drawCenteredString(font, "第一次玩？先按「一鍵體驗小隊」", cx,

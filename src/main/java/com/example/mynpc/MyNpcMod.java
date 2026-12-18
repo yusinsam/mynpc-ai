@@ -19,8 +19,16 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 @Mod(MyNpcMod.MOD_ID)
 public class MyNpcMod {
     public static final String MOD_ID = "mynpc";
+    /** 1.16.4 版本標示：讀 mods.toml（gradle.properties mod_version），不寫死字串。 */
+    public static volatile String VERSION = "dev";
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
     public MyNpcMod(IEventBus modEventBus, ModContainer modContainer) {
+        try {
+            VERSION = modContainer.getModInfo().getVersion().toString();
+        } catch (Exception ignored) {
+        }
+        LOGGER.info("[MyNPC] MyNPC v{} beta loading", VERSION);
         ModEntities.ENTITIES.register(modEventBus);
         ChatService.ensureConfigFile(); // 1.6.1 首次啟動自動產生 mynpc.properties
         modEventBus.addListener(this::onEntityAttributeCreation);

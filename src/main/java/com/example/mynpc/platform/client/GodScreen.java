@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.client;
 
+import com.example.mynpc.MyNpcMod;
 import com.example.mynpc.platform.network.GodPayloads;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -17,31 +18,32 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 1.8.4 上帝視角重做（組長方案）：
- * 寬版（width>=600）三欄 24% / 48% / 28%——左清單（搜尋＋列高 26）、
- * 中詳情＋關係圖、右資訊欄永遠有內容（沒選邊時顯示總覽＋關係排行，
- * 選邊後顯示雙向因子），不再出現右側一大片空白。
- * 關係圖雙層同心圓，依畫面大小自適應每頁 8/12/18 條（1.16.2 真機回報
- * 「面板還是一坨」：小視窗塞 18 條必重疊，改少條＋短名＋分數只標重點），
- * 標籤靜態排斥（固定迭代推開重疊標籤，確定性、無動畫抖動）。
- * 窄版（width<600，Scale 大）：兩欄——左清單、中圖，右欄改底部抽屜
- * 永遠顯示總覽/因子摘要。
+ * 上帝視角。1.16.4（真機回報「圖很亂、總覽壓縮到空間」）：
+ * 五分頁 總覽/詳情/關係圖/年表/法則，一個分頁做一件事，預設開詳情。
+ * 總覽（摘要＋關係排行）獨立分頁，不再擠在關係圖旁邊的右欄/抽屜。
+ * 關係圖改地圖式：節點固定間隔不依視窗壓縮、全部邊一次畫（拿掉圖分頁），
+ * 拖拉平移、滾輪以滑鼠為錨點縮放（0.4–1.6）、相機夾邊界、scissor 裁切，
+ * 點擊與拖拉用位移門檻 <4px 區分，切換中心 NPC 視角歸零，可重置視角。
  * 兩段式拉取、seq＋uuid 防舊快照、法則 Server 確認才翻轉（同 1.6）。
+ * 真人 GUI 拖拉手感未驗證，屬 beta。
  */
 public class GodScreen extends Screen {
-    private static final String[] TABS = {"詳情", "關係圖", "歷史年表", "世界法則"}; // 1.16.3 分頁：詳情與關係圖分開，不再擠一坨
+    private static final String[] TABS = {"總覽", "詳情", "關係圖", "歷史年表", "世界法則"};
+    private static final String[] TABS_SHORT = {"總覽", "詳情", "關係", "年表", "法則"};
+    private static final int TAB_SUMMARY = 0;
+    private static final int TAB_DETAIL = 1;
+    private static final int TAB_GRAPH = 2;
+    private static final int TAB_HISTORY = 3;
+    private static final int TAB_RULES = 4;
     private static final int ROW_H = 26;
-    private static final int INNER_MAX = 6;
-    private static final int OUTER_MAX = 12;
     private JsonObject data = new JsonObject();
-    private int tab = 0;
+    private int tab = TAB_DETAIL; // 預設開詳情
     private int page = 0;
     private int seq = 1;
     private int appliedSeq = 0;
     private String selected = "";
     private String center = "";
     private int selectedEdge = -1;
-    private int graphPage = 0;
     private int listScroll = 0;
     private int detailScroll = 0;
     private int factorScroll = 0;
@@ -49,15 +51,23 @@ public class GodScreen extends Screen {
     private boolean aliveOnly = false;
     private String searchText = "";
     private EditBox searchBox;
-    // 1.13.3 P0：建構子 applySnapshot 時 Screen.init(mc,w,h) 尚未執行、
-    // font/width/height 未就緒，此時 rebuildWidgets 會用 null font 建 EditBox，
-    // 之後 setScreen 的 init() 又疊加一組 widget，舊的 null-font EditBox
-    // 第一次 render 就 NPE 崩 Client。快照先存資料，init 後才 rebuild。
+    // 1.13.3 P0：建構子 applySnapshot 時 font/width/height 未就緒，先存資料 init 後才 rebuild
     private boolean widgetsReady = false;
     private final List<int[]> rowBoxes = new ArrayList<>();
     private final List<int[]> nodeBoxes = new ArrayList<>();
     private final List<int[]> capsuleBoxes = new ArrayList<>();
     private final List<int[]> rankBoxes = new ArrayList<>();
+    // 1.16.4 關係圖相機（地圖式平移/縮放）
+    private double panX = 0;
+    private double panY = 0;
+    private double zoom = 1.0;
+    private double graphExtent = 200; // 內容半徑（世界座標），render 時更新供夾邊界
+    private boolean graphDragging = false;
+    private double dragStartX = 0;
+    private double dragStartY = 0;
+    private double dragLastX = 0;
+    private double dragLastY = 0;
+    private String lastGraphCenter = "";
 
     public GodScreen(String json) {
         super(Component.literal("上帝視角"));
@@ -71,7 +81,6 @@ public class GodScreen extends Screen {
             if (s < appliedSeq) return;
             appliedSeq = s;
             seq = Math.max(seq, s);
-            // selected 已不在名冊時接受 Server 回的第一隻，不刪 detail 造成 tick 狂送封包
             for (String key : obj.keySet()) data.add(key, obj.get(key));
             if (obj.has("page")) page = obj.get("page").getAsInt();
             if (data.has("detail")) selected = str(data.getAsJsonObject("detail"), "uuid");
@@ -82,10 +91,19 @@ public class GodScreen extends Screen {
                     if (r.get("alive").getAsBoolean()) { selected = str(r, "uuid"); center = selected; break; }
                 }
             }
-            // 建構子階段只存快照；widget 由 setScreen 後的 init() 依 data 建立
+            if (!center.equals(lastGraphCenter)) { // 切換中心 NPC：視角歸零
+                lastGraphCenter = center;
+                resetGraphView();
+            }
             if (widgetsReady && font != null) rebuildWidgets();
         } catch (Exception ignored) {
         }
+    }
+
+    private void resetGraphView() {
+        panX = 0;
+        panY = 0;
+        zoom = 1.0;
     }
 
     private int tickCount = 0;
@@ -106,22 +124,14 @@ public class GodScreen extends Screen {
         PacketDistributor.sendToServer(new GodPayloads.Action(action, uuid, value, seq));
     }
 
-    // ---- 三欄幾何：24 / 48 / 28；窄版兩欄＋底部抽屜 ----
+    // ---- 幾何：左清單＋主欄（總覽不再佔右欄壓縮關係圖）----
     private boolean narrow() { return width < 600; }
     private int leftW() { return narrow() ? Math.max(96, Math.min(150, width * 32 / 100)) : width * 24 / 100; }
     private int centerX() { return leftW() + 6; }
-    private int centerW() { return narrow() ? width - centerX() - 6 : width * 48 / 100 - 12; }
-    private int rightX() { return narrow() ? centerX() : leftW() + width * 48 / 100 + 6; }
-    private int rightW() { return narrow() ? centerW() : width - rightX() - 6; }
-    private int drawerH() { return narrow() ? 74 : 0; }
-    private int graphTop() { return Math.max(104, Math.min(148, height * 36 / 100)); }
-    private int graphBottom() { return height - 30 - drawerH(); }
-    private int graphPageSize() {
-        if (centerW() < 300 || height < 320) return 8;
-        if (centerW() < 400) return 12;
-        return INNER_MAX + OUTER_MAX;
-    }
-    /** 標籤只顯示名字本體（去掉「阿嬤商人・」這類前綴），小圖才塞得下。 */
+    private int centerW() { return Math.max(80, width - centerX() - 6); }
+    private int graphTop() { return 62; }
+    private int graphBottom() { return height - 30; }
+    /** 標籤只顯示名字本體（去掉「阿嬤商人・」這類前綴）。 */
     private static String shortName(String name) {
         int i = name == null ? -1 : name.lastIndexOf('・');
         return i >= 0 && i + 1 < name.length() ? name.substring(i + 1) : (name == null ? "" : name);
@@ -129,35 +139,33 @@ public class GodScreen extends Screen {
 
     @Override
     protected void init() {
-        if (font == null) return; // 未經 Screen.init(mc,w,h)：不建 widget，等正式 init
+        if (font == null) return;
         widgetsReady = true;
         int lw = leftW();
-        // 左欄搜尋框
         searchBox = new EditBox(font, 6, 30, lw - 12, 18, Component.literal("搜尋"));
         searchBox.setHint(Component.literal("搜尋名字/職業…"));
         searchBox.setMaxLength(32);
         searchBox.setValue(searchText);
         searchBox.setResponder(v -> { searchText = v; listScroll = 0; });
         addRenderableWidget(searchBox);
-        // 頁籤（中欄頂）＋重新整理/關閉（右欄頂；窄版擠在主欄右）
-        int tabAreaW = narrow() ? centerW() - 96 : centerW();
-        int tabW = Math.max(20, (tabAreaW - 12) / 4); // 窄版不壓到重新整理/關閉
+        // 五頁籤（主欄頂）＋重新整理/關閉（右上）；窄視窗頁籤用短名不溢出
+        int btnW = narrow() ? 40 : 56;
+        int tabAreaW = Math.max(100, centerW() - (btnW * 2 + 12));
+        int tabW = Math.max(24, (tabAreaW - 4 * 4) / TABS.length);
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
-            String label = tabW < 44 ? new String[]{"詳情", "關係", "年表", "法則"}[i] : TABS[i];
+            String label = tabW < 52 ? TABS_SHORT[i] : TABS[i];
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                         tab = t;
-                        if (t == 2) request(2);
+                        if (t == TAB_HISTORY) request(2);
                         rebuildWidgets();
                     }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
         }
-        int btnX = narrow() ? width - 96 : rightX();
-        int btnW = narrow() ? 44 : (rightW() - 4) / 2;
-        addRenderableWidget(Button.builder(Component.literal("重新整理"),
+        int btnX = width - btnW * 2 - 10;
+        addRenderableWidget(Button.builder(Component.literal(narrow() ? "整理" : "重新整理"),
                 b -> { request(0); request(1); }).bounds(btnX, 6, btnW, 18).build());
         addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
                 .bounds(btnX + btnW + 4, 6, btnW, 18).build());
-        // 左欄底部
         addRenderableWidget(Button.builder(Component.literal(aliveOnly ? "只看存活：開" : "只看存活：關"),
                 b -> { aliveOnly = !aliveOnly; listScroll = 0; rebuildWidgets(); })
                 .bounds(6, height - 44, lw - 12, 18).build());
@@ -167,24 +175,22 @@ public class GodScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("下一頁"),
                 b -> { page++; request(0); })
                 .bounds(10 + (lw - 16) / 2, height - 24, (lw - 16) / 2, 18).build());
-        if ((tab == 0 || tab == 1) && data.has("detail")) {
+        if ((tab == TAB_DETAIL || tab == TAB_GRAPH || tab == TAB_SUMMARY) && data.has("detail")) {
             String uuid = str(data.getAsJsonObject("detail"), "uuid");
             int by = height - 24;
             addRenderableWidget(Button.builder(Component.literal("傳送"),
                     b -> action("teleport", uuid, "")).bounds(centerX(), by, 52, 18).build());
             addRenderableWidget(Button.builder(Component.literal("編輯"),
                     b -> action("edit", uuid, "")).bounds(centerX() + 56, by, 52, 18).build());
-            if (tab == 1) addRenderableWidget(Button.builder(Component.literal("< 圖"),
-                    b -> { if (graphPage > 0) graphPage--; })
-                    .bounds(centerX() + centerW() - 108, by, 52, 18).build());
-            if (tab == 1) addRenderableWidget(Button.builder(Component.literal("圖 >"),
-                    b -> graphPage++).bounds(centerX() + centerW() - 52, by, 52, 18).build());
+            if (tab == TAB_GRAPH) addRenderableWidget(Button.builder(Component.literal("重置視角"),
+                    b -> resetGraphView())
+                    .bounds(centerX() + centerW() - 76, by, 76, 18).build());
         }
-        if (tab == 3 && data.has("rules")) {
+        if (tab == TAB_RULES && data.has("rules")) {
             JsonArray rules = data.getAsJsonArray("rules");
-            int bw = Math.min(200, centerW() - 8);
+            int bw = Math.min(220, centerW() - 8);
             int ruleStep = rules.isEmpty() ? 26
-                    : Math.max(18, Math.min(26, (height - 66) / rules.size()));
+                    : Math.max(18, Math.min(26, (height - 90) / rules.size()));
             for (int i = 0; i < rules.size(); i++) {
                 JsonObject r = rules.get(i).getAsJsonObject();
                 String name = str(r, "name");
@@ -192,7 +198,7 @@ public class GodScreen extends Screen {
                 addRenderableWidget(Button.builder(
                         Component.literal(str(r, "label") + "：" + (on ? "開" : "關")),
                         b -> action("rule", "", name))
-                        .bounds(centerX(), 58 + i * ruleStep, bw, ruleStep - 4).build());
+                        .bounds(centerX(), 62 + i * ruleStep, bw, ruleStep - 4).build());
             }
         }
     }
@@ -204,20 +210,20 @@ public class GodScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         int lw = leftW();
         g.fill(0, 0, lw, height, 0xD0181818);
-        g.fill(lw, 0, narrow() ? width : rightX() - 6, height, 0xC0101010);
-        if (!narrow()) g.fill(rightX() - 6, 0, width, height, 0xD014141C);
+        g.fill(lw, 0, width, height, 0xC0101010);
         super.render(g, mouseX, mouseY, partial);
-        g.drawString(font, "上帝視角", 8, 10, 0xFFFFCC44);
+        g.drawString(font, "上帝視角", 8, 6, 0xFFFFCC44);
+        // 1.16.4 版本標示（讀 mods.toml，不寫死）
+        g.drawString(font, "MyNPC v" + MyNpcMod.VERSION + " beta", 8, 18, 0xFFAAAAAA);
         renderList(g, mouseX, mouseY);
         switch (tab) {
-            case 0 -> renderDetail(g);
-            case 1 -> renderGraphPage(g);
-            case 2 -> renderHistory(g);
-            case 3 -> g.drawString(font, trunc("世界法則（Server 確認後才翻轉，立即生效並存檔）",
-                    centerW()), centerX(), 36, 0xFFFFAA);
+            case TAB_SUMMARY -> renderSummaryTab(g, mouseX, mouseY);
+            case TAB_DETAIL -> renderDetail(g);
+            case TAB_GRAPH -> renderGraphPage(g);
+            case TAB_HISTORY -> renderHistory(g);
+            case TAB_RULES -> renderRules(g);
             default -> { }
         }
-        renderRightPanel(g, mouseX, mouseY);
     }
 
     private List<JsonObject> visibleRows() {
@@ -272,6 +278,91 @@ public class GodScreen extends Screen {
                         + "/" + rows.size(), 8, listBottom - 1, 0x777777);
     }
 
+    /** 1.16.4 總覽獨立分頁：摘要＋關係排行（可點看理由）整欄，不壓縮關係圖。 */
+    private void renderSummaryTab(GuiGraphics g, int mouseX, int mouseY) {
+        rankBoxes.clear();
+        int px = centerX();
+        int pw = centerW() - 4;
+        int pBottom = height - 30;
+        g.enableScissor(px, 30, px + pw, pBottom);
+        int y = 34 - factorScroll * 12;
+        int total = data.has("total") ? data.get("total").getAsInt() : 0;
+        long day = data.has("day") ? data.get("day").getAsLong() : 0;
+        g.drawString(font, trunc("總覽：第 " + day + " 天・共 " + total + " 隻 NPC", pw),
+                px, y, 0xFFFFAA);
+        y += 16;
+        if (data.has("detail")) {
+            JsonObject d = data.getAsJsonObject("detail");
+            for (String line : new String[]{
+                    "目前選：" + str(d, "name") + "（" + str(d, "profession") + "）",
+                    "情緒 " + emotionZh(str(d, "emotion")) + "・耐心 "
+                            + d.get("patience").getAsInt() + "/" + d.get("patienceMax").getAsInt()
+                            + "・對你好感 " + d.get("affinity").getAsInt(),
+                    "關係邊 " + (d.has("edgeCount") ? d.get("edgeCount").getAsInt() : 0) + " 條"}) {
+                g.drawString(font, trunc(line, pw), px, y, 0xFFFFFF); y += 13;
+            }
+            if (!str(d, "pinned").isBlank()) {
+                for (String w : wrap("釘選記憶：" + str(d, "pinned"), pw)) {
+                    g.drawString(font, w, px, y, 0xBBBBBB); y += 12;
+                }
+            }
+        } else {
+            g.drawString(font, "點左邊清單選一隻 NPC", px, y, 0xAAAAAA); y += 13;
+        }
+        y += 6;
+        if (data.has("graph")) {
+            JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
+            g.drawString(font, "關係排行（點一條看理由）：", px, y, 0xFFFFAA); y += 15;
+            if (edges.isEmpty()) {
+                g.drawString(font, "還沒有關係邊", px, y, 0xAAAAAA); y += 13;
+            }
+            for (int idx : rankedEdges(edges)) {
+                JsonObject e = edges.get(idx).getAsJsonObject();
+                int aff = e.get("affinity").getAsInt();
+                if (y >= 30 && y < pBottom) {
+                    if (idx == selectedEdge) g.fill(px - 2, y - 1, px + pw, y + 11, 0x604466AA);
+                    else if (mouseX >= px && mouseX < px + pw && mouseY >= y - 1 && mouseY < y + 11)
+                        g.fill(px - 2, y - 1, px + pw, y + 11, 0x40FFFFFF);
+                    g.drawString(font, trunc((aff >= 0 ? "+" : "") + aff + " "
+                                    + str(e, "toName") + "（" + str(e, "type") + "）", pw),
+                            px, y, aff >= 25 ? 0x88FF88 : aff <= -25 ? 0xFF8888 : 0xDDDDDD);
+                    rankBoxes.add(new int[]{px, y - 1, pw, 12, idx});
+                }
+                y += 13;
+            }
+            y += 6;
+            y = renderSelectedEdgeFactors(g, px, y, pw);
+        }
+        g.disableScissor();
+    }
+
+    /** 選中邊的雙向因子（總覽分頁與關係圖覆蓋框共用）。回傳結束 y。 */
+    private int renderSelectedEdgeFactors(GuiGraphics g, int px, int y, int wrapW) {
+        if (selectedEdge < 0 || !data.has("graph")) return y;
+        JsonObject graph = data.getAsJsonObject("graph");
+        JsonArray edges = graph.getAsJsonArray("edges");
+        if (selectedEdge >= edges.size()) return y;
+        JsonObject e = edges.get(selectedEdge).getAsJsonObject();
+        y = factorBlock(g, px, y, str(graph, "centerName") + " → " + str(e, "toName")
+                + "（" + str(e, "type") + "）合計 " + e.get("affinity").getAsInt(),
+                e.getAsJsonArray("factors"), wrapW);
+        if (!str(e, "note").isBlank()) {
+            for (String w : wrap("備註：" + str(e, "note"), wrapW)) {
+                g.drawString(font, w, px, y, 0xBBBBBB); y += 12;
+            }
+        }
+        y += 6;
+        if (e.has("hasReverse") && e.get("hasReverse").getAsBoolean()) {
+            y = factorBlock(g, px, y, str(e, "toName") + " → " + str(graph, "centerName")
+                    + " 合計 " + e.get("reverseAffinity").getAsInt(),
+                    e.getAsJsonArray("reverseFactors"), wrapW);
+        } else {
+            g.drawString(font, trunc(str(e, "toName") + " → 中心：無紀錄", wrapW), px, y, 0xAAAAAA);
+            y += 12;
+        }
+        return y;
+    }
+
     private void renderDetail(GuiGraphics g) {
         int rx = centerX();
         if (!data.has("detail")) { g.drawString(font, "載入詳情中…", rx, 40, 0xFFFFFF); return; }
@@ -289,7 +380,7 @@ public class GodScreen extends Screen {
                 + " (" + d.get("x").getAsInt() + "," + d.get("y").getAsInt() + "," + d.get("z").getAsInt() + ")");
         if (!str(d, "persona").isBlank()) lines.add("人設：" + str(d, "persona"));
         if (!str(d, "memory").isBlank()) lines.add("記憶：" + str(d, "memory"));
-        int bottom = height - 30 - drawerH();
+        int bottom = height - 30;
         List<String> wrapped = new ArrayList<>();
         for (String line : lines) wrapped.addAll(wrap(line, centerW() - 4));
         int visible = Math.max(1, (bottom - 34) / 12);
@@ -304,11 +395,14 @@ public class GodScreen extends Screen {
         }
     }
 
-    /** 1.16.3 關係圖獨立分頁：整欄都是圖，不跟詳情文字搶空間。 */
-    private void renderGraphPage(GuiGraphics g) {
+    private void renderRules(GuiGraphics g) {
         int rx = centerX();
-        if (!data.has("graph")) { g.drawString(font, "載入關係圖中…", rx, 40, 0xFFFFFF); return; }
-        renderGraph(g, rx, 48);
+        g.drawString(font, trunc("世界法則（Server 確認後才翻轉，立即生效並存檔）", centerW()),
+                rx, 36, 0xFFFFAA);
+        int y = 50;
+        for (String w : wrap("關掉法則會立刻影響全世界 NPC 行為並存檔，想清楚再按。", centerW() - 4)) {
+            g.drawString(font, w, rx, y, 0xAAAAAA); y += 12;
+        }
     }
 
     /** 邊依 |好感| 排序的索引（內圈最強、外圈其餘；保留原索引供選邊）。 */
@@ -320,100 +414,137 @@ public class GodScreen extends Screen {
         return idx;
     }
 
-    private void renderGraph(GuiGraphics g, int rx, int top) {
+    /**
+     * 1.16.4 關係圖地圖式：固定間隔（內圈半徑 95、外圈 180、第三圈 265 世界座標），
+     * 不依視窗大小壓縮；全部邊一次畫，拖拉平移、滾輪縮放看全圖。
+     */
+    private void renderGraphPage(GuiGraphics g) {
         nodeBoxes.clear(); capsuleBoxes.clear();
-        if (!data.has("graph")) return;
+        int rx = centerX();
+        if (!data.has("graph")) { g.drawString(font, "載入關係圖中…", rx, 40, 0xFFFFFF); return; }
         JsonObject graph = data.getAsJsonObject("graph");
         JsonArray edges = graph.getAsJsonArray("edges");
-        int pageSize = graphPageSize();
-        int graphPages = Math.max(1, (edges.size() + pageSize - 1) / pageSize);
-        graphPage = Math.max(0, Math.min(graphPages - 1, graphPage));
         g.drawString(font, trunc(str(graph, "centerName")
-                        + " 眼中的大家（內圈最親/最仇，點分數看理由）圖 "
-                        + (graphPage + 1) + "/" + graphPages, centerW() - 4),
-                rx, top - 2, 0xFFFFAA);
-        List<Integer> ranked = rankedEdges(edges);
-        int from = graphPage * pageSize;
-        int count = Math.min(pageSize, ranked.size() - from);
+                        + " 眼中的大家（拖拉移動、滾輪縮放、點名字換中心、點分數看理由）共 "
+                        + edges.size() + " 條", centerW() - 4),
+                rx, 36, 0xFFFFAA);
+        g.drawString(font, trunc("縮放 " + Math.round(zoom * 100) + "%（beta：真人拖拉手感未驗證）",
+                centerW() - 4), rx, 48, 0x888888);
         int areaX = rx, areaW = centerW() - 4;
-        int areaY = top + 14, areaH = Math.max(40, graphBottom() - areaY);
-        g.enableScissor(areaX, areaY - 2, areaX + areaW, areaY + areaH);
+        int areaY = graphTop(), areaH = Math.max(40, graphBottom() - areaY);
+        clampPan(areaW, areaH);
         int cx = areaX + areaW / 2;
         int cy = areaY + areaH / 2;
-        int outerRX = Math.max(52, areaW / 2 - 46);
-        int outerRY = Math.max(40, areaH / 2 - 18);
-        int innerRX = Math.max(30, outerRX * 52 / 100);
-        int innerRY = Math.max(24, outerRY * 52 / 100);
-        int innerCount = Math.min(count <= 8 ? 3 : count <= 12 ? 4 : INNER_MAX, count);
-        int outerCount = count - innerCount;
-        // 先算節點與標籤位置，再靜態排斥標籤，最後才畫（確定性）
-        record Node(int edgeIdx, int nx, int ny, double ang, boolean inner) { }
+        List<Integer> ranked = rankedEdges(edges);
+        // 固定間隔三圈：內 8、中 16、外其餘；半徑固定不壓縮
+        record Node(int edgeIdx, double wx, double wy, double ang, boolean inner) { }
         List<Node> nodes = new ArrayList<>();
-        for (int k = 0; k < count; k++) {
-            boolean inner = k < innerCount;
-            int ringIdx = inner ? k : k - innerCount;
-            int ringSize = inner ? innerCount : outerCount;
-            double ang = 2 * Math.PI * ringIdx / Math.max(1, ringSize)
-                    - Math.PI / 2 + (inner ? 0 : Math.PI / Math.max(1, ringSize));
-            int nx = cx + (int) ((inner ? innerRX : outerRX) * Math.cos(ang));
-            int ny = cy + (int) ((inner ? innerRY : outerRY) * Math.sin(ang));
-            nodes.add(new Node(ranked.get(from + k), nx, ny, ang, inner));
+        int[] ringCap = {8, 16, Integer.MAX_VALUE};
+        double[] ringR = {95, 180, 265};
+        int pos = 0;
+        double extent = 120;
+        for (int ring = 0; ring < 3 && pos < ranked.size(); ring++) {
+            int ringCount = Math.min(ringCap[ring], ranked.size() - pos);
+            extent = Math.max(extent, ringR[ring] + 60);
+            for (int k = 0; k < ringCount; k++) {
+                double ang = 2 * Math.PI * k / Math.max(1, ringCount)
+                        - Math.PI / 2 + ring * 0.35;
+                nodes.add(new Node(ranked.get(pos + k),
+                        ringR[ring] * Math.cos(ang), ringR[ring] * Math.sin(ang) * 0.82,
+                        ang, ring == 0));
+            }
+            pos += ringCount;
         }
-        // 標籤初始位置（往外推）＋靜態排斥
-        List<int[]> labels = new ArrayList<>(); // x,y,w
+        graphExtent = extent;
+        clampPan(areaW, areaH);
+        // 世界→螢幕
+        java.util.function.Function<double[], int[]> toScreen = w -> new int[]{
+                cx + (int) Math.round(panX + w[0] * zoom),
+                cy + (int) Math.round(panY + w[1] * zoom)};
+        int[] centerScr = toScreen.apply(new double[]{0, 0});
+        // 標籤（名字＋分數）初始位置＋靜態排斥（螢幕座標，scissor 裁切不夾回圖區）
+        List<int[]> labels = new ArrayList<>();
+        List<String> labelTexts = new ArrayList<>();
         for (Node n : nodes) {
             JsonObject e = edges.get(n.edgeIdx()).getAsJsonObject();
-            String label = trunc(shortName(str(e, "toName")), 42);
+            int aff = e.get("affinity").getAsInt();
+            String label = trunc(shortName(str(e, "toName")), 54)
+                    + " " + (aff >= 0 ? "+" : "") + aff;
+            labelTexts.add(label);
             int lw2 = font.width(label);
+            int[] scr = toScreen.apply(new double[]{n.wx(), n.wy()});
             double cos = Math.cos(n.ang()), sin = Math.sin(n.ang());
             int lx, ly;
-            if (cos > 0.45) { lx = n.nx() + 8; ly = n.ny() - 4; }
-            else if (cos < -0.45) { lx = n.nx() - 8 - lw2; ly = n.ny() - 4; }
-            else if (sin < 0) { lx = n.nx() - lw2 / 2; ly = n.ny() - 16; }
-            else { lx = n.nx() - lw2 / 2; ly = n.ny() + 8; }
+            if (cos > 0.45) { lx = scr[0] + 8; ly = scr[1] - 4; }
+            else if (cos < -0.45) { lx = scr[0] - 8 - lw2; ly = scr[1] - 4; }
+            else if (sin < 0) { lx = scr[0] - lw2 / 2; ly = scr[1] - 16; }
+            else { lx = scr[0] - lw2 / 2; ly = scr[1] + 8; }
             labels.add(new int[]{lx, ly, lw2});
         }
-        repelLabels(labels, areaX, areaY, areaX + areaW, areaY + areaH);
+        repelLabels(labels);
+        g.enableScissor(areaX, areaY, areaX + areaW, areaY + areaH);
+        g.fill(areaX, areaY, areaX + areaW, areaY + areaH, 0x40000000);
         for (int k = 0; k < nodes.size(); k++) {
             Node n = nodes.get(k);
             JsonObject e = edges.get(n.edgeIdx()).getAsJsonObject();
             int aff = e.get("affinity").getAsInt();
             int color = e.get("gone").getAsBoolean() ? 0xFF555555
                     : aff >= 25 ? 0xFF44CC44 : aff <= -25 ? 0xFFCC4444 : 0xFF999999;
-            drawLine(g, cx, cy, n.nx(), n.ny(), color, 1 + Math.min(3, Math.abs(aff) / 25));
-            int off = (k % 2 == 0 ? 8 : -8);
-            int mx = (cx + n.nx()) / 2 + (int) (-Math.sin(n.ang()) * off);
-            int my = (cy + n.ny()) / 2 + (int) (Math.cos(n.ang()) * off);
+            int[] scr = toScreen.apply(new double[]{n.wx(), n.wy()});
+            drawLine(g, centerScr[0], centerScr[1], scr[0], scr[1], color,
+                    1 + Math.min(3, Math.abs(aff) / 25));
+            // 分數膠囊在連線中點（可點看理由）；名字標籤也已含分數
+            int mx = (centerScr[0] + scr[0]) / 2;
+            int my = (centerScr[1] + scr[1]) / 2;
             String score = String.valueOf(aff);
             int cw = font.width(score) + 8;
-            // 分數膠囊只標內圈/強關係/選中，其餘只畫線與名字，畫面不糊成一坨
             if (n.inner() || Math.abs(aff) >= 25 || n.edgeIdx() == selectedEdge) {
                 g.fill(mx - cw / 2, my - 6, mx + cw / 2, my + 6, aff >= 0 ? 0xFF2E6B2E : 0xFF7A2E2E);
                 if (n.edgeIdx() == selectedEdge) g.fill(mx - cw / 2, my - 8, mx + cw / 2, my - 6, 0xFFFFFF44);
                 g.drawString(font, score, mx - font.width(score) / 2, my - 4, 0xFFFFFF);
             }
             capsuleBoxes.add(new int[]{mx - cw / 2, my - 7, cw, 14, n.edgeIdx()});
-            g.fill(n.nx() - 4, n.ny() - 4, n.nx() + 5, n.ny() + 5, color);
+            g.fill(scr[0] - 4, scr[1] - 4, scr[0] + 5, scr[1] + 5, color);
             int[] lb = labels.get(k);
-            String label = trunc(shortName(str(e, "toName")), 42);
             g.fill(lb[0] - 2, lb[1] - 1, lb[0] + lb[2] + 2, lb[1] + 10, 0x90000000);
-            g.drawString(font, label, lb[0], lb[1],
+            g.drawString(font, labelTexts.get(k), lb[0], lb[1],
                     e.get("gone").getAsBoolean() ? 0x777777 : 0xFFFFFF);
-            nodeBoxes.add(new int[]{Math.min(n.nx() - 10, lb[0]), Math.min(n.ny() - 10, lb[1]),
+            nodeBoxes.add(new int[]{Math.min(scr[0] - 10, lb[0]), Math.min(scr[1] - 10, lb[1]),
                     Math.max(24, lb[2] + 12), 30, n.edgeIdx()});
         }
-        g.fill(cx - 6, cy - 6, cx + 7, cy + 7, 0xFFFFCC44);
-        String cname = trunc(str(graph, "centerName"), 72);
+        g.fill(centerScr[0] - 6, centerScr[1] - 6, centerScr[0] + 7, centerScr[1] + 7, 0xFFFFCC44);
+        String cname = trunc(str(graph, "centerName"), 90);
         int cwx = font.width(cname);
-        g.fill(cx - cwx / 2 - 2, cy - 22, cx + cwx / 2 + 2, cy - 10, 0xC0000000);
-        g.drawString(font, cname, cx - cwx / 2, cy - 20, 0xFFFFCC44);
-        if (edges.isEmpty()) g.drawString(font, "這隻還沒有關係邊", cx - 40, cy + 26, 0xAAAAAA);
+        g.fill(centerScr[0] - cwx / 2 - 2, centerScr[1] - 22,
+                centerScr[0] + cwx / 2 + 2, centerScr[1] - 10, 0xC0000000);
+        g.drawString(font, cname, centerScr[0] - cwx / 2, centerScr[1] - 20, 0xFFFFCC44);
+        if (edges.isEmpty()) g.drawString(font, "這隻還沒有關係邊",
+                centerScr[0] - 40, centerScr[1] + 26, 0xAAAAAA);
         g.disableScissor();
+        // 選中邊因子覆蓋框（圖區左下，不再佔固定右欄）
+        if (selectedEdge >= 0 && selectedEdge < edges.size()) {
+            int boxW = Math.min(300, areaW - 8);
+            int boxX = areaX + 4;
+            int boxY = areaY + areaH - 92;
+            if (boxY > areaY + 8) {
+                g.fill(boxX - 3, boxY - 3, boxX + boxW + 3, areaY + areaH - 2, 0xD0000000);
+                g.enableScissor(boxX, boxY, boxX + boxW, areaY + areaH - 4);
+                renderSelectedEdgeFactors(g, boxX, boxY, boxW);
+                g.disableScissor();
+            }
+        }
     }
 
-    /** 靜態排斥：固定 60 次迭代把重疊標籤推開並夾回圖區（同輸入同輸出）。 */
-    private void repelLabels(List<int[]> labels, int minX, int minY, int maxX, int maxY) {
-        for (int[] lb : labels) clampLabel(lb, minX, minY, maxX, maxY);
+    /** 相機夾邊界：內容邊緣＋邊距不離開圖區太遠，拖不丟。 */
+    private void clampPan(int areaW, int areaH) {
+        double maxPanX = Math.max(0, graphExtent * zoom - areaW / 2.0 + 60);
+        double maxPanY = Math.max(0, graphExtent * 0.82 * zoom - areaH / 2.0 + 60);
+        panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+        panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+    }
+
+    /** 靜態排斥：固定迭代把重疊標籤推開（同輸入同輸出；不夾回圖區，靠 scissor 裁切）。 */
+    private void repelLabels(List<int[]> labels) {
         for (int iter = 0; iter < 60; iter++) {
             boolean moved = false;
             for (int i = 0; i < labels.size(); i++) {
@@ -432,126 +563,10 @@ public class GodScreen extends Screen {
                         if (a[0] <= b[0]) { a[0] -= push; b[0] += push; }
                         else { a[0] += push; b[0] -= push; }
                     }
-                    clampLabel(a, minX, minY, maxX, maxY);
-                    clampLabel(b, minX, minY, maxX, maxY);
                 }
             }
             if (!moved) break;
         }
-    }
-
-    private void clampLabel(int[] lb, int minX, int minY, int maxX, int maxY) {
-        lb[0] = Math.max(minX, Math.min(lb[0], Math.max(minX, maxX - lb[2])));
-        lb[1] = Math.max(minY, Math.min(lb[1], Math.max(minY, maxY - 11)));
-    }
-
-    /** 右欄（寬版）/底部抽屜（窄版）：永遠有內容。 */
-    private void renderRightPanel(GuiGraphics g, int mouseX, int mouseY) {
-        rankBoxes.clear();
-        int px = rightX();
-        int pw = rightW();
-        int py = narrow() ? height - 30 - drawerH() : 30;
-        int pBottom = height - 30;
-        if (narrow()) g.fill(px - 4, py - 2, width - 2, pBottom, 0xA0000000);
-        int wrapW = Math.max(60, pw - 6);
-        g.enableScissor(px, py, px + pw, pBottom);
-        int y = py + 2 - factorScroll * 12;
-        if (tab == 1 && selectedEdge >= 0 && data.has("graph")
-                && selectedEdge < data.getAsJsonObject("graph").getAsJsonArray("edges").size()) {
-            JsonObject graph = data.getAsJsonObject("graph");
-            JsonArray edges = graph.getAsJsonArray("edges");
-            JsonObject e = edges.get(selectedEdge).getAsJsonObject();
-            y = factorBlock(g, px, y, str(graph, "centerName") + " → " + str(e, "toName")
-                    + "（" + str(e, "type") + "）合計 " + e.get("affinity").getAsInt(),
-                    e.getAsJsonArray("factors"), wrapW);
-            if (!str(e, "note").isBlank()) {
-                for (String w : wrap("備註：" + str(e, "note"), wrapW)) {
-                    g.drawString(font, w, px, y, 0xBBBBBB); y += 12;
-                }
-            }
-            y += 6;
-            if (e.has("hasReverse") && e.get("hasReverse").getAsBoolean()) {
-                factorBlock(g, px, y, str(e, "toName") + " → " + str(graph, "centerName")
-                        + " 合計 " + e.get("reverseAffinity").getAsInt(),
-                        e.getAsJsonArray("reverseFactors"), wrapW);
-            } else {
-                g.drawString(font, trunc(str(e, "toName") + " → 中心：無紀錄", wrapW), px, y, 0xAAAAAA);
-            }
-        } else {
-            // 預設總覽：選中 NPC 摘要＋關係排行（可點）/法則狀態/年表說明
-            y = renderSummary(g, px, y, wrapW, mouseX, mouseY, pBottom);
-        }
-        g.disableScissor();
-    }
-
-    private int renderSummary(GuiGraphics g, int px, int y, int wrapW,
-                              int mouseX, int mouseY, int pBottom) {
-        int total = data.has("total") ? data.get("total").getAsInt() : 0;
-        long day = data.has("day") ? data.get("day").getAsLong() : 0;
-        g.drawString(font, trunc("總覽：第 " + day + " 天・共 " + total + " 隻 NPC", wrapW),
-                px, y, 0xFFFFAA);
-        y += 14;
-        if (data.has("detail")) {
-            JsonObject d = data.getAsJsonObject("detail");
-            for (String line : new String[]{
-                    "目前選：" + str(d, "name") + "（" + str(d, "profession") + "）",
-                    "情緒 " + emotionZh(str(d, "emotion")) + "・耐心 "
-                            + d.get("patience").getAsInt() + "/" + d.get("patienceMax").getAsInt()
-                            + "・對你好感 " + d.get("affinity").getAsInt(),
-                    "關係邊 " + (d.has("edgeCount") ? d.get("edgeCount").getAsInt() : 0) + " 條"}) {
-                if (y + 12 > pBottom) break;
-                g.drawString(font, trunc(line, wrapW), px, y, 0xFFFFFF); y += 12;
-            }
-            if (!str(d, "pinned").isBlank()) {
-                for (String w : wrap("釘選記憶：" + str(d, "pinned"), wrapW)) {
-                    if (y + 12 > pBottom) break;
-                    g.drawString(font, w, px, y, 0xBBBBBB); y += 12;
-                }
-            }
-        } else {
-            g.drawString(font, "點左邊清單選一隻 NPC", px, y, 0xAAAAAA); y += 12;
-        }
-        y += 4;
-        if (tab == 3 && data.has("rules")) {
-            g.drawString(font, "法則目前狀態：", px, y, 0xFFFFAA); y += 13;
-            for (JsonElement el : data.getAsJsonArray("rules")) {
-                JsonObject r = el.getAsJsonObject();
-                boolean on = r.get("on").getAsBoolean();
-                g.drawString(font, trunc((on ? "✔ " : "✘ ") + str(r, "label"), wrapW),
-                        px, y, on ? 0x88FF88 : 0xFF8888);
-                y += 12;
-            }
-            for (String w : wrap("關掉法則會立刻影響全世界 NPC 行為並存檔，想清楚再按。", wrapW)) {
-                g.drawString(font, w, px, y, 0xAAAAAA); y += 12;
-            }
-            return y;
-        }
-        if (tab == 2) {
-            for (String w : wrap("年表記大事：出生、死亡、復活、關係大變。滾輪捲動中欄看更早的紀錄。", wrapW)) {
-                g.drawString(font, w, px, y, 0xAAAAAA); y += 12;
-            }
-            return y;
-        }
-        if (tab == 1 && data.has("graph")) {
-            JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
-            g.drawString(font, "關係排行（點一條看理由）：", px, y, 0xFFFFAA); y += 13;
-            if (edges.isEmpty()) {
-                g.drawString(font, "還沒有關係邊", px, y, 0xAAAAAA); y += 12;
-            }
-            for (int idx : rankedEdges(edges)) {
-                if (y + 12 > pBottom) break;
-                JsonObject e = edges.get(idx).getAsJsonObject();
-                int aff = e.get("affinity").getAsInt();
-                if (mouseX >= px && mouseX < px + wrapW && mouseY >= y - 1 && mouseY < y + 11)
-                    g.fill(px - 2, y - 1, px + wrapW, y + 11, 0x40FFFFFF);
-                g.drawString(font, trunc((aff >= 0 ? "+" : "") + aff + " "
-                                + str(e, "toName") + "（" + str(e, "type") + "）", wrapW),
-                        px, y, aff >= 25 ? 0x88FF88 : aff <= -25 ? 0xFF8888 : 0xDDDDDD);
-                rankBoxes.add(new int[]{px, y - 1, wrapW, 12, idx});
-                y += 13;
-            }
-        }
-        return y;
     }
 
     private int factorBlock(GuiGraphics g, int x, int y, String title, JsonArray factors, int wrapW) {
@@ -570,12 +585,14 @@ public class GodScreen extends Screen {
     private void renderHistory(GuiGraphics g) {
         int rx = centerX();
         g.drawString(font, "歷史年表（最近 20 條，滾輪捲動）", rx, 36, 0xFFFFAA);
-        if (!data.has("history")) { g.drawString(font, "載入中…", rx, 52, 0xAAAAAA); return; }
+        g.drawString(font, trunc("年表記大事：出生、死亡、復活、關係大變。", centerW() - 4),
+                rx, 48, 0xAAAAAA);
+        if (!data.has("history")) { g.drawString(font, "載入中…", rx, 64, 0xAAAAAA); return; }
         JsonArray hist = data.getAsJsonArray("history");
         histScroll = Math.max(0, Math.min(Math.max(0, hist.size() - 1), histScroll));
-        int y = 54;
-        int bottom = height - 30 - drawerH();
-        g.enableScissor(rx, 50, rx + centerW(), bottom);
+        int y = 64;
+        int bottom = height - 30;
+        g.enableScissor(rx, 60, rx + centerW(), bottom);
         for (int i = hist.size() - 1 - histScroll; i >= 0; i--) {
             JsonObject h = hist.get(i).getAsJsonObject();
             g.drawString(font, trunc("第 " + h.get("day").getAsLong() + " 天｜" + str(h, "text"),
@@ -587,14 +604,32 @@ public class GodScreen extends Screen {
         if (hist.isEmpty()) g.drawString(font, "還沒有大事發生", rx, y, 0xAAAAAA);
     }
 
+    private boolean inGraphArea(double mouseX, double mouseY) {
+        return tab == TAB_GRAPH && mouseX >= centerX() && mouseX < centerX() + centerW() - 4
+                && mouseY >= graphTop() && mouseY < graphBottom();
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         int dir = scrollY < 0 ? 1 : -1;
         if (mouseX < leftW()) listScroll = Math.max(0, listScroll + dir);
-        else if (!narrow() && mouseX >= rightX()) factorScroll = Math.max(0, Math.min(40, factorScroll + dir));
-        else if (tab == 2) histScroll = Math.max(0, histScroll + dir);
-        else if (tab == 0) detailScroll = Math.max(0, detailScroll + dir);
-        else if (tab == 1) factorScroll = Math.max(0, Math.min(40, factorScroll + dir));
+        else if (inGraphArea(mouseX, mouseY)) {
+            // 滾輪縮放以滑鼠為錨點：滑鼠下的世界點不動，夾 0.4–1.6
+            int areaW = centerW() - 4;
+            int areaH = Math.max(40, graphBottom() - graphTop());
+            int cx = centerX() + areaW / 2;
+            int cy = graphTop() + areaH / 2;
+            double wx = (mouseX - cx - panX) / zoom;
+            double wy = (mouseY - cy - panY) / zoom;
+            double newZoom = Math.max(0.4, Math.min(1.6, zoom * (scrollY > 0 ? 1.12 : 0.89)));
+            panX = mouseX - cx - wx * newZoom;
+            panY = mouseY - cy - wy * newZoom;
+            zoom = newZoom;
+            clampPan(areaW, areaH);
+        }
+        else if (tab == TAB_HISTORY) histScroll = Math.max(0, histScroll + dir);
+        else if (tab == TAB_DETAIL) detailScroll = Math.max(0, detailScroll + dir);
+        else if (tab == TAB_SUMMARY) factorScroll = Math.max(0, Math.min(60, factorScroll + dir));
         return true;
     }
 
@@ -605,31 +640,67 @@ public class GodScreen extends Screen {
         for (int[] box : rowBoxes) {
             if (inBox(mouseX, mouseY, box) && box[4] < rows.size()) {
                 selected = str(rows.get(box[4]), "uuid");
-                center = selected; selectedEdge = -1; graphPage = 0; factorScroll = 0;
+                center = selected; selectedEdge = -1; factorScroll = 0;
+                lastGraphCenter = center;
+                resetGraphView();
                 request(1);
                 return true;
             }
         }
         for (int[] box : rankBoxes) {
-            if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; factorScroll = 0; return true; }
+            if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
         }
-        if (tab == 1 && data.has("graph")) {
-            JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
-            for (int[] box : capsuleBoxes) {
-                if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; factorScroll = 0; return true; }
-            }
-            for (int[] box : nodeBoxes) {
-                if (inBox(mouseX, mouseY, box)) {
-                    JsonObject e = edges.get(box[4]).getAsJsonObject();
-                    if (!str(e, "toUuid").isBlank()) {
-                        center = str(e, "toUuid"); selected = center;
-                        selectedEdge = -1; graphPage = 0; factorScroll = 0; request(1);
-                    }
-                    return true;
-                }
-            }
+        if (button == 0 && inGraphArea(mouseX, mouseY)) {
+            // 先記拖拉起點；放開時位移 <4px 才算點擊（節點/膠囊），否則是拖地圖
+            graphDragging = true;
+            dragStartX = dragLastX = mouseX;
+            dragStartY = dragLastY = mouseY;
+            return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button,
+                                double dragX, double dragY) {
+        if (graphDragging && button == 0) {
+            panX += mouseX - dragLastX;
+            panY += mouseY - dragLastY;
+            dragLastX = mouseX;
+            dragLastY = mouseY;
+            clampPan(centerW() - 4, Math.max(40, graphBottom() - graphTop()));
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (graphDragging && button == 0) {
+            graphDragging = false;
+            double moved = Math.hypot(mouseX - dragStartX, mouseY - dragStartY);
+            if (moved < 4 && tab == TAB_GRAPH && data.has("graph")) {
+                JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
+                for (int[] box : capsuleBoxes) {
+                    if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
+                }
+                for (int[] box : nodeBoxes) {
+                    if (inBox(mouseX, mouseY, box) && box[4] < edges.size()) {
+                        JsonObject e = edges.get(box[4]).getAsJsonObject();
+                        if (!str(e, "toUuid").isBlank()) {
+                            center = str(e, "toUuid"); selected = center;
+                            selectedEdge = -1; factorScroll = 0;
+                            lastGraphCenter = center;
+                            resetGraphView();
+                            request(1);
+                        }
+                        return true;
+                    }
+                }
+            }
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     private boolean inBox(double x, double y, int[] b) {

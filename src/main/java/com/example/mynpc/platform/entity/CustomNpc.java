@@ -182,6 +182,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private boolean expiringWarned = false;
     private int employerHitCount = 0;
     private long employerHitWindowTick = -1;
+    /** 1.16.4 僱主攻擊滑動窗（10 秒=200 tick 內逐下時間戳，舊的自動滑出）。 */
+    private final java.util.ArrayDeque<Long> employerHitTicks = new java.util.ArrayDeque<>();
     private String professionId = "";
     private int activityRadius = 32;
     private EconomyPreset.ItemDef bonusItem;
@@ -850,7 +852,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     public boolean isSleepPhase() {
-        return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW;
+        return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW && !isHired(); // 1.16.4 合約中不睡
     }
 
     /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
@@ -1466,6 +1468,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         paidUntilGameTime = -1L;
         employerHitCount = 0;
         employerHitWindowTick = -1L;
+        employerHitTicks.clear();
         if (behavior == Behavior.FOLLOW) behavior = defaultBehavior(data.profession);
         followTarget = null;
     }
@@ -2062,6 +2065,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         totalPaid += paidCount;
         expiringWarned = false;
         employerHitCount = 0;
+        employerHitTicks.clear();
+        if (this.isSleeping()) this.stopSleeping(); // 1.16.4 合約成立立刻醒來跟隨
         setBehavior(Behavior.FOLLOW, playerId);
         emotionEvent("hire-start");
         LOGGER.info("[MyNPC] hire started npc={} employer={} paid={} until={} renew={} renewals={}",
@@ -2097,6 +2102,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         paidUntilGameTime = -1;
         renewalsUsed = 0;
         expiringWarned = false;
+        employerHitCount = 0;
+        employerHitTicks.clear();
+        if (getTarget() != null && employer.equals(getTarget().getUUID())) setTarget(null); // 解約後不反擊僱主
         setBehavior(defaultBehavior(data.profession), null);
         if ("expire".equals(reason)) {
             if (dailyCount(employer, "hire") < 1) {
@@ -2114,6 +2122,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         String line = switch (reason) {
             case "expire" -> hireLine("expire", "時間到，結清了。");
             case "dismiss" -> hireLine("dismiss", "行，提前結清。錢不退，這是規矩。");
+            case "attacked" -> hireLine("attacked", "夠了。我不跟打自己人的人幹活，合約結束。");
             default -> "合約結束。";
         };
         return data.name + "：" + line;
@@ -2135,8 +2144,24 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             UUID employer = employerUuid;
             String msg = endContract("expire");
             Entity e = level.getEntity(employer);
-            if (e instanceof ServerPlayer sp) sp.sendSystemMessage(Component.literal(ChatService.sanitize(msg, 300)));
+            // 1.16.4 到期當下明講「合約結束」，真機分得出到期 vs 跟隨 bug
+            if (e instanceof ServerPlayer sp) sp.sendSystemMessage(Component.literal(
+                    ChatService.sanitize(msg + "（合約結束，他不再跟隨你；要再僱請重新付費）", 300)));
+            LOGGER.info("[MyNPC] hire expired npc={} employer={} notified={}",
+                    data.name, employer, e instanceof ServerPlayer);
             return;
+        }
+        // 1.16.4 合約每秒重申（真機：晚上睡著醒來不跟、打完人不跟）：
+        // 作息/LLM action/編輯/指令把行為蓋掉時，1 秒內拉回 FOLLOW 僱主並叫醒。
+        // 睡眠不暫停計時（不改計費語意），只是合約中不睡。
+        if (this.isSleeping()) {
+            this.stopSleeping();
+            LOGGER.info("[MyNPC] hire reassert wake npc={} employer={}", data.name, employerUuid);
+        }
+        if (getBehavior() != Behavior.FOLLOW || !employerUuid.equals(followTarget)) {
+            LOGGER.info("[MyNPC] hire reassert follow npc={} was={} followTarget={} employer={}",
+                    data.name, getBehavior(), followTarget, employerUuid);
+            setBehavior(Behavior.FOLLOW, employerUuid);
         }
         if (!expiringWarned && paidUntilGameTime - now <= 1200) {
             expiringWarned = true;
@@ -2526,20 +2551,46 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 && !source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             return false;
         }
-        // 7d 誤傷寬容：僱主誤傷免傷，3 秒內連打 3 下才算蓄意（解約+好感-15）
+        // 1.16.4 方案一（使用者拍板）：僱傭期間僱主攻擊永遠免傷、永不還手、
+        // 永不逃跑、不扣耐心；滑動窗 10 秒內累計 5 下才解約（好感-15＋釘選記憶），
+        // 第 2、4 下警告，解約後也不反擊。舊版第 3 下 endContract 後落入正常受傷、
+        // employerUuid 已清導致 maybeRetaliate 防護失效而還手（真機回報）。
         if (!this.level().isClientSide && amount > 0 && isHired()
                 && source.getEntity() instanceof Player attacker
                 && attacker.getUUID().equals(employerUuid)) {
             long now = this.level().getGameTime();
-            if (now - employerHitWindowTick > 60) { employerHitWindowTick = now; employerHitCount = 0; }
-            employerHitCount++;
-            if (employerHitCount < 3) {
-                LOGGER.info("[MyNPC] hire friendly fire tolerated npc={} hits={}", data.name, employerHitCount);
-                return false;
+            employerHitTicks.removeIf(t -> now - t > 200); // 滑動窗 10 秒
+            employerHitTicks.addLast(now);
+            employerHitCount = employerHitTicks.size();
+            employerHitWindowTick = now;
+            // 保底：目標/逃跑/反擊狀態若指向僱主立刻清掉，絕不還手不逃
+            if (getTarget() != null && employerUuid.equals(getTarget().getUUID())) setTarget(null);
+            if (employerUuid.equals(fleeFromUuid)) { fleeFromUuid = null; fleeUntilTick = -1; }
+            if (employerUuid.equals(retaliateTargetUuid)) {
+                retaliateTargetUuid = null; retaliateWindupUntilTick = -1; retaliateUntilTick = -1;
             }
-            endContract("attacked");
-            addAffinity(attacker.getUUID(), -15, "hurt-employer");
-            pinMemory("曾被僱主攻擊，合約解除");
+            if (employerHitCount >= 5) {
+                UUID employer = employerUuid;
+                String msg = endContract("attacked");
+                addAffinity(employer, -15, "hurt-employer");
+                pinMemory("曾被僱主攻擊，合約解除");
+                if (attacker instanceof ServerPlayer sp) sp.sendSystemMessage(
+                        Component.literal(ChatService.sanitize(msg, 300)));
+                LOGGER.info("[MyNPC] hire ended by employer attacks npc={} employer={} hits={} hp={}",
+                        data.name, employer, 5, this.getHealth());
+                return false; // 解約這一下也免傷，解約後不反擊
+            }
+            if (employerHitCount == 2 || employerHitCount == 4) {
+                String warn = employerHitCount == 2
+                        ? "喂，我是來保護你的。再打我就走。"
+                        : "最後警告。再打一下，合約結束，我走人。";
+                if (attacker instanceof ServerPlayer sp) sp.sendSystemMessage(Component.literal(
+                        "<" + ChatService.sanitize(data.name, 32) + "> "
+                                + ChatService.sanitize(warn, 200)));
+            }
+            LOGGER.info("[MyNPC] hire friendly fire tolerated npc={} hits={}/5 hp={}",
+                    data.name, employerHitCount, this.getHealth());
+            return false;
         }
         boolean hurt = super.hurt(source, amount);
         if (hurt && !this.level().isClientSide && amount > 0) {
@@ -2618,6 +2669,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     @Override
     public boolean doHurtTarget(Entity target) {
+        // 1.16.4 僱主保底：合約中永遠不打僱主（任何索敵路徑漏進來都擋下）
+        if (!this.level().isClientSide && isHired() && target != null
+                && employerUuid.equals(target.getUUID())) {
+            if (getTarget() == target) setTarget(null);
+            return false;
+        }
         boolean wasAlive = target instanceof LivingEntity le0 && le0.isAlive();
         // 紅線：和平模式或創造/旁觀玩家永遠不打（自衛升級也不例外）
         if (!this.level().isClientSide && target instanceof Player pl
@@ -2683,6 +2740,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         combat = this.getTarget();
         if (combat instanceof Player && !isRetaliateTarget(combat)
                 && (!combat.isAlive() || this.distanceToSqr(combat) > 32.0D * 32.0D)) {
+            this.setTarget(null);
+            combat = null;
+        }
+        // 1.16.4 通用清目標：目標死亡/被移除就清（真機：傭兵打死 NPC 後 target 沒人清，
+        // BehaviorGoal.canUse 永遠 false，打完不跟隨）。不限玩家，NPC/怪物都清。
+        LivingEntity stale = this.getTarget();
+        if (stale != null && (!stale.isAlive() || stale.isRemoved())) {
+            LOGGER.info("[MyNPC] target cleared npc={} stale={} alive={} removed={} behavior={}",
+                    data.name, stale.getName().getString(), stale.isAlive(), stale.isRemoved(), getBehavior());
             this.setTarget(null);
             combat = null;
         }
