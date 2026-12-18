@@ -94,6 +94,26 @@ public final class NpcRegistryData extends SavedData {
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    /** 1.16.6 P2 離線待通知（合約到期等）：每玩家上限 10 條，上線補發 1 次即清。 */
+    public static final int MAX_PENDING_NOTICES = 10;
+    private final Map<String, List<String>> pendingNotices = new LinkedHashMap<>();
+
+    public void addPendingNotice(UUID playerId, String message) {
+        if (playerId == null || message == null || message.isBlank()) return;
+        List<String> list = pendingNotices.computeIfAbsent(playerId.toString(), k -> new ArrayList<>());
+        list.add(message.substring(0, Math.min(300, message.length())));
+        while (list.size() > MAX_PENDING_NOTICES) list.remove(0);
+        setDirty();
+    }
+
+    /** 取出並清空某玩家的待通知（上線補發用，補發 1 次即清不連發）。 */
+    public List<String> drainPendingNotices(UUID playerId) {
+        if (playerId == null) return List.of();
+        List<String> list = pendingNotices.remove(playerId.toString());
+        if (list == null || list.isEmpty()) return List.of();
+        setDirty();
+        return List.copyOf(list);
+    }
     private final List<Fact> facts = new ArrayList<>();
     private final Set<String> dailyFactKeys = new LinkedHashSet<>();
     /** 組長第六次審查：換日結算用 lastProcessedDay，不用 %24000 猜（睡覺跳日不漏結算）。 */
@@ -318,6 +338,13 @@ public final class NpcRegistryData extends SavedData {
             hist.add(t);
         }
         tag.put("History", hist);
+        CompoundTag notices = new CompoundTag();
+        pendingNotices.forEach((uuid, msgs) -> {
+            ListTag l = new ListTag();
+            msgs.forEach(m -> l.add(StringTag.valueOf(m)));
+            notices.put(uuid, l);
+        });
+        tag.put("PendingNotices", notices);
         CompoundTag rules = new CompoundTag();
         rules.putBoolean("Gossip", ruleGossip);
         rules.putBoolean("CanDie", ruleCanDie);
@@ -409,6 +436,14 @@ public final class NpcRegistryData extends SavedData {
             CompoundTag t = (CompoundTag) el;
             data.history.add(new HistoryEntry(t.getLong("Day"), t.getString("Type"), t.getString("Text")));
             while (data.history.size() > MAX_HISTORY) data.history.remove(0);
+        }
+        CompoundTag notices = tag.getCompound("PendingNotices"); // 舊存檔缺欄位=空，相容
+        for (String uuid : notices.getAllKeys()) {
+            List<String> msgs = new ArrayList<>();
+            for (Tag m : notices.getList(uuid, Tag.TAG_STRING)) {
+                if (msgs.size() < MAX_PENDING_NOTICES) msgs.add(m.getAsString());
+            }
+            if (!msgs.isEmpty()) data.pendingNotices.put(uuid, msgs);
         }
         CompoundTag rules = tag.getCompound("WorldRules");
         if (!rules.isEmpty()) {

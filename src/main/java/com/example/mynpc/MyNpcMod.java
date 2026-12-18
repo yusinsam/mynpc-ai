@@ -53,6 +53,11 @@ public class MyNpcMod {
                     if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
                         sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                                 "【MyNPC】按 N 開選單創建 NPC，右鍵 NPC 聊天。第一次玩先按 N → 怎麼玩。"));
+                        // 1.16.6 P2：離線期間的合約到期等通知，上線補發 1 次即清
+                        for (String notice : com.example.mynpc.platform.relation.NpcRegistryData
+                                .get(sp.serverLevel()).drainPendingNotices(sp.getUUID())) {
+                            sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(notice));
+                        }
                     }
                 });
         // 1.5 NPC 載入（區塊回來/重啟）：綁 pending 邊＋套卸載期間待結算

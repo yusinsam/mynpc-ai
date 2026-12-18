@@ -61,6 +61,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
@@ -184,6 +185,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long employerHitWindowTick = -1;
     /** 1.16.4 僱主攻擊滑動窗（10 秒=200 tick 內逐下時間戳，舊的自動滑出）。 */
     private final java.util.ArrayDeque<Long> employerHitTicks = new java.util.ArrayDeque<>();
+    /** 1.16.6 P0-3 追擊牽繩：放棄追擊後鎖定回僱主至此 gameTime，期間不再索敵。 */
+    private long returnToEmployerLockUntilTick = -1;
+    /** 1.16.6 P1 床位認領鎖：一床一隻（key=維度+座標，value=NPC UUID）。 */
+    private static final java.util.Map<String, UUID> CLAIMED_BEDS = new java.util.HashMap<>();
+    private String claimedBedKey = null;
     private String professionId = "";
     private int activityRadius = 32;
     private EconomyPreset.ItemDef bonusItem;
@@ -2143,12 +2149,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now >= paidUntilGameTime) {
             UUID employer = employerUuid;
             String msg = endContract("expire");
-            Entity e = level.getEntity(employer);
-            // 1.16.4 到期當下明講「合約結束」，真機分得出到期 vs 跟隨 bug
-            if (e instanceof ServerPlayer sp) sp.sendSystemMessage(Component.literal(
-                    ChatService.sanitize(msg + "（合約結束，他不再跟隨你；要再僱請重新付費）", 300)));
-            LOGGER.info("[MyNPC] hire expired npc={} employer={} notified={}",
-                    data.name, employer, e instanceof ServerPlayer);
+            String notice = ChatService.sanitize(
+                    msg + "（合約結束，他不再跟隨你；要再僱請重新付費）", 300);
+            // 1.16.6 P2：僱主跨維度也找得到（查玩家清單，不只本維度實體）；
+            // 離線就進 SavedData 待通知佇列，上線補發 1 次即清，不遺失不連發。
+            ServerPlayer sp = level.getServer().getPlayerList().getPlayer(employer);
+            if (sp != null) {
+                sp.sendSystemMessage(Component.literal(notice));
+            } else {
+                NpcRegistryData.get(level).addPendingNotice(employer, notice);
+            }
+            LOGGER.info("[MyNPC] hire expired npc={} employer={} notified={} queued={}",
+                    data.name, employer, sp != null, sp == null);
             return;
         }
         // 1.16.4 合約每秒重申（真機：晚上睡著醒來不跟、打完人不跟）：
@@ -2752,6 +2764,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setTarget(null);
             combat = null;
         }
+        chaseLeashTick(serverLevel);
         protectEmployerTick(serverLevel);
         behaviorModuleTick(serverLevel);
         stuckTick(serverLevel);
@@ -2794,8 +2807,33 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 現在僱主最近被誰打、或僱主正在打誰（10 秒內），就鎖定那個目標，
      * 含 NPC 與玩家；不打僱主本人/自己/同僱主的其他僱傭兵/創造旁觀。
      */
+    /**
+     * 1.16.6 P0-3 追擊牽繩（組長）：鎖定後目標逃跑把傭兵帶遠、追出視距
+     * 被誤報蒸發。傭兵距僱主 >18 格或目標距僱主 >20 格即放棄追擊，
+     * 掛 4 秒 returnToEmployerLock 切回 FOLLOW（期間不再索敵），
+     * 超距沿用 FOLLOW 既有 >16 格安全傳送回僱主身邊。
+     */
+    private void chaseLeashTick(ServerLevel level) {
+        if (!isHired() || hireDef == null || !hireDef.combat()) return;
+        LivingEntity target = getTarget();
+        if (target == null) return;
+        if (!(employerEntity() instanceof LivingEntity employer) || !employer.isAlive()) return;
+        double npcDist = Math.sqrt(distanceToSqr(employer));
+        double targetDist = Math.sqrt(target.distanceToSqr(employer));
+        if (npcDist > 18.0D || targetDist > 20.0D) {
+            LOGGER.info("[MyNPC] hire chase leash npc={} target={} npcDist={} targetDist={} abandon",
+                    data.name, target.getName().getString(), Math.round(npcDist), Math.round(targetDist));
+            setTarget(null);
+            returnToEmployerLockUntilTick = level.getGameTime() + 80; // 4 秒
+            setBehavior(Behavior.FOLLOW, employerUuid);
+            this.getNavigation().stop();
+        }
+    }
+
     private void protectEmployerTick(ServerLevel level) {
         if (!isHired() || hireDef == null || !hireDef.combat()) return;
+        if (level.getGameTime() < returnToEmployerLockUntilTick) return; // 回主鎖定期不重鎖
+
         if (level.getGameTime() % 10 != Math.floorMod(getUUID().hashCode(), 10)) return;
         if (!(employerEntity() instanceof LivingEntity employer) || !employer.isAlive()) return;
         long now = employer.tickCount; // lastHurt*Timestamp 是實體 tickCount，不是 gameTime
@@ -2810,7 +2848,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (threat == null || !threat.isAlive() || threat == this || threat == employer) return;
         if (threat instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
         if (threat instanceof CustomNpc other && other.isHiredBy(employerUuid)) return;
-        if (threat.distanceToSqr(employer) > 32.0D * 32.0D) return;
+        if (threat.distanceToSqr(employer) > 20.0D * 20.0D) return; // 1.16.6 牽繩：20 格外不鎖
         if (getTarget() != threat) {
             setTarget(threat);
             LOGGER.info("[MyNPC] hire protect npc={} employer={} threat={} dist={}",
@@ -2825,10 +2863,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!guard && behavior != Behavior.FOLLOW) return;
         if (hasModule("monster_flee") && !guard) return; // 怕怪後退者不主動索敵
         if (isHired() && (hireDef == null || !hireDef.combat())) return;
+        if (isHired() && level.getGameTime() < returnToEmployerLockUntilTick) return; // 回主鎖定期
+        LivingEntity employer = isHired() && employerEntity() instanceof LivingEntity le ? le : null;
         Monster nearest = null;
         double best = Double.MAX_VALUE;
         for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(isHired() ? 24.0D : 16.0D))) {
             if (!m.isAlive() || !shouldAttack(m)) continue;
+            // 1.16.6 牽繩：僱傭中只打僱主 20 格內的怪，不被拉遠
+            if (employer != null && m.distanceToSqr(employer) > 20.0D * 20.0D) continue;
             double d = this.distanceToSqr(m);
             if (d < best) { best = d; nearest = m; }
         }
@@ -3035,31 +3077,82 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return false;
     }
 
-    /** 睡覺：回家，附近有空床就躺、沒有就站定休息（設計 3.2 三步保底不卡）。 */
+    /** 睡覺不互推（1.16.6 P1）：躺著時不可被推，位置不被擠偏。 */
+    @Override public boolean isPushable() { return !this.isSleeping() && super.isPushable(); }
+
+    @Override public void stopSleeping() {
+        releaseBedClaim();
+        super.stopSleeping();
+    }
+
+    private static String bedKey(ServerLevel level, BlockPos pos) {
+        return level.dimension().location() + "@" + pos.asLong();
+    }
+
+    private void releaseBedClaim() {
+        if (claimedBedKey != null) {
+            CLAIMED_BEDS.remove(claimedBedKey, getUUID());
+            claimedBedKey = null;
+        }
+    }
+
+    /**
+     * 睡覺：回家，附近有空床就躺、沒有就環形散開站定休息。
+     * 1.16.6 P1（真機：四隻睡覺位置偏掉擠一起）：舊 findBed 不分床頭床尾、
+     * 不認領，多隻搶同一張床/躺床尾位置偏掉。現在只認 HEAD、認領鎖一床一隻、
+     * 最近優先；無床依 UUID 角度環形散開 1.75 格，不全擠家點。
+     */
     private void sleepBehavior(ServerLevel level) {
         if (this.isSleeping()) return;
-        if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
+        releaseBedClaim();
+        if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 36.0D) {
             this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
                     homePos.getZ() + 0.5D, 1.0D);
             return;
         }
-        this.getNavigation().stop();
         BlockPos bed = findBed(level);
         if (bed != null) {
+            String key = bedKey(level, bed);
+            CLAIMED_BEDS.put(key, getUUID());
+            claimedBedKey = key;
+            this.getNavigation().stop();
             this.startSleeping(bed);
-            LOGGER.info("[MyNPC] sleeping npc={} bed={}", data.name, bed.toShortString());
+            LOGGER.info("[MyNPC] sleeping npc={} bed={} claimed=true", data.name, bed.toShortString());
+            return;
+        }
+        // 無床：環形散開（角度由 UUID 決定，穩定不抖；半徑 1.75 格）
+        BlockPos anchor = homePos != null ? homePos : this.blockPosition();
+        double angle = Math.floorMod(getUUID().hashCode(), 360) * Math.PI / 180.0D;
+        double sx = anchor.getX() + 0.5D + Math.cos(angle) * 1.75D;
+        double sz = anchor.getZ() + 0.5D + Math.sin(angle) * 1.75D;
+        double dx = getX() - sx, dz = getZ() - sz;
+        if (dx * dx + dz * dz > 0.64D) {
+            this.getNavigation().moveTo(sx, anchor.getY(), sz, 0.8D);
+        } else {
+            this.getNavigation().stop();
         }
     }
 
     private BlockPos findBed(ServerLevel level) {
-        BlockPos center = this.blockPosition();
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-4, -1, -4), center.offset(4, 1, 4))) {
+        BlockPos center = homePos != null ? homePos : this.blockPosition();
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, 2, 6))) {
             BlockState state = level.getBlockState(pos);
-            if (state.is(BlockTags.BEDS) && !state.getValue(BedBlock.OCCUPIED)) {
-                return pos.immutable();
+            if (!state.is(BlockTags.BEDS)) continue;
+            if (state.getValue(BedBlock.PART) != BedPart.HEAD) continue; // 只躺床頭，對齊朝向
+            if (state.getValue(BedBlock.OCCUPIED)) continue;
+            UUID owner = CLAIMED_BEDS.get(bedKey(level, pos));
+            if (owner != null && !owner.equals(getUUID())) {
+                // 認領者已不在睡（醒來/卸載/死亡）就回收，不死鎖
+                Entity e = level.getEntity(owner);
+                if (e instanceof CustomNpc npc && npc.isSleeping()) continue;
+                CLAIMED_BEDS.remove(bedKey(level, pos), owner);
             }
+            double d = this.distanceToSqr(Vec3.atCenterOf(pos));
+            if (d < bestDist) { bestDist = d; best = pos.immutable(); }
         }
-        return null;
+        return best;
     }
 
     private void strollNear(BlockPos center, int radius) {
