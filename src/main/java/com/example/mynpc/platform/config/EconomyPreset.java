@@ -106,7 +106,7 @@ public record EconomyPreset(List<TradeDef> trades, List<QuestDef> quests,
 
     public EconomyPreset clamped() {
         return new EconomyPreset(
-                trades == null ? List.of() : trades.stream().limit(16).map(TradeDef::clamped).toList(),
+                trades == null ? List.of() : trades.stream().limit(24).map(TradeDef::clamped).toList(),
                 quests == null ? List.of() : quests.stream().limit(8).map(QuestDef::clamped).toList(),
                 secrets == null ? List.of() : secrets.stream().limit(4).map(SecretDef::clamped).toList(),
                 canTrade, canHire, bonusItem == null ? null : bonusItem.clamped(),

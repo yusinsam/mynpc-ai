@@ -3,6 +3,7 @@ package com.example.mynpc.platform.client;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** alpha1.8 共用 UI 元件：全站下拉與捲動清單只用這一份實作。
@@ -15,13 +16,20 @@ public final class UiComponents {
         public String key;
         public int scroll, x, y, w, visible, selected = -1;
         public List<String> options = List.of();
+        public Set<Integer> disabled = Set.of();
         public IntConsumer pick = i -> {};
         public boolean open() { return key != null; }
         public void close() { key = null; }
         public void toggle(String k, int bx, int by, int bw, int rowH, int screenH,
                            List<String> opts, int sel, IntConsumer onPick) {
+            toggle(k, bx, by, bw, rowH, screenH, opts, sel, onPick, Set.of());
+        }
+        public void toggle(String k, int bx, int by, int bw, int rowH, int screenH,
+                           List<String> opts, int sel, IntConsumer onPick,
+                           Set<Integer> disabledOpts) {
             if (k.equals(key)) { close(); return; }
             key = k; options = List.copyOf(opts); pick = onPick; selected = sel;
+            disabled = disabledOpts == null ? Set.of() : Set.copyOf(disabledOpts);
             x = bx; w = bw;
             int step = rowH + 1;
             int below = (screenH - 8 - (by + rowH + 2)) / step;
@@ -61,14 +69,38 @@ public final class UiComponents {
                 int idx = scroll + i;
                 if (idx >= options.size()) break;
                 int ry = y + i * (rowH + 1);
-                boolean hover = mouseX >= x && mouseX < x + w && mouseY >= ry && mouseY < ry + rowH;
+                boolean dis = disabled.contains(idx);
+                boolean hover = !dis && mouseX >= x && mouseX < x + w
+                        && mouseY >= ry && mouseY < ry + rowH;
                 if (hover) g.fill(x, ry, x + w, ry + rowH, 0xFF2A4A7F);
-                if (idx == selected) g.fill(x, ry, x + 3, ry + rowH, 0xFFFFD75E);
+                if (idx == selected) g.fill(x, ry, x + 3, ry + rowH,
+                        dis ? 0xFF777777 : 0xFFFFD75E);
                 String text = (idx == selected ? "✔ " : "   ") + options.get(idx);
-                g.drawString(font, font.plainSubstrByWidth(text, w - 16),
-                        x + 8, ry + (rowH - 8) / 2, 0xFFFFFFFF);
+                // disabled 灰字：自繪層在按鈕之上，必須自己畫灰，否則蓋掉按鈕的灰化
+                g.drawString(font, font.plainSubstrByWidth(text, w - 20),
+                        x + 8, ry + (rowH - 8) / 2, dis ? 0xFF777777 : 0xFFFFFFFF);
+            }
+            if (options.size() > vis) { // 捲軸＋上下提示：還有選項在外面
+                int trackTop = y, trackH = vis * (rowH + 1) - 1;
+                int thumbH = Math.max(12, trackH * vis / options.size());
+                int maxScroll = Math.max(1, options.size() - vis);
+                int thumbY = trackTop + (trackH - thumbH) * scroll / maxScroll;
+                g.fill(x + w - 6, trackTop, x + w - 3, trackTop + trackH, 0x50FFFFFF);
+                g.fill(x + w - 6, thumbY, x + w - 3, thumbY + thumbH, 0xFFFFD75E);
+                if (scroll > 0) g.drawString(font, "▲", x + w - 16, y, 0xFFFFD75E);
+                if (scroll < maxScroll)
+                    g.drawString(font, "▼", x + w - 16, y + (vis - 1) * (rowH + 1), 0xFFFFD75E);
             }
             g.pose().popPose();
+        }
+        /** 點擊派送：回傳命中的選項 index，-1=沒命中列，-2=disabled 列。 */
+        public int indexAt(double mx, double my, int rowH) {
+            if (!open() || mx < x || mx >= x + w) return -1;
+            int row = (int) ((my - y) / (rowH + 1));
+            if (row < 0 || row >= Math.min(visible, options.size())) return -1;
+            if (my - y - row * (rowH + 1) >= rowH) return -1; // 列間縫隙
+            int idx = scroll + row;
+            return disabled.contains(idx) ? -2 : idx;
         }
     }
 

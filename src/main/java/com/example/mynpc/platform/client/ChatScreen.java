@@ -36,6 +36,7 @@ public class ChatScreen extends Screen {
     private int hireRemainingMin;
     private int actionRows = 1;
     private String inputDraft = ""; // rebuild（任務展開/狀態同步）不吃掉打到一半的字
+    private int chatScroll = 0; // 往上捲的行數（0=貼底看最新）
 
     public ChatScreen(String npcUuid, String npcName, boolean canTrade,
                       boolean canHire, boolean canRevive, int hirePrice,
@@ -83,8 +84,19 @@ public class ChatScreen extends Screen {
     }
 
     public void addLine(String line) {
-        for (String part : line.split("\n")) lines.add(part);
+        int added = 0;
+        for (String part : line.split("\n")) { lines.add(part); added++; }
         while (lines.size() > 50) lines.remove(0);
+        if (chatScroll > 0) chatScroll += added; // 捲上去看舊紀錄時不被新訊息拉走
+    }
+    @Override
+    public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        int x = panelX(), w = panelW();
+        if (mx >= x - 6 && mx < x + w + 6 && my >= panelTop() - 22 && my < panelBottom() + 4) {
+            chatScroll = Math.max(0, chatScroll + (sy < 0 ? -3 : 3));
+            return true;
+        }
+        return super.mouseScrolled(mx, my, sx, sy);
     }
 
     @Override
@@ -179,6 +191,7 @@ public class ChatScreen extends Screen {
         String text = this.input.getValue().trim();
         if (text.isEmpty()) return;
         lines.add("<你> " + text);
+        chatScroll = 0; // 自己送出就貼回最新
         PacketDistributor.sendToServer(new ChatPayloads.Send(npcUuid, 0, text));
         this.input.setValue("");
         this.input.setFocused(true);
@@ -186,7 +199,12 @@ public class ChatScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && questExpanded) {
+            questExpanded = false; rebuildWidgets(); return true; // Esc 先收任務展開
+        }
+        // Enter 只在輸入框聚焦時送出；焦點在按鈕上交給按鈕（鍵盤操作不被攔）
+        if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)
+                && input != null && input.isFocused()) {
             if (pendingSendTicks < 0) pendingSendTicks = 2;
             return true;
         }
@@ -231,17 +249,28 @@ public class ChatScreen extends Screen {
         // 面板底先畫、按鈕後畫（舊版 fill 在 super 之後，會把按鈕蓋暗一層）
         g.fill(x - 6, top - 22, x + w + 6, bottom + 4, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawString(this.font, npcName, x, top - 16, 0xFFFFFF);
+        g.drawString(this.font, font.plainSubstrByWidth(npcName, w), x, top - 16, 0xFFFFFF);
         List<String> wrapped = new ArrayList<>();
         for (String line : lines) {
             wrapped.addAll(wrap(line, w));
         }
         int maxLines = Math.max(1, (bottom - top) / 11);
-        int start = Math.max(0, wrapped.size() - maxLines);
+        chatScroll = Math.max(0, Math.min(
+                Math.max(0, wrapped.size() - maxLines), chatScroll));
+        int end = wrapped.size() - chatScroll;
+        int start = Math.max(0, end - maxLines);
         int y = top;
-        for (int i = start; i < wrapped.size(); i++) {
+        for (int i = start; i < end; i++) {
             g.drawString(this.font, wrapped.get(i), x, y, 0xE0E0E0);
             y += 11;
+        }
+        if (wrapped.size() > maxLines) {
+            int trackH = bottom - top;
+            int thumbH = Math.max(14, trackH * maxLines / wrapped.size());
+            int maxScroll = Math.max(1, wrapped.size() - maxLines);
+            int thumbY = top + (trackH - thumbH) * (maxScroll - chatScroll) / maxScroll;
+            g.fill(x + w - 2, top, x + w + 2, bottom, 0x50FFFFFF);
+            g.fill(x + w - 2, thumbY, x + w + 2, thumbY + thumbH, 0xFFFFD75E);
         }
     }
 

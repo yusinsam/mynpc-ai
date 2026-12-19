@@ -60,7 +60,8 @@ public class ReviveScreen extends Screen {
             String uuid = o.get("uuid").getAsString();
             String label = o.get("name").getAsString() + "（" + o.get("profession").getAsString()
                     + "）・" + o.get("cost").getAsInt() + " 顆綠寶石";
-            addRenderableWidget(Button.builder(Component.literal("🕯 請回 " + label), b -> {
+            label = font.plainSubstrByWidth("🕯 請回 " + label, bw - 8);
+            addRenderableWidget(Button.builder(Component.literal(label), b -> {
                 PacketDistributor.sendToServer(new MenuPayloads.Action("revive_pick", uuid));
                 onClose();
             }).bounds(cx - bw / 2, y + 12, bw, 20).build());
@@ -92,9 +93,10 @@ public class ReviveScreen extends Screen {
         int top = listTop() - 34;
         g.fill(cx - pw / 2, top, cx + pw / 2, this.height - 8, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(font, priestName + "：「要請誰回來？」"
-                + (pages() > 1 ? "（" + (page + 1) + "/" + pages() + " 頁）" : ""),
-                cx, top + 10, 0xFFFFFF);
+        g.drawCenteredString(font, font.plainSubstrByWidth(
+                priestName + "：「要請誰回來？」"
+                        + (pages() > 1 ? "（" + (page + 1) + "/" + pages() + " 頁）" : ""),
+                pw - 16), cx, top + 10, 0xFFFFFF);
         if (entries.isEmpty()) {
             g.drawCenteredString(font, "目前沒有需要回來的人。村裡都平安。", cx, listTop() + 4, 0xE0E0E0);
         } else {
@@ -104,12 +106,14 @@ public class ReviveScreen extends Screen {
             int y = listTop();
             for (int i = from; i < to; i++) {
                 JsonObject o = entries.get(i).getAsJsonObject();
-                g.drawString(font, "第 " + o.get("deathDay").getAsLong() + " 天 "
-                                + o.get("cause").getAsString(),
+                g.drawString(font, font.plainSubstrByWidth(
+                                "第 " + o.get("deathDay").getAsLong() + " 天 "
+                                        + o.get("cause").getAsString(), bw),
                         cx - bw / 2, y, 0xA0A0A0);
                 y += 36;
             }
-            g.drawCenteredString(font, "費用從你身上的綠寶石扣，牧師一天只能請回一隻。",
+            g.drawCenteredString(font, font.plainSubstrByWidth(
+                    "費用從你身上的綠寶石扣，牧師一天只能請回一隻。", pw - 16),
                     cx, footerY(), 0xFFD75E);
         }
     }

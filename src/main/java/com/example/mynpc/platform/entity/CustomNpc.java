@@ -137,6 +137,20 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long scheduleMoveSinceTick = -1;
     private Depth.Phase scheduleGaveUpPhase = null;
     private BlockPos dayRestAnchor = null; // alpha1.15 夜哨白天休息錨點鎖定，不以自己為中心漂移
+    /** WORK 通勤逾時保底計時（目標站位＋起始 tick；換目標/到站重置）。 */
+    private long workMoveSinceTick = -1;
+    private BlockPos workMoveTarget = null;
+    /** 僱傭上限登記：npcUuid -> 合約（跨維度/區塊卸載仍計入上限 2）。
+     *  server 以身分比對，換世界/重開伺服器舊登記不誤計；到期以 paidUntil 判定自動失效。 */
+    private record HireReg(UUID employer, long paidUntil,
+                           net.minecraft.server.MinecraftServer server) {}
+    private static final java.util.Map<UUID, HireReg> HIRE_REGISTRY =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private void registerHire() {
+        if (isHired() && this.level() instanceof ServerLevel sl)
+            HIRE_REGISTRY.put(getUUID(), new HireReg(employerUuid, paidUntilGameTime, sl.getServer()));
+        else HIRE_REGISTRY.remove(getUUID());
+    }
     /** 組長調整 5：記憶第三層程式事件釘選，上限 5 條。 */
     private final java.util.List<String> pinnedMemories = new java.util.ArrayList<>();
 
@@ -603,10 +617,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 && target.equals(routePoints.get(Math.min(routeIndex, routePoints.size() - 1)));
         if (onRoute) {
             routeSkipStuckPoint(level);
-        } else if (level.getNearestPlayer(this, 32.0D) == null
-                && level.getFluidState(target).isEmpty()
-                && level.getFluidState(target.below()).isEmpty()) {
+        } else if (getBehavior() != Behavior.FOLLOW && !isHired()
+                && level.getNearestPlayer(this, 32.0D) == null
+                && isSafeStandCell(level, target)) {
+            // FOLLOW/僱傭不走這裡：跟隨傳送有自己的安全落點＋飛行檢查（僱主飛天時
+            // 目標格在空中，stuck 直傳會把 NPC 丟到空中摔死，繞過那套防護）。
+            // 其餘也只傳到已驗證的安全落點格本身，不直傳未驗證的尋路目標。
             this.teleportTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D);
+            this.fallDistance = 0;
             LOGGER.info("[MyNPC] stuck teleport to target npc={} target={}", data.name, target.toShortString());
         } else {
             this.getNavigation().stop();
@@ -966,8 +984,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean isPlaceBound() {
         return com.example.mynpc.core.PlaceModel.hireBlockedByPlace(placeId);
     }
-    /** 面板僱傭鈕顯示用：綁店家期間隱藏（canHire 原始設定不動，解綁自動恢復）。 */
+    /** 面板僱傭鈕顯示用：綁店家期間不接新僱傭所以隱藏（canHire 原始設定不動，解綁自動恢復）。
+     *  例外：已僱傭給該玩家者（先僱後綁店）仍要看得到鈕才能解僱/續約，不因綁店被鎖死。 */
     public boolean hireButtonVisible() { return canHire && !isPlaceBound(); }
+    public boolean hireButtonVisible(UUID playerId) {
+        return isHiredBy(playerId) || hireButtonVisible();
+    }
     /** alpha1.11 夜哨夜間站崗中：主動攻擊哨點周邊敵對怪。 */
     /** 測試/診斷：指定時刻夜哨是否會主動攻擊該目標（夜間站崗+哨點16格內）。 */
     public boolean nightWatchWouldAttackAt(LivingEntity target, long dayTime) {
@@ -1474,7 +1496,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     /** 1.12 交易表自訂；空表=不賣東西。舊防線：沒在互動選單明確開交易的牧師清表永不賣麵包；
-     *  1.15 明確多選交易＋復活者照選單賣。存既有 Trades NBT。 */
+     *  1.15 明確多選交易＋復活者照選單賣。只改表不動 canTrade 開關。存既有 Trades NBT。 */
     public void setCustomTrades(java.util.List<EconomyPreset.TradeDef> defs) {
         tradeStates.clear();
         if ((interactionsCustomized || !isPriest()) && defs != null) {
@@ -1487,10 +1509,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 best.merge(d.sell().item(), d,
                         (a, b) -> a.buy().count() <= b.buy().count() ? a : b);
             }
-            best.values().stream().limit(16)
+            best.values().stream().limit(24)
                     .forEach(d -> tradeStates.add(new TradeState(d, 0)));
         }
-        canTrade = !tradeStates.isEmpty() && (interactionsCustomized || !isPriest());
+        // 只改交易表、不翻 canTrade 開關：開關由互動選單/職業套餐決定。
+        // 以前依表重算會讓「明確關交易（尤其牧師）」者一編輯交易表就被打開賣東西，繞過不賣設定。
         currentOffers = null;
         offerStates.clear();
         if (!this.level().isClientSide) {
@@ -1522,7 +1545,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         canTrade = trade;
         if (trade && tradeStates.isEmpty()) {
             setCustomTrades(com.example.mynpc.platform.spawn.AdvancedOptions.tradePreset("food"));
-            canTrade = true; // setCustomTrades 依表重算，明確開交易就維持開
+            canTrade = true; // 明確開交易就維持開（setCustomTrades 不動開關）
         }
         canHire = hire;
         if (hire && (hireDef == null || !hireDef.valid())) {
@@ -2253,6 +2276,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         employerHitCount = 0;
         employerHitTicks.clear();
         if (this.isSleeping()) this.stopSleeping(); // 1.16.4 合約成立立刻醒來跟隨
+        registerHire();
         setBehavior(Behavior.FOLLOW, playerId);
         emotionEvent("hire-start");
         LOGGER.info("[MyNPC] hire started npc={} employer={} paid={} until={} renew={} renewals={}",
@@ -2286,6 +2310,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         UUID employer = employerUuid;
         employerUuid = null;
         paidUntilGameTime = -1;
+        HIRE_REGISTRY.remove(getUUID());
         renewalsUsed = 0;
         expiringWarned = false;
         employerHitCount = 0;
@@ -2365,11 +2390,31 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             LOGGER.info("[MyNPC] hire expiring soon npc={} employer={}", data.name, employerUuid);
         }
     }
-    /** 數某玩家目前僱了幾隻（上限 2，呼叫端掃已載入 NPC）。 */
+    /** 數某玩家目前僱了幾隻（上限 2）：全維度掃已載入 NPC ＋ 登記表補區塊卸載者。
+     *  以前只掃呼叫端那一維度：僱傭兵留在地獄/未載入區塊時上限被繞過，可再僱滿 2 隻。
+     *  合約已到期（paidUntil<=now）不計，卸載中到期者登記自動失效、不永久佔名額。 */
     public static int countHires(ServerLevel level, UUID playerId) {
+        long now = level.getGameTime();
+        java.util.Set<UUID> seen = new java.util.HashSet<>();
         int n = 0;
-        for (Entity e : level.getAllEntities()) {
-            if (e instanceof CustomNpc npc && npc.isHired() && playerId.equals(npc.employerUuid)) n++;
+        for (ServerLevel dim : level.getServer().getAllLevels()) {
+            for (Entity e : dim.getAllEntities()) {
+                if (!(e instanceof CustomNpc npc)) continue;
+                seen.add(npc.getUUID());
+                if (npc.isHired() && npc.paidUntilGameTime > now) {
+                    npc.registerHire(); // 順手刷新登記（載入/續約後 paidUntil 以活體為準）
+                    if (playerId.equals(npc.employerUuid)) n++;
+                } else if (!npc.isHired()) {
+                    HIRE_REGISTRY.remove(npc.getUUID());
+                }
+            }
+        }
+        var it = HIRE_REGISTRY.entrySet().iterator();
+        while (it.hasNext()) {
+            var en = it.next();
+            HireReg reg = en.getValue();
+            if (reg.server() != level.getServer() || reg.paidUntil() <= now) { it.remove(); continue; }
+            if (!seen.contains(en.getKey()) && playerId.equals(reg.employer())) n++;
         }
         return n;
     }
@@ -2580,6 +2625,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         }
         setBehavior(defaultBehavior(prof), null);
+        // alpha1.15.2: 改職業名同步 professionId，否則 canFight 用舊職業 explicit 值誤判
+        professionId = switch (prof) {
+            case "雇傭兵" -> "mercenary";
+            case "守衛" -> "guard";
+            case "商人" -> "merchant";
+            case "鐵匠" -> "blacksmith";
+            case "藥師" -> "herbalist";
+            case "占卜師" -> "fortuneteller";
+            case "牧師" -> "priest";
+            case "村民" -> "villager";
+            case "旅人" -> "wanderer";
+            default -> "";
+        };
     }
 
     public void setWorldId(String worldId) {
@@ -2769,10 +2827,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     data.name, employerHitCount, this.getHealth());
             return false;
         }
+        boolean wasSleeping = this.isSleeping()
+                || (!this.level().isClientSide && currentPhase() == Depth.Phase.SLEEP);
         boolean hurt = super.hurt(source, amount);
         if (hurt && !this.level().isClientSide && amount > 0) {
             if (this.isSleeping()) this.stopSleeping();
-            awakenedUntilTick = this.level().getGameTime() + 6000;
+            // awakened 只在真的睡覺被打醒時設：以前任何受傷都設，夜哨夜間站崗（WORK）
+            // 被打一下就被蓋成 REST 6000 tick、整晚不站崗；白天工作受傷也無故變休息。
+            if (wasSleeping) awakenedUntilTick = this.level().getGameTime() + 6000;
             UUID attackerId = source.getEntity() instanceof Player pl ? pl.getUUID() : null;
             boolean wasRetaliating = attackerId != null && attackerId.equals(retaliateTargetUuid);
             drainPatience(attackerId, Depth.COST_HURT, "hurt");
@@ -2835,6 +2897,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** H2：外部移除（/kill、discard 等非死亡路徑）也要標 gone；卸載/換維度不算。 */
     @Override
     public void remove(RemovalReason reason) {
+        // 死亡/丟棄清僱傭登記；UNLOADED/CHANGED_DIMENSION 保留（卸載/跨維度仍佔上限）
+        if (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)
+            HIRE_REGISTRY.remove(getUUID());
         if (!this.level().isClientSide && this.level() instanceof ServerLevel sl
                 && (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)) {
             RelationService.onNpcGone(sl, this);
@@ -3096,19 +3161,23 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
 
-    /** 僱主旁安全落點：周圍2格內腳下實心、頭身2格空、無流體的地面格；找不到回null不傳。 */
+    /** 安全站立格：腳下實心、頭身2格空、無流體（跟隨傳送與 stuck 傳送共用同一判定）。 */
+    public static boolean isSafeStandCell(ServerLevel level, BlockPos cell) {
+        return level.getBlockState(cell.below()).isSolidRender(level, cell.below())
+                && level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()
+                && level.getBlockState(cell.above()).getCollisionShape(level, cell.above()).isEmpty()
+                && level.getFluidState(cell).isEmpty()
+                && level.getFluidState(cell.below()).isEmpty();
+    }
+
+    /** 僱主旁安全落點：周圍2格內的安全站立格；找不到回null不傳。 */
     public static BlockPos safeLandingNear(ServerLevel level, BlockPos center) {
         for (int r = 1; r <= 2; r++)
             for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                 for (int dy = 1; dy >= -2; dy--) {
                     BlockPos cell = center.offset(dx, dy, dz);
-                    if (level.getBlockState(cell.below()).isSolidRender(level, cell.below())
-                            && level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()
-                            && level.getBlockState(cell.above()).getCollisionShape(level, cell.above()).isEmpty()
-                            && level.getFluidState(cell).isEmpty()
-                            && level.getFluidState(cell.below()).isEmpty())
-                        return cell;
+                    if (isSafeStandCell(level, cell)) return cell;
                 }
             }
         return null;
@@ -3119,8 +3188,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
             long dayTime = level.getDayTime() % 24000L;
-            boolean goHome = !isNightWatch() && (hasModule("dark_home") && dayTime >= 13000L)
-                    || (hasModule("thunder_home") && level.isThundering());
+            // 括號：夜哨豁免 dark_home 與 thunder_home 兩者（&& 優先於 ||，
+            // 以前 thunder_home 那半沒被 !isNightWatch() 管到，打雷夜哨就跑回家不站崗）
+            boolean goHome = !isNightWatch() && ((hasModule("dark_home") && dayTime >= 13000L)
+                    || (hasModule("thunder_home") && level.isThundering()));
             if (goHome && homePos != null) {
                 if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
                     this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
@@ -3134,6 +3205,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (currentPhase() == Depth.Phase.WORK && stallPos == null) {
                 BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
                 if (spot != null) {
+                    if (workCommuteTimeout(level, spot)) return;
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
                     double pdSq = pdx * pdx + pdz * pdz;
                     if (pdSq > 1.0D || Math.abs(this.getY() - spot.getY()) > 0.6D) {
@@ -3153,8 +3225,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             // 1.16 商店：工作時間先回指定攤位站好（打烊/休息交給作息層）
             if (stallPos != null && currentPhase() == Depth.Phase.WORK
-                    && b != Behavior.PATROL && stallBehavior(level)) {
-                return;
+                    && b != Behavior.PATROL) {
+                if (workCommuteTimeout(level, stallPos)) return;
+                if (stallBehavior(level)) return;
             }
             // 1.16.3 路線：有指定路線就照路線走，不綁巡邏行為（村民米米作息行為
             // 以前被 strollNear 蓋掉：跑到第一點後亂走重複）。工作時間執行，
@@ -3202,8 +3275,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (this.isSleeping()) this.stopSleeping();
                 BlockPos restAnchor = sleepAnchor();
                 if (restAnchor == null && isNightWatch()) restAnchor = postPos; // 夜哨白天在崗位附近休息
-                if (restAnchor == null && isNightWatch()) {
-                    // 沒崗位/住家：鎖定進休息當下位置為錨點，不以自己為中心無限漂移進出店
+                if (restAnchor == null) {
+                    // 無錨點（夜哨沒崗位、一般 NPC 沒住家）：鎖定進休息當下位置為錨點。
+                    // 以前只有夜哨鎖、一般 NPC 每輪以自己位置為中心漫步，中心跟著走＝無限漂移。
                     if (dayRestAnchor == null) dayRestAnchor = this.blockPosition();
                     restAnchor = dayRestAnchor;
                 }
@@ -3224,8 +3298,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     if (win < 10) strollNear(restAnchor, Depth.restStrollRadius(true));
                     else this.getNavigation().stop();
                 } else {
-                    strollNear(restAnchor != null ? restAnchor : this.blockPosition(),
-                            Depth.restStrollRadius(false));
+                    strollNear(restAnchor, Depth.restStrollRadius(false));
                 }
                 return;
             }
@@ -3308,6 +3381,35 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             default -> { }
         }
+    }
+
+    /**
+     * WORK 通勤逾時保底：上班往站位走超過 60 秒還沒到（路被堵/繞遠/尋路失敗），
+     * 沒玩家在 32 格內看著就傳送就位；有人看不瞬移、重置計時繼續走、之後再判。
+     * 以前只有睡覺/休息回家有 scheduleTimeout，WORK 通勤卡住就整天不到崗。
+     * 回傳 true 表示本輪已傳送就位、不用再下移動令。站位本身不安全（空中/流體）不傳。
+     */
+    private boolean workCommuteTimeout(ServerLevel level, BlockPos spot) {
+        if (spot == null || (this.distanceToSqr(Vec3.atCenterOf(spot)) <= 4.0D
+                && Math.abs(this.getY() - spot.getY()) <= 1.0D)) {
+            workMoveSinceTick = -1; workMoveTarget = null;
+            return false;
+        }
+        long now = level.getGameTime();
+        if (workMoveSinceTick < 0 || !spot.equals(workMoveTarget)) {
+            workMoveSinceTick = now; workMoveTarget = spot.immutable();
+            return false;
+        }
+        if (now - workMoveSinceTick < 1200) return false;
+        workMoveSinceTick = now; // 有人看/落點不安全：下一輪 60 秒後再判，不每輪重試傳送
+        if (level.getNearestPlayer(this, 32.0D) != null || !isSafeStandCell(level, spot))
+            return false;
+        this.teleportTo(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
+        this.fallDistance = 0;
+        this.getNavigation().stop();
+        workMoveSinceTick = -1; workMoveTarget = null;
+        LOGGER.info("[MyNPC] work commute teleport npc={} spot={}", data.name, spot.toShortString());
+        return true;
     }
 
     /**
@@ -4202,10 +4304,48 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         sleepPos = tag.contains("SleepPos") ? BlockPos.of(tag.getLong("SleepPos")) : null;
         memorySummary = tag.getString("MemorySummary");
         memoryHistoryJson = tag.getString("MemoryHistory");
+        registerHire(); // 載入即登記合約，之後卸載/跨維度仍計入僱傭上限
+        reconcilePlaceBindings();
         if (!this.level().isClientSide && !data.name.isBlank()) {
             LOGGER.info("[MyNPC] behavior restored npc={} behavior={} home={} followTarget={} idleLines={}",
                     data.name, getBehavior(),
                     homePos == null ? "null" : homePos.toShortString(), followTarget, idleLines.size());
+        }
+    }
+
+    /**
+     * 載入對帳：placeId/homePlaceId 指向已不存在的場所就清綁定，不留幽靈綁定
+     * （綁店幽靈會讓 NPC 永遠不接僱傭、站位指到不存在的店）。
+     * PlaceData 是每維度一份：先查自己維度，查無再查其他維度——任一維度有此場所
+     * 就保留（NPC 暫時跨維度不誤清），全維度都查無才清。對帳失敗（載入時機
+     * SavedData 還沒就緒等）保留原綁定，不因對帳本身弄丟資料。
+     */
+    private void reconcilePlaceBindings() {
+        if (!(this.level() instanceof ServerLevel sl)) return;
+        if (placeId.isBlank() && homePlaceId.isBlank()) return;
+        try {
+            java.util.function.Predicate<String> exists = id -> {
+                if (com.example.mynpc.platform.place.PlaceData.get(sl).place(id) != null)
+                    return true;
+                for (ServerLevel dim : sl.getServer().getAllLevels())
+                    if (dim != sl && com.example.mynpc.platform.place.PlaceData.get(dim)
+                            .place(id) != null) return true;
+                return false;
+            };
+            if (!placeId.isBlank() && !exists.test(placeId)) {
+                LOGGER.info("[MyNPC] load reconcile clear stale place npc={} placeId={}",
+                        data.name, placeId);
+                com.example.mynpc.platform.place.PlaceData.get(sl).unassign(getUUID());
+                clearPlaceAssignment();
+            }
+            if (!homePlaceId.isBlank() && !exists.test(homePlaceId)) {
+                LOGGER.info("[MyNPC] load reconcile clear stale home npc={} homePlaceId={}",
+                        data.name, homePlaceId);
+                homePlaceId = "";
+                if ("HOME".equals(sleepMode)) { sleepMode = "NONE"; sleepPos = null; }
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[MyNPC] load reconcile skipped npc={} err={}", data.name, e.toString());
         }
     }
 

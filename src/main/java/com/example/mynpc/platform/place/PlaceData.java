@@ -24,13 +24,21 @@ public final class PlaceData extends SavedData {
     public Collection<PlaceModel.Place> places() { return places.values(); }
     public PlaceModel.Place place(String id) { return places.get(id); }
     public void put(PlaceModel.Place p) { places.put(p.id(), p); setDirty(); }
-    /** 刪除店面：場所與全部居民指派一起清（NPC 本人不在這裡刪）。 */
+    /** 刪除店面：場所與全部居民指派一起清（NPC 本人不在這裡刪）。
+     * 別人把這裡當住家的綁定同步清住家，不留幽靈 homePlaceId。 */
     public PlaceModel.Place remove(String id) {
         PlaceModel.Place gone = places.remove(id);
         if (gone != null) {
-            residents.values().removeIf(v -> {
-                PlaceModel.Binding b = PlaceModel.Binding.decode(v);
+            residents.entrySet().removeIf(e -> {
+                PlaceModel.Binding b = PlaceModel.Binding.decode(e.getValue());
                 return b != null && b.placeId().equals(id);
+            });
+            residents.replaceAll((k, v) -> {
+                PlaceModel.Binding b = PlaceModel.Binding.decode(v);
+                if (b == null || !id.equals(b.homePlaceId())) return v;
+                return new PlaceModel.Binding(b.placeId(), b.archetypeId(), b.role(),
+                        b.slotId(), "", PlaceModel.SleepMode.NONE, b.jobTitle(),
+                        b.priority(), b.dutyMode()).encode();
             });
             positions.remove(id);
             setDirty();
@@ -119,19 +127,67 @@ public final class PlaceData extends SavedData {
         if (tag.contains("places", Tag.TAG_LIST))
             for (Tag t : tag.getList("places", Tag.TAG_STRING)) {
                 PlaceModel.Place p = PlaceModel.fromJson(t.getAsString());
-                if (p != null) d.places.put(p.id(), p);
+                // 同 id 重複只留第一筆，不讓後面的同名/同 id 覆寫先存的店
+                if (p != null) d.places.putIfAbsent(p.id(), p);
             }
-        if (tag.contains("residents", Tag.TAG_COMPOUND)) {
-            CompoundTag res = tag.getCompound("residents");
-            res.getAllKeys().forEach(k -> d.residents.put(k, res.getString(k)));
-        }
         if (tag.contains("positions", Tag.TAG_COMPOUND)) {
             CompoundTag posTag = tag.getCompound("positions");
             for (String k : posTag.getAllKeys()) {
+                if (!d.places.containsKey(k)) continue; // 刪店殘留職位清單不復活
                 List<String> list = new ArrayList<>();
                 for (Tag t : posTag.getList(k, Tag.TAG_STRING)) list.add(t.getAsString());
                 d.positions.put(k, list);
             }
+        }
+        // 舊 label 截斷遷移：label 上限曾是 24，自訂職位名 >12 字被截；
+        // 用職位清單唯一前綴配對還原全名，slotId 同步換成全名 hash（綁定下面跟著改）
+        Map<String, String> slotIdRemap = new HashMap<>(); // placeId|oldSlotId -> newSlotId
+        for (PlaceModel.Place pl : new ArrayList<>(d.places.values())) {
+            List<PlaceModel.Position> poss = d.positionsOf(pl.id());
+            if (poss.isEmpty()) continue;
+            List<PlaceModel.Slot> slots = new ArrayList<>();
+            boolean changed = false;
+            for (PlaceModel.Slot sl : pl.slots()) {
+                String label = sl.label() == null ? "" : sl.label();
+                if (label.startsWith("手動站位:CUSTOM:")) {
+                    String trunc = label.substring("手動站位:CUSTOM:".length());
+                    List<PlaceModel.Position> match = poss.stream()
+                            .filter(pp -> pp.name().startsWith(trunc)
+                                    && pp.name().length() > trunc.length()).toList();
+                    if (match.size() == 1) {
+                        String full = match.get(0).name();
+                        String newId = "manual_stand_custom_"
+                                + Integer.toHexString(full.hashCode());
+                        slotIdRemap.put(pl.id() + "|" + sl.id(), newId);
+                        slots.add(new PlaceModel.Slot(newId, sl.type(), sl.pos(),
+                                "手動站位:CUSTOM:" + full, sl.status()));
+                        changed = true;
+                        continue;
+                    }
+                }
+                slots.add(sl);
+            }
+            if (changed) d.places.put(pl.id(), new PlaceModel.Place(pl.id(), pl.name(),
+                    pl.dimension(), pl.min(), pl.max(), slots, pl.noRandomEvents()));
+        }
+        if (tag.contains("residents", Tag.TAG_COMPOUND)) {
+            CompoundTag res = tag.getCompound("residents");
+            res.getAllKeys().forEach(k -> {
+                PlaceModel.Binding b = PlaceModel.Binding.decode(res.getString(k));
+                if (b == null) return;
+                // 載入對帳：店已刪的綁定不留幽靈；住家已刪清住家
+                if (!d.places.containsKey(b.placeId())) return;
+                String home = b.homePlaceId();
+                PlaceModel.SleepMode sm = b.sleepMode();
+                if (home != null && !home.isBlank() && !d.places.containsKey(home)) {
+                    home = "";
+                    if (sm == PlaceModel.SleepMode.HOME) sm = PlaceModel.SleepMode.NONE;
+                }
+                String slotId = slotIdRemap.getOrDefault(b.placeId() + "|" + b.slotId(), b.slotId());
+                d.residents.put(k, new PlaceModel.Binding(b.placeId(), b.archetypeId(),
+                        b.role(), slotId, home == null ? "" : home, sm, b.jobTitle(),
+                        b.priority(), b.dutyMode()).encode());
+            });
         }
         return d;
     }

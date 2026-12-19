@@ -25,6 +25,15 @@ public class PlaceScreen extends Screen {
     // alpha1.8 共用下拉/捲動元件（全不透明、向上翻轉、Esc 先關、點外吃掉）
     private final UiComponents.Dropdown dropdown = new UiComponents.Dropdown();
     private final UiComponents.ScrollList memberScroll = new UiComponents.ScrollList();
+    private final UiComponents.ScrollList posScroll = new UiComponents.ScrollList();
+    // 成員表/自訂職位清單幾何（render 畫捲軸、mouseScrolled 判範圍共用）
+    private int memberListX, memberListY, memberListW, memberListH, memberTotal, memberVis;
+    private int posListX, posListY, posListW, posListH, posTotal, posVis;
+    private String renameDraft = "", renameDraftPlaceId = null;
+    private int createReturnStep = 5; // 做新居民 Esc/上一步回哪（5 店面存好 / 8 管理頁）
+    private int lastStep = -1;
+    private int lastW = -1, lastH = -1;
+    private boolean bindPrefillPending = false;
     // alpha1.15.1 成員列左側自繪三行（Button 不換行，長字置中會被切掉）
     private record MemberRow(int x, int y, int w, int h, String l1, String l2, String l3) {}
     private final List<MemberRow> memberRows = new ArrayList<>();
@@ -68,8 +77,9 @@ public class PlaceScreen extends Screen {
         return bindPlaces.isEmpty() ? null
                 : bindPlaces.get(Math.min(bindPlaceIdx, bindPlaces.size() - 1));
     }
-    private final String spawnToken = java.util.UUID.randomUUID().toString();
+    private String spawnToken = java.util.UUID.randomUUID().toString();
     private boolean spawnSent = false;
+    private long spawnSentAt = 0;
 
     public PlaceScreen(PlacePayloads.Open o) {
         super(Component.translatable("screen.mynpc.place.title"));
@@ -125,16 +135,25 @@ public class PlaceScreen extends Screen {
         confirmDelete = false;
     }
     private int pw() { return Math.min(430, width - 16); }
-    private int rowH() { return height >= 340 ? 20 : height >= 240 ? 17 : 14; }
+    private int rowH() {
+        // step2 矮視窗（Scale4）壓縮列高，內容不壓到底部摘要/警告/按鈕區
+        if (step == 2 && height < 340) return 14;
+        return height >= 340 ? 20 : height >= 240 ? 17 : 14;
+    }
     private int visibleRows() { return Math.max(3, Math.min(10, (height - 182) / (rowH() + 2))); }
 
     @Override protected void init() {
+        if (step != lastStep) { dropdown.close(); lastStep = step; } // 換步關下拉，不殘留
+        if (width != lastW || height != lastH) { // resize 後下拉座標失效，關掉重開
+            dropdown.close(); lastW = width; lastH = height;
+        }
         clearWidgets();
         memberRows.clear();
         int cx = width / 2, x = cx - pw() / 2 + 10, w = pw() - 20, y = 34;
         if (step == 0) {
             nameBox = new EditBox(font, x, y, w - 110, rowH(), Component.literal("場所名字"));
             nameBox.setValue(placeName); nameBox.setMaxLength(32);
+            nameBox.setResponder(v -> placeName = v); // 即時存，init 重建不洗掉
             addRenderableWidget(nameBox);
             addRenderableWidget(Button.builder(Component.translatable("screen.mynpc.place.scan"), b -> {
                 placeName = nameBox.getValue();
@@ -188,10 +207,12 @@ public class PlaceScreen extends Screen {
             y += rowH() + 6;
             nameBox = new EditBox(font, x, y, w, rowH(), Component.literal("居民名字"));
             nameBox.setValue(npcName); nameBox.setMaxLength(32); nameBox.setHint(Component.literal("他的名字，例：阿明（必填）"));
+            nameBox.setResponder(v -> npcName = v);
             addRenderableWidget(nameBox); y += rowH() + 6;
             personaBox = new EditBox(font, x, y, w, rowH(), Component.literal("一句人設"));
             personaBox.setValue(persona); personaBox.setMaxLength(200);
             personaBox.setHint(Component.literal("一句話介紹他，例：賣麵包的老闆，講話很直（可空白）"));
+            personaBox.setResponder(v -> persona = v);
             addRenderableWidget(personaBox); y += rowH() + 6;
             List<String> skinOpts = new ArrayList<>();
             for (int i = 1; i <= 31; i++) skinOpts.add("長相第 " + i + " 種");
@@ -290,26 +311,30 @@ public class PlaceScreen extends Screen {
                     .bounds(x + w - 104, height - 52, 104, rowH()).build());
         } else if (step == 8) {
             // alpha1.8 場所單頁成員表：範圍→派人與站位→儲存，一人一列
+            if (!placeId.equals(renameDraftPlaceId)) {
+                renameDraft = placeName; renameDraftPlaceId = placeId;
+            }
             nameBox = new EditBox(font, x, y, w - 110, rowH(), Component.literal("場所名字"));
-            nameBox.setValue(placeName); nameBox.setMaxLength(32);
+            nameBox.setValue(renameDraft); nameBox.setMaxLength(32);
+            nameBox.setResponder(v -> renameDraft = v); // 草稿即時存，init 不洗掉
             addRenderableWidget(nameBox);
             addRenderableWidget(Button.builder(Component.literal("改名"), b -> {
                 JsonObject o = new JsonObject();
                 o.addProperty("placeId", placeId);
-                o.addProperty("name", nameBox.getValue().strip());
+                o.addProperty("name", renameDraft.strip());
                 send("rename_place", o); status = "改名中…";
             }).bounds(x + w - 104, y, 104, rowH()).build());
             y += rowH() + 4;
             int actionW = (w - 8) / 3;
             addRenderableWidget(Button.builder(Component.literal("派已有的人"), b -> {
-                step = 6; bindPlaceLocked = true;
+                step = 6; bindPlaceLocked = true; bindPrefillPending = true;
                 for (int i = 0; i < bindPlaces.size(); i++)
                     if (bindPlaces.get(i).get("id").getAsString().equals(placeId)) bindPlaceIdx = i;
                 status = "場所已鎖定「" + placeName + "」，只選人與職位";
                 send("list_bindable", new JsonObject()); init();
             }).bounds(x, y, actionW, rowH()).build());
             addRenderableWidget(Button.builder(Component.literal("做新居民"), b -> {
-                step = 1; status = "先寫他是誰"; init();
+                step = 1; createReturnStep = 8; status = "先寫他是誰"; init();
             }).bounds(x + actionW + 4, y, actionW, rowH()).build());
             addRenderableWidget(Button.builder(Component.literal("自訂職位"), b -> {
                 step = 9; status = "填職位名稱、選他做什麼，成員表與派人下拉同步"; init();
@@ -319,8 +344,10 @@ public class PlaceScreen extends Screen {
             List<JsonObject> members = new ArrayList<>();
             if (current != null && current.has("members"))
                 current.getAsJsonArray("members").forEach(e -> members.add(e.getAsJsonObject()));
-            int memberVis = Math.max(2, Math.min(5, (height - y - 104) / (rowH() * 2 + 4)));
+            memberVis = Math.max(1, Math.min(5, (height - y - 118) / (rowH() * 2 + 4)));
             memberScroll.clamp(members.size(), memberVis);
+            memberListX = x; memberListY = y; memberListW = w;
+            memberListH = memberVis * (rowH() * 2 + 4); memberTotal = members.size();
             if (members.isEmpty()) {
                 addRenderableWidget(Button.builder(Component.literal(
                         "還沒人：按上面「派已有的人」或「做新居民」，再點他的站位"), b -> { })
@@ -351,24 +378,23 @@ public class PlaceScreen extends Screen {
                     o.addProperty("npcUuid", fm.get("uuid").getAsString());
                     send("stand_mode", o);
                     onClose(); // 選單暫隱，點完 Server 自動彈回本頁
-                }).bounds(x + ml.standX(), y, MemberRowLayout.STAND_W, rowH() * 2).build());
+                }).bounds(x + ml.standX(), y, ml.standW(), rowH() * 2).build());
                 addRenderableWidget(Button.builder(Component.literal("改派"), b -> {
                     step = 6; bindPlaceLocked = true;
+                    prefillFromMember(fm); // 職位/自訂名/睡覺/住家預填現值，不用重選
                     for (int j = 0; j < bindNpcs.size(); j++)
                         if (bindNpcs.get(j).get("uuid").getAsString()
                                 .equals(fm.get("uuid").getAsString())) bindNpcIdx = j;
                     status = "改派「" + fm.get("name").getAsString() + "」：職位、勤務、住家在這裡改";
                     init();
-                }).bounds(x + ml.reassignX(), y, MemberRowLayout.REASSIGN_W, rowH() * 2).build());
+                }).bounds(x + ml.reassignX(), y, ml.reassignW(), rowH() * 2).build());
                 addRenderableWidget(Button.builder(Component.literal("離店"), b -> {
                     JsonObject o = new JsonObject();
                     o.addProperty("npcUuid", fm.get("uuid").getAsString());
                     send("unbind_npc", o); status = "解綁中…";
-                }).bounds(x + ml.leaveX(), y, MemberRowLayout.LEAVE_W, rowH() * 2).build());
+                }).bounds(x + ml.leaveX(), y, ml.leaveW(), rowH() * 2).build());
                 y += rowH() * 2 + 4;
             }
-            if (members.size() > memberVis)
-                status = status + "（成員表可滾輪捲動）";
             addRenderableWidget(Button.builder(Component.literal(confirmDelete
                     ? "確定刪除「" + placeName + "」？人還在，再按一次"
                     : "刪除這個場所"), b -> {
@@ -411,7 +437,14 @@ public class PlaceScreen extends Screen {
                         .bounds(x, y, w, rowH()).build());
                 y += rowH() + 4;
             }
-            for (JsonObject po : poss) {
+            int posBottom = selectedPosName.isBlank() ? height - 82 : height - 96;
+            posVis = Math.max(1, (posBottom - y) / (rowH() + 4));
+            posScroll.clamp(poss.size(), posVis);
+            posListX = x; posListY = y; posListW = w;
+            posListH = posVis * (rowH() + 4); posTotal = poss.size();
+            for (int pi = posScroll.offset;
+                    pi < Math.min(poss.size(), posScroll.offset + posVis); pi++) {
+                JsonObject po = poss.get(pi);
                 String pname = po.get("name").getAsString();
                 PlaceModel.Duty duty;
                 try { duty = PlaceModel.Duty.valueOf(po.get("duty").getAsString()); }
@@ -432,7 +465,6 @@ public class PlaceScreen extends Screen {
                     onClose();
                 }).bounds(x + w - 104, y, 104, rowH()).build());
                 y += rowH() + 4;
-                if (y > height - 90) break;
             }
             if (!selectedPosName.isBlank()) {
                 addRenderableWidget(Button.builder(Component.literal(
@@ -463,15 +495,20 @@ public class PlaceScreen extends Screen {
                     b -> onClose()).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
             addRenderableWidget(Button.builder(Component.literal("派已有的人來上班"), b -> {
-                step = 6; bindPlaceLocked = false;
+                step = 6; bindPlaceLocked = false; bindPrefillPending = true;
                 status = "選一位已有的人、選店、選職位，按派他來";
                 send("list_bindable", new JsonObject()); init();
             }).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
             addRenderableWidget(Button.builder(Component.literal("做一位新居民住進來"), b -> {
-                step = 1; status = "先寫他是誰"; init();
+                step = 1; createReturnStep = 5; status = "先寫他是誰"; init();
             }).bounds(x, y, w, rowH()).build());
         } else if (step == 6) {
+            if (bindPrefillPending && !bindNpcs.isEmpty()) {
+                bindPrefillPending = false;
+                bindNpcIdx = Math.max(0, Math.min(bindNpcIdx, bindNpcs.size() - 1));
+                prefillFromMember(bindNpcs.get(bindNpcIdx));
+            }
             if (bindNpcs.isEmpty()) {
                 addRenderableWidget(Button.builder(Component.literal(
                         "附近沒有已載入的 NPC（走近一點再開）"), b -> { })
@@ -499,7 +536,10 @@ public class PlaceScreen extends Screen {
                 addDropdown("npc", x, y, w,
                         "人：" + bindNpcs.get(bindNpcIdx).get("name").getAsString()
                                 + (nightWatch ? "（夜哨只派 ⚔戰鬥 的人）" : ""),
-                        npcOpts, bindNpcIdx, i -> bindNpcIdx = i, npcDisabled);
+                        npcOpts, bindNpcIdx, i -> {
+                            bindNpcIdx = i;
+                            prefillFromMember(bindNpcs.get(i));
+                        }, npcDisabled);
             }
             y += rowH() + 6;
             if (bindPlaces.isEmpty()) {
@@ -519,7 +559,7 @@ public class PlaceScreen extends Screen {
                         "店：" + bindPlaces.get(bindPlaceIdx).get("name").getAsString(),
                         bindPlaces.stream().map(pl -> pl.get("name").getAsString()
                                 + "（已有 " + pl.get("residents").getAsInt() + " 人）").toList(),
-                        bindPlaceIdx, i -> bindPlaceIdx = i);
+                        bindPlaceIdx, i -> { bindPlaceIdx = i; syncRoleIdxToPlace(); });
             }
             y += rowH() + 6;
             var rolePoss = positionsOf(currentBindPlace());
@@ -617,6 +657,7 @@ public class PlaceScreen extends Screen {
             var spawnBtn = Button.builder(Component.translatable("screen.mynpc.place.spawn"), b -> {
                 if (spawnSent) return; // 防連點：送出後禁用，server token 再擋一層
                 spawnSent = true;
+                spawnSentAt = System.currentTimeMillis();
                 b.active = false;
                 JsonObject o = new JsonObject();
                 o.addProperty("placeId", placeId);
@@ -670,6 +711,38 @@ public class PlaceScreen extends Screen {
         status = label + "加好了 @" + px + "," + py + "," + pz + "（重掃不會被洗掉）";
         init();
     }
+    /** 改派預填：用 memberJson 現值填職位/自訂名/睡覺/住家，改哪項動哪項。 */
+    private void prefillFromMember(JsonObject m) {
+        if (m == null) return;
+        try { bindRole = PlaceModel.Role.valueOf(
+                m.has("role") ? m.get("role").getAsString() : "CLERK"); }
+        catch (Exception e) { bindRole = PlaceModel.Role.CLERK; }
+        bindCustomRole = m.has("customRole") ? m.get("customRole").getAsString() : "";
+        String sm = m.has("sleepMode") ? m.get("sleepMode").getAsString() : "";
+        String homeId = m.has("homePlaceId") ? m.get("homePlaceId").getAsString() : "";
+        bindHomeIdx = 0;
+        for (int i = 0; i < bindPlaces.size(); i++)
+            if (bindPlaces.get(i).get("id").getAsString().equals(homeId)) bindHomeIdx = i + 1;
+        bindSleep = switch (sm) {
+            case "WORK" -> PlaceModel.SleepMode.WORK;
+            case "HOME" -> bindHomeIdx > 0
+                    ? PlaceModel.SleepMode.HOME : PlaceModel.SleepMode.NONE;
+            default -> PlaceModel.SleepMode.NONE;
+        };
+        syncRoleIdxToPlace();
+    }
+    /** 自訂職位名對到目前店的職位清單 index；對不到退回預設職位 index。 */
+    private void syncRoleIdxToPlace() {
+        bindRoleIdx = bindRole.ordinal();
+        if (!bindCustomRole.isBlank()) {
+            var poss = positionsOf(currentBindPlace());
+            for (int i = 0; i < poss.size(); i++)
+                if (poss.get(i).get("name").getAsString().equals(bindCustomRole)) {
+                    bindRoleIdx = 4 + i;
+                    break;
+                }
+        }
+    }
     /** 下拉選單：共用 UiComponents.Dropdown，超過 3 項不循環按。 */
     private void addDropdown(String key, int x, int y, int w, String label,
                              List<String> options, int selected,
@@ -681,7 +754,7 @@ public class PlaceScreen extends Screen {
                              java.util.function.IntConsumer pick,
                              java.util.Set<Integer> disabled) {
         addRenderableWidget(Button.builder(Component.literal(label + " ▼"), b -> {
-            dropdown.toggle(key, x, y, w, rowH(), height, options, selected, pick);
+            dropdown.toggle(key, x, y, w, rowH(), height, options, selected, pick, disabled);
             init();
         }).bounds(x, y, w, rowH()).build());
         if (key.equals(dropdown.key)) {
@@ -792,6 +865,7 @@ public class PlaceScreen extends Screen {
         };
     }
     public void applyResult(PlacePayloads.Result r) {
+        dropdown.close(); // 資料刷新後舊下拉選項可能失效，一律關
         switch (r.kind()) {
             case "scan" -> {
                 // 相容新舊格式：新 {candidates:[],skipped:n}，舊純陣列
@@ -864,48 +938,85 @@ public class PlaceScreen extends Screen {
             }
             case "error" -> {
                 status = r.json();
-                if (!r.json().contains("已經生成過")) { spawnSent = false; init(); }
+                // 被拒一律恢復生成鈕並換新 token（舊 token 可能已被 server 領走，
+                // 不換會永遠「已經生成過」）；使用者修正後可再按一次
+                spawnSent = false;
+                spawnToken = java.util.UUID.randomUUID().toString();
+                init();
             }
             default -> { }
         }
     }
+    @Override public void tick() {
+        super.tick();
+        if (spawnSent && System.currentTimeMillis() - spawnSentAt > 10_000) {
+            spawnSent = false; // server 沒回應也恢復，不讓按鈕死掉
+            spawnToken = java.util.UUID.randomUUID().toString();
+            status = "等太久沒回應，生成鈕已恢復，再按一次試試";
+            init();
+        }
+    }
+    private boolean inRect(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (dropdown.open()) {
-            dropdown.scrollBy(sy < 0 ? 1 : -1);
-            init();
+            if (dropdown.contains(mx, my, rowH())) {
+                if (dropdown.scrollBy(sy < 0 ? 1 : -1)) init();
+            }
+            return true; // 下拉開著時滾輪不穿透底下清單
+        }
+        int cx = width / 2, px = cx - pw() / 2;
+        if (step == 8 && inRect(mx, my, memberListX, memberListY, memberListW, memberListH)) {
+            if (memberScroll.scrollBy(sy < 0 ? 1 : -1, memberTotal, memberVis)) init();
             return true;
         }
-        if (step == 8) {
-            JsonObject current = currentBindPlace();
-            int total = current != null && current.has("members")
-                    ? current.getAsJsonArray("members").size() : 0;
-            int vis = Math.max(2, Math.min(5, (height - 190) / (rowH() * 2 + 4)));
-            if (memberScroll.scrollBy(sy < 0 ? 1 : -1, total, vis)) init();
+        if (step == 9 && inRect(mx, my, posListX, posListY, posListW, posListH)) {
+            if (posScroll.scrollBy(sy < 0 ? 1 : -1, posTotal, posVis)) init();
             return true;
         }
-        if (step == 7 && bindPlaces.size() > visibleRows() + 2) {
-            scroll = Math.max(0, Math.min(bindPlaces.size() - visibleRows() - 2,
-                    scroll + (sy < 0 ? 1 : -1)));
-            init();
-            return true;
-        }
-        if (step == 0 && candidates.size() > visibleRows()) {
-            scroll = Math.max(0, Math.min(candidates.size() - visibleRows(),
-                    scroll + (sy < 0 ? 1 : -1)));
-            init();
-            return true;
+        if ((step == 7 || step == 0) && inRect(mx, my, px, 34, pw(), height - 86)) {
+            int total = step == 7 ? bindPlaces.size() : candidates.size();
+            int vis = step == 7 ? visibleRows() + 2 : visibleRows();
+            if (total > vis) {
+                scroll = Math.max(0, Math.min(total - vis, scroll + (sy < 0 ? 1 : -1)));
+                init();
+                return true;
+            }
         }
         return super.mouseScrolled(mx, my, sx, sy);
     }
     @Override public boolean mouseClicked(double mx, double my, int button) {
-        if (dropdown.open() && !dropdown.contains(mx, my, rowH())) {
-            dropdown.close(); init(); return true; // 點外關閉並吃掉，不穿透底下按鈕
+        if (dropdown.open()) {
+            if (!dropdown.contains(mx, my, rowH())) {
+                dropdown.close(); init(); return true; // 點外關閉並吃掉，不穿透底下按鈕
+            }
+            // 選項鈕在 widget 序中不是最後，底下按鈕會搶點擊：自己派送並吃掉
+            int idx = button == 0 ? dropdown.indexAt(mx, my, rowH()) : -1;
+            if (idx >= 0) {
+                var pick = dropdown.pick;
+                dropdown.close(); pick.accept(idx); init();
+            }
+            return true; // disabled/縫隙/邊框也吃掉，不穿透
         }
         return super.mouseClicked(mx, my, button);
     }
     @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (dropdown.open() && keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
-            dropdown.close(); init(); return true; // Esc 第一次只關下拉
+        if (keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) {
+            if (dropdown.open()) { dropdown.close(); init(); return true; }
+            // Esc 退一層，不直接整頁關掉
+            int back = switch (step) {
+                case 1 -> createReturnStep;
+                case 2 -> 1;
+                case 3 -> 2;
+                case 4 -> 3;
+                case 6 -> bindPlaceLocked ? 8 : 5;
+                case 8 -> confirmDelete ? 8 : 7;
+                case 9 -> 8;
+                default -> -1;
+            };
+            if (step == 8 && confirmDelete) { confirmDelete = false; init(); return true; }
+            if (back >= 0) { step = back; init(); return true; }
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
@@ -931,17 +1042,33 @@ public class PlaceScreen extends Screen {
             case 6 -> "派已有的人來這間店上班";
             case 7 -> "我的場所（已儲存，不用重圈）";
             case 8 -> "場所：" + placeName + "｜①範圍 ②派人與站位 ③儲存";
-            default -> "做新居民 4/4：確認後他就住進來";
+            case 9 -> "自訂職位：" + placeName;
+            case 4 -> "做新居民 4/4：確認後他就住進來";
+            default -> "場所";
         };
-        g.drawCenteredString(font, title + "（beta）", cx, 16, 0xFFFFFF);
+        g.drawCenteredString(font, font.plainSubstrByWidth(title + "（beta）", pw() - 20),
+                cx, 16, 0xFFFFFF);
+        if (step == 8 && memberTotal > memberVis) {
+            memberScroll.renderScrollbar(g, memberListX + memberListW + 3,
+                    memberListY, memberListY + memberListH, memberTotal, memberVis);
+            g.drawString(font, "成員表可滾輪捲動（" + (memberScroll.offset + 1) + "-"
+                    + Math.min(memberTotal, memberScroll.offset + memberVis)
+                    + "/" + memberTotal + "）", x + 10, height - 96, 0xA0A0A0);
+        }
+        if (step == 9 && posTotal > posVis) {
+            posScroll.renderScrollbar(g, posListX + posListW + 3,
+                    posListY, posListY + posListH, posTotal, posVis);
+        }
         g.drawString(font, font.plainSubstrByWidth(status, pw() - 20), x + 10, height - 68, 0xFFD75E);
-        if (step >= 2) {
+        if (step >= 2 && step <= 4) { // 摘要/警告只在做新居民步驟畫，不壓管理頁按鈕
             var arch = archetype();
             if (arch != null) {
                 g.drawString(font, font.plainSubstrByWidth(RoleArchetype.summary(arch), pw() - 20),
                         x + 10, height - 82, 0xA0FFA0);
                 if (RoleArchetype.needsCounterWarning(arch, placeHasCounter))
-                    g.drawString(font, "提醒：這間店還沒有櫃台，他沒地方站著賣，先回去掃描勾櫃台", x + 10, height - 96, 0xFFFF55);
+                    g.drawString(font, font.plainSubstrByWidth(
+                            "提醒：這間店還沒有櫃台，他沒地方站著賣，先回去掃描勾櫃台", pw() - 20),
+                            x + 10, height - 96, 0xFFFF55);
             }
         }
         if (step == 3 && cards.contains(RoleArchetype.Card.COUNTER)) {

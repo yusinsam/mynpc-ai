@@ -108,8 +108,9 @@ public class CreateNpcScreen extends Screen {
     private int layViewportBottom, layMaxScroll, scrollOffset;
     private String lastPageKey = "";
     private final java.util.Map<AbstractWidget, Integer> contentBaseY = new java.util.IdentityHashMap<>();
-    private String label1 = "", label2 = "";
-    private int label1Y, label2Y;
+    private String label1 = "", label2 = "", label3 = "";
+    private int label1Y, label2Y, label3Y;
+    private boolean suppressNextSaveBoxes = false; // AI 回填/還原後 init 不可用舊框覆寫
 
     private EditBox nameBox;
     private EditBox personaBox;
@@ -242,9 +243,13 @@ public class CreateNpcScreen extends Screen {
     }
 
     private void saveBoxes() {
-        if (nameBox != null) name = nameBox.getValue();
-        if (personaBox != null) persona = personaBox.getValue();
-        if (secretBox != null) secretTopic = secretBox.getValue();
+        if (suppressNextSaveBoxes) { suppressNextSaveBoxes = false; return; }
+        boolean basic = !advancedPage && !skinPage && !professionPage && !factionPage
+                && !behaviorPage && !schedulePage && !tradePage && !interactionPage
+                && !equipmentPage;
+        if (basic && nameBox != null) name = nameBox.getValue();
+        if (basic && personaBox != null) persona = personaBox.getValue();
+        if (advancedPage && !factionPage && secretBox != null) secretTopic = secretBox.getValue();
         // 只在自訂輸入框還開著時讀，避免離開勢力頁後舊框覆寫草稿
         if (factionBox != null && factionPage && factionCustomEditing) {
             customFactionDraft = factionBox.getValue();
@@ -309,7 +314,9 @@ public class CreateNpcScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (layMaxScroll > 0 && scrollY != 0) {
+        boolean inPanel = mouseX >= layX - 14 && mouseX < layX + layContentW + 14
+                && mouseY >= layPanelTop && mouseY < layPanelBottom;
+        if (inPanel && layMaxScroll > 0 && scrollY != 0) {
             scrollOffset = Math.max(0, Math.min(layMaxScroll,
                     scrollOffset + (scrollY < 0 ? 1 : -1) * (layH + layGap)));
             applyScroll();
@@ -325,6 +332,7 @@ public class CreateNpcScreen extends Screen {
         if (!pageKey().equals(lastPageKey)) { lastPageKey = pageKey(); scrollOffset = 0; }
         computeLayout();
         contentBaseY.clear();
+        label1 = ""; label2 = ""; label3 = "";
         if (skinPage) initSkin();
         else if (professionPage) initProfession();
         else if (factionPage) initFaction();
@@ -375,11 +383,12 @@ public class CreateNpcScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal("還原我的原稿"), b -> {
                         persona = backupPersona; secretTopic = backupTopic; secretEvade = backupEvade;
                         backupPersona = null; statusLine = "已還原你寫的版本。";
+                        suppressNextSaveBoxes = true; // init 的 saveBoxes 不可拿 AI 版框覆寫還原
                         rebuildWidgets();
                     }).bounds(x + aiW + 6, y, 110, h).build());
         }
         y += h + g;
-        label2 = "弱點（真的會躲：怕水繞岸、怕火遠離火）"; label2Y = y; y += 11;
+        label3 = "弱點（真的會躲：怕水繞岸、怕火遠離火）"; label3Y = y; y += 11;
         String[][] weaks = {{"water","怕水"},{"fire","怕火"},{"thunder","怕打雷"},{"dark","怕黑"}};
         int weakW = (w - 18) / 4;
         for (int i = 0; i < weaks.length; i++) {
@@ -1053,7 +1062,10 @@ public class CreateNpcScreen extends Screen {
             backupPersona = null;
         }
         // font 未就緒（init 前）只存資料，init() 會依欄位建 widget（同 GodScreen P0）
-        if (font != null) rebuildWidgets();
+        if (font != null) {
+            suppressNextSaveBoxes = true; // 舊 personaBox 是完善前文字，不可覆寫 AI 結果
+            rebuildWidgets();
+        }
     }
 
     private String extraJson() {
@@ -1160,6 +1172,26 @@ public class CreateNpcScreen extends Screen {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 256) { // Esc 退一層：子頁回基本/進階，基本頁才關閉
+            if (factionPage && factionCustomEditing) {
+                saveBoxes(); factionCustomEditing = false; rebuildWidgets(); return true;
+            }
+            if (factionPage) {
+                saveBoxes(); factionPage = false; rebuildWidgets(); return true;
+            }
+            if (skinPage || professionPage || behaviorPage || schedulePage || tradePage
+                    || interactionPage || equipmentPage || advancedPage) {
+                saveBoxes();
+                skinPage = professionPage = behaviorPage = schedulePage = tradePage
+                        = interactionPage = equipmentPage = advancedPage = false;
+                rebuildWidgets(); return true;
+            }
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
     public void tick() {
         super.tick();
         updateConfirmState();
@@ -1179,7 +1211,9 @@ public class CreateNpcScreen extends Screen {
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
                 : factionPage ? "選勢力" : behaviorPage ? "行為模塊"
-                : schedulePage ? "作息" : tradePage ? "交易" : interactionPage ? "互動與血量" : title.getString(), cx, layTitleY, 0xFFFFFF);
+                : schedulePage ? "作息" : tradePage ? "交易" : interactionPage ? "互動與血量"
+                : equipmentPage ? "裝備" : advancedPage ? "進階設定" : title.getString(),
+                cx, layTitleY, 0xFFFFFF);
         if (!label1.isBlank() && label1Y - scrollOffset >= layContentY - 2
                 && label1Y - scrollOffset + 9 <= layViewportBottom + 2)
             g.drawString(font, font.plainSubstrByWidth(label1, layContentW),
@@ -1188,6 +1222,10 @@ public class CreateNpcScreen extends Screen {
                 && label2Y - scrollOffset + 9 <= layViewportBottom + 2)
             g.drawString(font, font.plainSubstrByWidth(label2, layContentW),
                     layX, label2Y - scrollOffset, 0xA0A0A0);
+        if (!label3.isBlank() && label3Y - scrollOffset >= layContentY - 2
+                && label3Y - scrollOffset + 9 <= layViewportBottom + 2)
+            g.drawString(font, font.plainSubstrByWidth(label3, layContentW),
+                    layX, label3Y - scrollOffset, 0xA0A0A0);
         if (layMaxScroll > 0) { // 捲軸＋提示，小視窗也找得到下面的設定
             int trackX = layX + layContentW + 4;
             int trackH = layViewportBottom - layContentY;

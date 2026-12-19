@@ -49,6 +49,9 @@ public class GodScreen extends Screen {
     private String selected = "";
     private String center = "";
     private int selectedEdge = -1;
+    private String selectedEdgeKey = ""; // toUuid|type：快照刷新後用 key 重對 index，不殘留舊 index
+    private int summaryContentH = 0, summaryMaxScroll = 0;
+    private int histVisible = 1, histMaxScroll = 0;
     private int detailPanelScroll = 0; // 明細欄內捲動（長因子清單不溢出）
     private int detailContentH = 0;
     private int listScroll = 0;
@@ -98,6 +101,19 @@ public class GodScreen extends Screen {
                     if (r.get("alive").getAsBoolean()) { selected = str(r, "uuid"); center = selected; break; }
                 }
             }
+            if (selectedEdge >= 0 && data.has("graph")) {
+                // 邊清單可能重排/縮短：用 key 重找，找不到就關明細欄，不指到別條邊
+                JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
+                int found = -1;
+                for (int i = 0; i < edges.size(); i++) {
+                    JsonObject e = edges.get(i).getAsJsonObject();
+                    if ((str(e, "toUuid") + "|" + str(e, "type")).equals(selectedEdgeKey)) {
+                        found = i; break;
+                    }
+                }
+                selectedEdge = found;
+                if (found < 0) detailPanelScroll = 0;
+            }
             if (!center.equals(lastGraphCenter)) { // 切換中心 NPC：視角歸零＋關明細欄
                 lastGraphCenter = center;
                 selectedEdge = -1;
@@ -108,6 +124,17 @@ public class GodScreen extends Screen {
         }
     }
 
+    private void setSelectedEdge(int idx) {
+        selectedEdge = idx;
+        detailPanelScroll = 0;
+        if (idx >= 0 && data.has("graph")) {
+            JsonArray edges = data.getAsJsonObject("graph").getAsJsonArray("edges");
+            if (idx < edges.size()) {
+                JsonObject e = edges.get(idx).getAsJsonObject();
+                selectedEdgeKey = str(e, "toUuid") + "|" + str(e, "type");
+            }
+        }
+    }
     private void resetGraphView() {
         panX = 0;
         panY = 0;
@@ -240,6 +267,11 @@ public class GodScreen extends Screen {
             setFocused(null); // 清殘留焦點，避免搜尋框還吃鍵盤
             return true;
         }
+        if (keyCode == 256 && tab == TAB_SUMMARY && selectedEdge >= 0) {
+            selectedEdge = -1; // 總覽 Esc 先取消選取，再按才關畫面
+            setFocused(null);
+            return true;
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
     @Override public boolean isPauseScreen() { return false; }
@@ -250,9 +282,10 @@ public class GodScreen extends Screen {
         g.fill(0, 0, lw, height, 0xD0181818);
         g.fill(lw, 0, width, height, 0xC0101010);
         super.render(g, mouseX, mouseY, partial);
-        g.drawString(font, "上帝視角", 8, 6, 0xFFFFCC44);
-        // 1.16.4 版本標示（讀 mods.toml，不寫死）
-        g.drawString(font, "MyNPC v" + MyNpcMod.VERSION + " beta", 8, 18, 0xFFAAAAAA);
+        g.drawString(font, trunc("上帝視角", lw - 14), 8, 6, 0xFFFFCC44);
+        // 1.16.4 版本標示（讀 mods.toml，不寫死）；夾在左欄內不壓頁籤
+        g.drawString(font, trunc("MyNPC v" + MyNpcMod.VERSION + " beta", lw - 14),
+                8, 18, 0xFFAAAAAA);
         renderList(g, mouseX, mouseY);
         switch (tab) {
             case TAB_SUMMARY -> renderSummaryTab(g, mouseX, mouseY);
@@ -288,7 +321,7 @@ public class GodScreen extends Screen {
                 + (searchText.isBlank() ? "" : "（符合 " + rows.size() + "）"), lw - 14),
                 8, 54, 0xFFFFAA);
         int listTop = 68;
-        int listBottom = height - 48;
+        int listBottom = height - 62; // 留提示行，不壓「只看存活」鈕
         int maxRows = Math.max(1, (listBottom - listTop) / ROW_H);
         listScroll = Math.max(0, Math.min(Math.max(0, rows.size() - maxRows), listScroll));
         g.enableScissor(2, listTop - 2, lw - 2, listBottom);
@@ -311,9 +344,14 @@ public class GodScreen extends Screen {
         g.disableScissor();
         if (rows.isEmpty()) g.drawString(font,
                 searchText.isBlank() ? "還沒有 NPC" : "找不到符合的 NPC", 8, listTop + 4, 0xAAAAAA);
-        if (rows.size() > maxRows) g.drawString(font,
-                "滾輪捲動 " + (listScroll + 1) + "-" + Math.min(rows.size(), listScroll + maxRows)
-                        + "/" + rows.size(), 8, listBottom - 1, 0x777777);
+        if (rows.size() > maxRows) {
+            drawScrollbar(g, lw - 7, listTop, listBottom, rows.size(), maxRows, listScroll);
+            g.drawString(font, trunc(
+                    "滾輪捲動 " + (listScroll + 1) + "-"
+                            + Math.min(rows.size(), listScroll + maxRows)
+                            + "/" + rows.size(), lw - 14),
+                    8, listBottom + 3, 0x777777);
+        }
     }
 
     /** 1.16.4 總覽獨立分頁：摘要＋關係排行（可點看理由）整欄，不壓縮關係圖。 */
@@ -322,6 +360,9 @@ public class GodScreen extends Screen {
         int px = centerX();
         int pw = centerW() - 4;
         int pBottom = height - 30;
+        summaryMaxScroll = Math.max(0,
+                (summaryContentH - (pBottom - 34) + 11) / 12);
+        factorScroll = Math.max(0, Math.min(summaryMaxScroll, factorScroll));
         g.enableScissor(px, 30, px + pw, pBottom);
         int y = 34 - factorScroll * 12;
         int total = data.has("total") ? data.get("total").getAsInt() : 0;
@@ -371,7 +412,22 @@ public class GodScreen extends Screen {
             y += 6;
             y = renderSelectedEdgeFactors(g, px, y, pw);
         }
+        summaryContentH = y + factorScroll * 12 - 34;
         g.disableScissor();
+        if (summaryContentH > pBottom - 34)
+            drawScrollbar(g, px + pw - 4, 34, pBottom,
+                    Math.max(1, summaryContentH / 12),
+                    Math.max(1, (pBottom - 34) / 12), factorScroll);
+    }
+    private void drawScrollbar(GuiGraphics g, int x, int top, int bottom,
+                               int total, int visible, int offset) {
+        if (total <= visible || bottom <= top) return;
+        int track = bottom - top;
+        int thumb = Math.max(14, track * visible / Math.max(1, total));
+        int max = Math.max(1, total - visible);
+        int ty = top + (track - thumb) * Math.max(0, Math.min(max, offset)) / max;
+        g.fill(x, top, x + 4, bottom, 0x50FFFFFF);
+        g.fill(x, ty, x + 4, ty + thumb, 0xFFFFD75E);
     }
 
     /** 選中邊的雙向因子（總覽分頁與關係圖覆蓋框共用）。回傳結束 y。 */
@@ -418,7 +474,7 @@ public class GodScreen extends Screen {
                 + " (" + d.get("x").getAsInt() + "," + d.get("y").getAsInt() + "," + d.get("z").getAsInt() + ")");
         if (!str(d, "persona").isBlank()) lines.add("人設：" + str(d, "persona"));
         if (!str(d, "memory").isBlank()) lines.add("記憶：" + str(d, "memory"));
-        int bottom = height - 30;
+        int bottom = height - 42; // 留捲動提示行，不壓傳送/編輯鈕
         List<String> wrapped = new ArrayList<>();
         for (String line : lines) wrapped.addAll(wrap(line, centerW() - 4));
         int visible = Math.max(1, (bottom - 34) / 12);
@@ -428,8 +484,10 @@ public class GodScreen extends Screen {
             g.drawString(font, wrapped.get(i), rx, y, 0xFFFFFF); y += 12;
         }
         if (wrapped.size() > visible) {
+            drawScrollbar(g, rx + centerW() - 8, 34, bottom,
+                    wrapped.size(), visible, detailScroll);
             g.drawString(font, "（詳情滾輪捲動 " + (detailScroll + 1) + "/"
-                    + wrapped.size() + " 行）", rx, bottom - 2, 0x888888);
+                    + wrapped.size() + " 行）", rx, bottom + 2, 0x888888);
         }
     }
 
@@ -540,15 +598,19 @@ public class GodScreen extends Screen {
                 g.fill(mx - cw / 2, my - 6, mx + cw / 2, my + 6, aff >= 0 ? 0xFF2E6B2E : 0xFF7A2E2E);
                 if (n.edgeIdx() == selectedEdge) g.fill(mx - cw / 2, my - 8, mx + cw / 2, my - 6, 0xFFFFFF44);
                 g.drawString(font, score, mx - font.width(score) / 2, my - 4, 0xFFFFFF);
+                // 只給畫出來的膠囊命中區，隱形膠囊不可點
+                capsuleBoxes.add(new int[]{mx - cw / 2, my - 7, cw, 14, n.edgeIdx()});
             }
-            capsuleBoxes.add(new int[]{mx - cw / 2, my - 7, cw, 14, n.edgeIdx()});
             g.fill(scr[0] - 4, scr[1] - 4, scr[0] + 5, scr[1] + 5, color);
             int[] lb = labels.get(k);
             g.fill(lb[0] - 2, lb[1] - 1, lb[0] + lb[2] + 2, lb[1] + 10, 0x90000000);
             g.drawString(font, labelTexts.get(k), lb[0], lb[1],
                     e.get("gone").getAsBoolean() ? 0x777777 : 0xFFFFFF);
-            nodeBoxes.add(new int[]{Math.min(scr[0] - 10, lb[0]), Math.min(scr[1] - 10, lb[1]),
-                    Math.max(24, lb[2] + 12), 30, n.edgeIdx()});
+            int nx1 = Math.min(scr[0] - 10, lb[0] - 2);
+            int ny1 = Math.min(scr[1] - 10, lb[1] - 1);
+            int nx2 = Math.max(scr[0] + 10, lb[0] + lb[2] + 2);
+            int ny2 = Math.max(scr[1] + 10, lb[1] + 10);
+            nodeBoxes.add(new int[]{nx1, ny1, nx2 - nx1, ny2 - ny1, n.edgeIdx()});
         }
         g.fill(centerScr[0] - 6, centerScr[1] - 6, centerScr[0] + 7, centerScr[1] + 7, 0xFFFFCC44);
         String cname = trunc(str(graph, "centerName"), 90);
@@ -680,9 +742,11 @@ public class GodScreen extends Screen {
                 rx, 48, 0xAAAAAA);
         if (!data.has("history")) { g.drawString(font, "載入中…", rx, 64, 0xAAAAAA); return; }
         JsonArray hist = data.getAsJsonArray("history");
-        histScroll = Math.max(0, Math.min(Math.max(0, hist.size() - 1), histScroll));
         int y = 64;
         int bottom = height - 30;
+        histVisible = Math.max(1, (bottom - 8 - y) / 14 + 1);
+        histMaxScroll = Math.max(0, hist.size() - histVisible);
+        histScroll = Math.max(0, Math.min(histMaxScroll, histScroll));
         g.enableScissor(rx, 60, rx + centerW(), bottom);
         for (int i = hist.size() - 1 - histScroll; i >= 0; i--) {
             JsonObject h = hist.get(i).getAsJsonObject();
@@ -692,6 +756,9 @@ public class GodScreen extends Screen {
             if (y > bottom - 8) break;
         }
         g.disableScissor();
+        if (hist.size() > histVisible)
+            drawScrollbar(g, rx + centerW() - 8, 64, bottom,
+                    hist.size(), histVisible, histScroll);
         if (hist.isEmpty()) g.drawString(font, "還沒有大事發生", rx, y, 0xAAAAAA);
     }
 
@@ -709,7 +776,9 @@ public class GodScreen extends Screen {
             detailPanelScroll = Math.max(0, Math.min(maxScroll, detailPanelScroll + dir * 24));
             return true;
         }
-        if (mouseX < leftW()) listScroll = Math.max(0, listScroll + dir);
+        boolean inCenter = mouseX >= centerX() && mouseY >= 30 && mouseY < height - 30;
+        if (mouseX < leftW() && mouseY >= 54 && mouseY < height - 48)
+            listScroll = Math.max(0, listScroll + dir);
         else if (inGraphArea(mouseX, mouseY)) {
             // 滾輪縮放以滑鼠為錨點：滑鼠下的世界點不動，夾 0.4–1.6
             int areaW = centerW() - 4;
@@ -724,9 +793,13 @@ public class GodScreen extends Screen {
             zoom = newZoom;
             clampPan(areaW, areaH);
         }
-        else if (tab == TAB_HISTORY) histScroll = Math.max(0, histScroll + dir);
-        else if (tab == TAB_DETAIL) detailScroll = Math.max(0, detailScroll + dir);
-        else if (tab == TAB_SUMMARY) factorScroll = Math.max(0, Math.min(60, factorScroll + dir));
+        else if (inCenter && tab == TAB_HISTORY)
+            histScroll = Math.max(0, Math.min(histMaxScroll, histScroll + dir));
+        else if (inCenter && tab == TAB_DETAIL)
+            detailScroll = Math.max(0, detailScroll + dir);
+        else if (inCenter && tab == TAB_SUMMARY)
+            factorScroll = Math.max(0, Math.min(summaryMaxScroll, factorScroll + dir));
+        else return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
         return true;
     }
 
@@ -754,7 +827,7 @@ public class GodScreen extends Screen {
         }
         if (tab == TAB_SUMMARY) {
             for (int[] box : rankBoxes) {
-                if (inBox(mouseX, mouseY, box)) { selectedEdge = box[4]; return true; }
+                if (inBox(mouseX, mouseY, box)) { setSelectedEdge(box[4]); return true; }
             }
         }
         if (button == 0 && inGraphArea(mouseX, mouseY)) {
@@ -791,8 +864,7 @@ public class GodScreen extends Screen {
                 for (int[] box : capsuleBoxes) {
                     if (inBox(mouseX, mouseY, box)) {
                         // 再點同一分數＝關閉明細欄；點別的分數＝換一條看
-                        selectedEdge = selectedEdge == box[4] ? -1 : box[4];
-                        detailPanelScroll = 0;
+                        setSelectedEdge(selectedEdge == box[4] ? -1 : box[4]);
                         return true;
                     }
                 }
@@ -841,10 +913,10 @@ public class GodScreen extends Screen {
         if (s == null || s.isBlank()) return out;
         StringBuilder cur = new StringBuilder();
         for (char c : s.toCharArray()) {
-            cur.append(c);
-            if (font.width(cur.toString()) > maxWidth) {
+            if (!cur.isEmpty() && font.width(cur.toString() + c) > maxWidth) {
                 out.add(cur.toString()); cur = new StringBuilder();
             }
+            cur.append(c);
         }
         if (!cur.isEmpty()) out.add(cur.toString());
         return out;

@@ -59,12 +59,24 @@ o.get("y").getAsInt(), o.get("z").getAsInt()));
 private static boolean holding(Minecraft mc) {
 return mc.player!= null && mc.player.getMainHandItem().is(ModItems.PLACE_WAND.get());
 }
+private static double scrollAccum = 0;
+private static long scrollLastMs = 0;
 @SubscribeEvent
 public static void onScroll(InputEvent.MouseScrollingEvent event) {
 Minecraft mc = Minecraft.getInstance();
 if (!holding(mc) || mc.screen!= null || !net.minecraft.client.gui.screens.Screen.hasControlDown()) return;
+double deltaY = event.getScrollDeltaY();
+if (deltaY == 0) return; // 橫向捲動/零事件不切模式（以前 deltaY==0 被當成往下切一格）
 event.setCanceled(true);
-int dir = event.getScrollDeltaY() > 0? -1: 1;
+// 累積防抖：觸控板/高解析滾輪一格拆成很多小 delta，累積滿 1 才切一格，
+// 餘數保留；反向或停頓超過 500ms 清累積，不把舊方向的餘數算進新方向。
+long now = System.currentTimeMillis();
+if (now - scrollLastMs > 500 || (scrollAccum > 0) != (deltaY > 0)) scrollAccum = 0;
+scrollLastMs = now;
+scrollAccum += deltaY;
+if (Math.abs(scrollAccum) < 1.0) return;
+int dir = scrollAccum > 0? -1: 1;
+scrollAccum -= Math.signum(scrollAccum);
 PacketDistributor.sendToServer(new PlacePayloads.Action("wand_cycle",
 "{\"dir\":" + dir + "}"));
 }
@@ -90,10 +102,34 @@ if (ok) marker(mc, at, 0.2f, 1.0f, 0.3f);
 else marker(mc, feet, 1.0f, 0.2f, 0.2f);
 }
 }
+// 與 server PlaceService.isFlatStand 同一套規則（client 近似共用）：
+// 腳下完整方塊（碰撞箱滿格、頂面齊平）且非半磚/樓梯/柵欄/牆/床/門/活板門/
+// 柵欄門/營火、無液體；腳格空或地毯且無液體；頭格空。
+// 以前只看 isFaceSturdy，半磚/樓梯/床頂預覽綠燈、點下去 server 卻拒絕，預覽騙人。
 private static boolean isFlatClient(Minecraft mc, BlockPos feet) {
-var below = mc.level.getBlockState(feet.below());
-return below.isFaceSturdy(mc.level, feet.below(), net.minecraft.core.Direction.UP)
-&& mc.level.getBlockState(feet).getCollisionShape(mc.level, feet).isEmpty()
+BlockPos floorPos = feet.below();
+var floor = mc.level.getBlockState(floorPos);
+var fb = floor.getBlock();
+if (fb instanceof net.minecraft.world.level.block.SlabBlock
+|| fb instanceof net.minecraft.world.level.block.StairBlock
+|| fb instanceof net.minecraft.world.level.block.FenceBlock
+|| fb instanceof net.minecraft.world.level.block.WallBlock
+|| fb instanceof net.minecraft.world.level.block.BedBlock
+|| fb instanceof net.minecraft.world.level.block.DoorBlock
+|| fb instanceof net.minecraft.world.level.block.TrapDoorBlock
+|| fb instanceof net.minecraft.world.level.block.FenceGateBlock
+|| fb instanceof net.minecraft.world.level.block.CampfireBlock
+|| !floor.getFluidState().isEmpty()) return false;
+var shape = floor.getCollisionShape(mc.level, floorPos);
+if (shape.isEmpty()) return false;
+var bounds = shape.bounds();
+if (bounds.minX > 0.001 || bounds.maxX < 0.999 || bounds.minZ > 0.001
+|| bounds.maxZ < 0.999 || bounds.maxY < 0.999) return false;
+var feetState = mc.level.getBlockState(feet);
+boolean feetClear = feetState.getBlock()
+instanceof net.minecraft.world.level.block.CarpetBlock
+|| feetState.getCollisionShape(mc.level, feet).isEmpty();
+return feetClear && feetState.getFluidState().isEmpty()
 && mc.level.getBlockState(feet.above())
 .getCollisionShape(mc.level, feet.above()).isEmpty();
 }
@@ -126,12 +162,17 @@ for (WandMode m: WandMode.values())
 sb.append(m == mode? "【" + m.label + "】": m.label).append(" ");
 String bar = sb.toString().strip();
 String desc = mode.label + "：" + mode.hint;
+var barLines = HudText.wrap(bar, Math.max(80, w - 16));
 var descLines = HudText.wrap(desc, Math.max(80, w - 16));
-int tw = Math.min(Math.max(mc.font.width(bar), descLines.stream().mapToInt(mc.font::width).max().orElse(0)), w - 12);
-int y = mc.getWindow().getGuiScaledHeight() - 84;
-g.fill(w / 2 - tw / 2 - 8, y - 4, w / 2 + tw / 2 + 8, y + 14 + descLines.size() * 11, 0xC0000000);
-g.drawString(mc.font, bar, w / 2 - mc.font.width(bar) / 2, y, 0xFFFFFF);
-for (int i = 0; i < descLines.size(); i++) g.drawString(mc.font, descLines.get(i), w / 2 - mc.font.width(descLines.get(i)) / 2, y + 12 + i * 11, 0xFFE8A0);
+int tw = Math.min(Math.max(barLines.stream().mapToInt(mc.font::width).max().orElse(0), descLines.stream().mapToInt(mc.font::width).max().orElse(0)), w - 12);
+int totalLines = barLines.size() + descLines.size();
+int boxH = totalLines * 11 + 7;
+// 底邊固定在 actionbar（約 height-68）上方，換行變多往上長，不壓 actionbar/熱鍵欄
+int y = mc.getWindow().getGuiScaledHeight() - 72 - boxH;
+g.fill(w / 2 - tw / 2 - 8, y, w / 2 + tw / 2 + 8, y + boxH, 0xC0000000);
+int ly = y + 4;
+for (String bl : barLines) { g.drawString(mc.font, bl, w / 2 - mc.font.width(bl) / 2, ly, 0xFFFFFF); ly += 11; }
+for (String dl : descLines) { g.drawString(mc.font, dl, w / 2 - mc.font.width(dl) / 2, ly, 0xFFE8A0); ly += 11; }
 }
 }
 }

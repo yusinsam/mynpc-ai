@@ -27,7 +27,7 @@ public final class PlacePayloads {
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "place_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Action> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(24), Action::action,
-                ByteBufCodecs.stringUtf8(16384), Action::json, Action::new);
+                ByteBufCodecs.stringUtf8(262144), Action::json, Action::new); // 256KB：apply slots/快照不再 16KB 爆
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
     /** S2C 掃描結果/場所建立結果/診斷一行。kind=scan|place|diagnosis|error */
@@ -36,7 +36,7 @@ public final class PlacePayloads {
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "place_result"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Result> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(16), Result::kind,
-                ByteBufCodecs.stringUtf8(16384), Result::json, Result::new);
+                ByteBufCodecs.stringUtf8(262144), Result::json, Result::new); // 256KB：bindable 快照成員多也不爆
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 }

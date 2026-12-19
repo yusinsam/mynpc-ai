@@ -536,7 +536,7 @@ public final class ModCommands {
                                     .place("slice1_stair_shop"),
                             com.example.mynpc.core.PlaceModel.Role.WORKER, chefCell, "廚師");
                     worker.setCustomRoleName("廚師");
-                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                    String chefBindMsg = com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
                             com.example.mynpc.platform.place.PlaceData.get(level)
                                     .place("slice1_stair_shop"),
                             com.example.mynpc.core.PlaceModel.Role.WORKER,

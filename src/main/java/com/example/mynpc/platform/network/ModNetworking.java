@@ -114,6 +114,8 @@ public final class ModNetworking {
                     case "scan" -> {
                         var b = boundsOf(o, player);
                         if (b == null) { sendPlaceError(player, "先用魔杖圈建築"); return; }
+                        String scanErr = com.example.mynpc.platform.place.PlaceService.boundsError(b);
+                        if (scanErr != null) { sendPlaceError(player, scanErr); return; }
                         var result = com.example.mynpc.platform.place.PlaceService.scan(level, b);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("scan",
@@ -122,32 +124,84 @@ public final class ModNetworking {
                     case "apply_place" -> {
                         var b = boundsOf(o, player);
                         if (b == null) { sendPlaceError(player, "先用魔杖圈建築"); return; }
+                        String boundsErr = com.example.mynpc.platform.place.PlaceService.boundsError(b);
+                        if (boundsErr != null) { sendPlaceError(player, boundsErr); return; }
                         java.util.List<com.example.mynpc.core.PlaceModel.Slot> slots = new java.util.ArrayList<>();
                         if (o.has("slots") && o.get("slots").isJsonArray()) {
+                            var slotArr = o.getAsJsonArray("slots");
+                            if (slotArr.size() > com.example.mynpc.core.PlaceModel.MAX_SLOTS) {
+                                sendPlaceError(player, "槽位太多（最多 "
+                                        + com.example.mynpc.core.PlaceModel.MAX_SLOTS + " 個）");
+                                return;
+                            }
                             int i = 0;
-                            for (var e : o.getAsJsonArray("slots")) {
+                            for (var e : slotArr) {
+                                if (!e.isJsonObject()) {
+                                    sendPlaceError(player, "槽位資料不合法，重新掃描一次");
+                                    return;
+                                }
                                 var so = e.getAsJsonObject();
+                                com.example.mynpc.core.PlaceModel.SlotType type;
+                                int sx, sy, sz;
+                                try {
+                                    type = com.example.mynpc.core.PlaceModel.SlotType.valueOf(
+                                            so.get("type").getAsString());
+                                    sx = so.get("x").getAsInt();
+                                    sy = so.get("y").getAsInt();
+                                    sz = so.get("z").getAsInt();
+                                } catch (Exception ex) {
+                                    sendPlaceError(player, "槽位資料不合法，重新掃描一次");
+                                    return;
+                                }
+                                if (sx < b.min().getX() || sx > b.max().getX()
+                                        || sy < b.min().getY() || sy > b.max().getY()
+                                        || sz < b.min().getZ() || sz > b.max().getZ()) {
+                                    sendPlaceError(player, "有槽位在圈選範圍外，重新掃描一次");
+                                    return;
+                                }
                                 // client slots 帶 id 就尊重（掃描穩定 id/手動 id），沒帶才編號
-                                String slotId = so.has("id") && !so.get("id").getAsString().isBlank()
+                                String slotId = so.has("id") && so.get("id").isJsonPrimitive()
+                                        && !so.get("id").getAsString().isBlank()
                                         ? so.get("id").getAsString() : "slot" + (i++);
                                 slots.add(new com.example.mynpc.core.PlaceModel.Slot(
-                                        slotId,
-                                        com.example.mynpc.core.PlaceModel.SlotType.valueOf(
-                                                so.get("type").getAsString()),
-                                        new com.example.mynpc.core.PlaceModel.Pos(
-                                                so.get("x").getAsInt(), so.get("y").getAsInt(),
-                                                so.get("z").getAsInt()),
-                                        so.has("label") ? so.get("label").getAsString() : "",
+                                        slotId, type,
+                                        new com.example.mynpc.core.PlaceModel.Pos(sx, sy, sz),
+                                        so.has("label") && so.get("label").isJsonPrimitive()
+                                                ? so.get("label").getAsString() : "",
                                         com.example.mynpc.core.PlaceModel.SlotStatus.OK));
                             }
                         }
-                        String name = o.has("name") ? o.get("name").getAsString() : "我的建築";
-                        String id = com.example.mynpc.core.PlaceModel.sanitizeId(
-                                o.has("id") ? o.get("id").getAsString() : name);
-                        if (id.isBlank()) id = "place_" + (level.getGameTime() % 100000);
-                        // 重掃合併：同 id 場所已存在時，舊 POST/手動槽位保留不被洗掉，
-                        // 同 type+pos 保留舊 slotId（見 PlaceModel.mergeSlots）
-                        var existing = com.example.mynpc.platform.place.PlaceData.get(level).place(id);
+                        String name = o.has("name") && o.get("name").isJsonPrimitive()
+                                ? o.get("name").getAsString() : "我的建築";
+                        // 店面 id 由 Server 決定：重掃帶既有 id 才更新那間；
+                        // 沒帶 id 先找同維度同範圍的既有店（重圈同棟不重複建），
+                        // 都沒有就發 UUID id——中文店名 sanitize 會變空，
+                        // 絕不用店名當 id，同名新店不覆寫舊店
+                        String suppliedId = o.has("id") && o.get("id").isJsonPrimitive()
+                                ? com.example.mynpc.core.PlaceModel.sanitizeId(
+                                        o.get("id").getAsString()) : "";
+                        var data = com.example.mynpc.platform.place.PlaceData.get(level);
+                        var existing = suppliedId.isBlank() ? null : data.place(suppliedId);
+                        if (existing == null && suppliedId.isBlank()) {
+                            String dim = level.dimension().location().toString();
+                            for (var pl : data.places()) {
+                                if (dim.equals(pl.dimension())
+                                        && pl.min().x() == b.min().getX()
+                                        && pl.min().y() == b.min().getY()
+                                        && pl.min().z() == b.min().getZ()
+                                        && pl.max().x() == b.max().getX()
+                                        && pl.max().y() == b.max().getY()
+                                        && pl.max().z() == b.max().getZ()) {
+                                    existing = pl;
+                                    break;
+                                }
+                            }
+                        }
+                        String id = existing != null ? existing.id()
+                                : !suppliedId.isBlank() ? suppliedId
+                                : "place_" + java.util.UUID.randomUUID().toString()
+                                        .replace("-", "").substring(0, 16);
+                        // 重掃合併：同 id 場所已存在時，舊 POST/手動槽位保留不被洗掉
                         if (existing != null)
                             slots = new java.util.ArrayList<>(
                                     com.example.mynpc.core.PlaceModel.mergeSlots(existing.slots(), slots));
@@ -157,7 +211,9 @@ public final class ModNetworking {
                                 new com.example.mynpc.core.PlaceModel.Pos(b.max().getX(), b.max().getY(), b.max().getZ()),
                                 slots);
                         if (place == null) { sendPlaceError(player, "圈太大了（上限 32x16x32）"); return; }
-                        com.example.mynpc.platform.place.PlaceData.get(level).put(place);
+                        data.put(place);
+                        if (existing != null)
+                            com.example.mynpc.platform.place.PlaceService.rebalanceStands(level, place);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("selection",
                                         "{\"mode\":\"applied\",\"minX\":" + place.min().x()
@@ -199,18 +255,55 @@ public final class ModNetworking {
                         var pl = com.example.mynpc.platform.place.PlaceData.get(level)
                                 .place(o.has("placeId") ? o.get("placeId").getAsString() : "");
                         if (pl == null) { sendPlaceError(player, "找不到這個店面"); return; }
+                        if (!level.dimension().location().toString().equals(pl.dimension())) {
+                            sendPlaceError(player, "「" + pl.name() + "」不在這個維度");
+                            return;
+                        }
                         com.example.mynpc.core.PlaceModel.Role srole;
                         try { srole = com.example.mynpc.core.PlaceModel.Role.valueOf(
                                 o.has("role") ? o.get("role").getAsString() : "OWNER"); }
                         catch (Exception e) { srole = com.example.mynpc.core.PlaceModel.Role.OWNER; }
                         String customStand = o.has("customRole")
                                 ? o.get("customRole").getAsString() : "";
+                        String npcUuid = o.has("npcUuid") ? o.get("npcUuid").getAsString() : "";
+                        if (!npcUuid.isBlank()) {
+                            // 目標成員先驗：必須是這間店的人，分工以他實際的為準
+                            CustomNpc target = null;
+                            try {
+                                var ent = level.getEntity(java.util.UUID.fromString(npcUuid.strip()));
+                                if (ent instanceof CustomNpc cn) target = cn;
+                            } catch (Exception ignored) { }
+                            if (target == null) {
+                                sendPlaceError(player, "找不到這位成員（可能不在附近），站位沒開始");
+                                return;
+                            }
+                            if (!pl.id().equals(target.getPlaceId())) {
+                                sendPlaceError(player, target.getNpcName()
+                                        + " 不在「" + pl.name() + "」上班，先派他入店再點站位");
+                                return;
+                            }
+                            try { srole = com.example.mynpc.core.PlaceModel.Role.valueOf(
+                                    target.getPlaceRole()); }
+                            catch (Exception ignored) { }
+                            customStand = target.getCustomRoleName();
+                        } else if (!customStand.isBlank()
+                                && com.example.mynpc.platform.place.PlaceData.get(level)
+                                        .positionsOf(pl.id()).stream()
+                                        .noneMatch(pp -> pp.name().equals(
+                                                com.example.mynpc.core.PlaceModel
+                                                        .sanitizePositionName(
+                                                                o.has("customRole")
+                                                                ? o.get("customRole").getAsString()
+                                                                : "")))) {
+                            sendPlaceError(player, "「" + pl.name() + "」沒有自訂職位「"
+                                    + customStand + "」");
+                            return;
+                        }
                         com.example.mynpc.platform.place.PlaceService
                                 .setStandMode(player.getUUID(), pl.id(), srole, customStand,
-                                        o.has("npcUuid") ? o.get("npcUuid").getAsString() : "");
+                                        npcUuid, level.dimension().location().toString());
                         com.example.mynpc.platform.place.WandService.syncStandTarget(player,
-                                pl.id(), pl.name(),
-                                o.has("npcUuid") ? o.get("npcUuid").getAsString() : "");
+                                pl.id(), pl.name(), npcUuid);
                         if (player.getInventory().items.stream().noneMatch(st -> st.is(
                                 com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get())))
                             player.getInventory().add(new net.minecraft.world.item.ItemStack(
@@ -219,7 +312,7 @@ public final class ModNetworking {
                                 + pl.name() + "」裡的平坦地板，"
                                 + (customStand.isBlank()
                                     ? com.example.mynpc.core.PlaceModel.roleLabel(srole) : customStand)
-                                + " 之後就站在那格"));
+                                + " 之後就站在那格（右鍵取消，90 秒逾時）"));
                     }
                     case "add_position" -> {
                         com.example.mynpc.core.PlaceModel.Duty duty;
@@ -276,6 +369,7 @@ public final class ModNetworking {
                         var gone = com.example.mynpc.platform.place.PlaceService.deletePlace(
                                 level, o.has("placeId") ? o.get("placeId").getAsString() : "");
                         if (gone == null) { sendPlaceError(player, "刪除失敗：找不到這個店面"); return; }
+                        com.example.mynpc.platform.place.WandService.onPlaceDeleted(gone.id());
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("deleted",
                                         "已刪除店面「" + gone.name() + "」（NPC 本人還在，只是離開店）"));
@@ -300,11 +394,11 @@ public final class ModNetworking {
                         try { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.valueOf(
                                 o.has("sleepMode") ? o.get("sleepMode").getAsString() : "NONE"); }
                         catch (Exception e) { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.NONE; }
-                        npc.setCustomRoleName(o.has("customRole")
-                                ? o.get("customRole").getAsString() : "");
+                        // customRole 交 bindExisting 先驗後寫，驗證失敗不改任何狀態
                         String msg = com.example.mynpc.platform.place.PlaceService
                                 .bindExisting(level, npc, place, role, sleepMode,
-                                        o.has("homePlaceId") ? o.get("homePlaceId").getAsString() : "");
+                                        o.has("homePlaceId") ? o.get("homePlaceId").getAsString() : "",
+                                        o.has("customRole") ? o.get("customRole").getAsString() : "");
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("bound", msg));
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
@@ -338,7 +432,7 @@ public final class ModNetworking {
                         player.sendSystemMessage(Component.literal("【裝備分頁】" + text));
                     }
                     case "wand_cycle" -> com.example.mynpc.platform.place.WandService
-                            .cycle(player, o.has("dir") ? o.get("dir").getAsInt() : 1);
+                            .cycle(player, o.has("dir") && o.get("dir").getAsInt() < 0 ? -1 : 1);
                     case "wand_mode" -> com.example.mynpc.platform.place.WandService
                             .setMode(player, o.has("mode") ? o.get("mode").getAsString() : "");
                     case "wand_undo" -> com.example.mynpc.platform.place.WandService.undo(player);
@@ -362,14 +456,28 @@ public final class ModNetworking {
     }
     private static com.example.mynpc.platform.place.PlaceService.Bounds boundsOf(
             com.google.gson.JsonObject o, ServerPlayer player) {
+        String dim = player.serverLevel().dimension().location().toString();
         if (o.has("minX")) {
+            int minX = o.get("minX").getAsInt(), minY = o.get("minY").getAsInt(),
+                    minZ = o.get("minZ").getAsInt(), maxX = o.get("maxX").getAsInt(),
+                    maxY = o.get("maxY").getAsInt(), maxZ = o.get("maxZ").getAsInt();
+            // 正規化角順序＋尺寸/座標上限，超限回 null 由呼叫端明講
             var b = new com.example.mynpc.platform.place.PlaceService.Bounds(
-                    new net.minecraft.core.BlockPos(o.get("minX").getAsInt(), o.get("minY").getAsInt(), o.get("minZ").getAsInt()),
-                    new net.minecraft.core.BlockPos(o.get("maxX").getAsInt(), o.get("maxY").getAsInt(), o.get("maxZ").getAsInt()));
-            com.example.mynpc.platform.place.PlaceService.setPending(player.getUUID(), b);
+                    new net.minecraft.core.BlockPos(Math.min(minX, maxX),
+                            Math.min(minY, maxY), Math.min(minZ, maxZ)),
+                    new net.minecraft.core.BlockPos(Math.max(minX, maxX),
+                            Math.max(minY, maxY), Math.max(minZ, maxZ)));
+            if (com.example.mynpc.platform.place.PlaceService.boundsError(b) != null)
+                return b; // 帶回讓呼叫端送 boundsError 訊息，不存 pending
+            // 圈選中心離玩家太遠不接受（防 client 偽造遠方掃描/認領）
+            double cx = (b.min().getX() + b.max().getX()) / 2.0;
+            double cz = (b.min().getZ() + b.max().getZ()) / 2.0;
+            if (Math.abs(cx - player.getX()) > 128 || Math.abs(cz - player.getZ()) > 128)
+                return null;
+            com.example.mynpc.platform.place.PlaceService.setPending(player.getUUID(), b, dim);
             return b;
         }
-        return com.example.mynpc.platform.place.PlaceService.pending(player.getUUID());
+        return com.example.mynpc.platform.place.PlaceService.pendingIn(player.getUUID(), dim);
     }
     private static String diagnose(ServerPlayer player, com.google.gson.JsonObject o) {
         var level = player.serverLevel();
@@ -503,7 +611,9 @@ public final class ModNetworking {
                         player.sendSystemMessage(Component.literal("認領建築需要 OP 權限。單人模式請開作弊。"));
                         return;
                     }
-                    var b = com.example.mynpc.platform.place.PlaceService.pending(player.getUUID());
+                    var b = com.example.mynpc.platform.place.PlaceService.pendingIn(
+                            player.getUUID(),
+                            player.serverLevel().dimension().location().toString());
                     if (b == null) {
                         player.sendSystemMessage(Component.literal(
                                 "還沒圈建築：先拿魔杖點兩個對角，或蹲下點中心"));

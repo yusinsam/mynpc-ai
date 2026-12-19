@@ -238,8 +238,10 @@ public final class PlaceModel {
             String sid = sanitizeId(s.id()).isEmpty() ? "slot" + clean.size() : sanitizeId(s.id());
             String base = sid; int n = 2;
             while (!usedIds.add(sid)) sid = base + "_" + (n++);
+            // label 上限 28：「手動站位:CUSTOM:」12 字＋自訂職位名最多 16 字，
+            // 舊上限 24 會把 >12 字的職位名截掉導致站位對不到職位
             clean.add(new Slot(sid,
-                    s.type(), s.pos(), cut(s.label(), 24),
+                    s.type(), s.pos(), cut(s.label(), 28),
                     s.status() == null ? SlotStatus.OK : s.status()));
             if (clean.size() >= MAX_SLOTS) break;
         }
@@ -331,10 +333,20 @@ public final class PlaceModel {
             List<Slot> slots = new ArrayList<>();
             if (o.has("slots") && o.get("slots").isJsonArray())
                 for (JsonElement e : o.getAsJsonArray("slots")) {
-                    JsonObject so = e.getAsJsonObject();
-                    slots.add(new Slot(str(so, "id"), SlotType.valueOf(str(so, "type")),
-                            pos(so.getAsJsonObject("pos")), str(so, "label"),
-                            so.has("status") ? SlotStatus.valueOf(str(so, "status")) : SlotStatus.OK));
+                    // 逐 slot 跳過壞資料（型別/狀態/座標壞掉只丟那一格，不整間店消失）
+                    try {
+                        if (!e.isJsonObject()) continue;
+                        JsonObject so = e.getAsJsonObject();
+                        SlotType type = SlotType.valueOf(str(so, "type"));
+                        SlotStatus status = SlotStatus.OK;
+                        if (so.has("status")) {
+                            try { status = SlotStatus.valueOf(str(so, "status")); }
+                            catch (Exception ignored) { status = SlotStatus.OK; }
+                        }
+                        if (!so.has("pos") || !so.get("pos").isJsonObject()) continue;
+                        slots.add(new Slot(str(so, "id"), type,
+                                pos(so.getAsJsonObject("pos")), str(so, "label"), status));
+                    } catch (Exception ignored) { }
                 }
             Place p = create(str(o, "id"), str(o, "name"), str(o, "dimension"),
                     pos(o.getAsJsonObject("min")), pos(o.getAsJsonObject("max")), slots);
