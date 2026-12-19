@@ -17,7 +17,8 @@ import java.util.List;
  * 版面走 core MenuLayout：面板不超出畫面，Scale 2/3/4 全放得下，
  * 更矮視窗用滾輪/拖捲軸/方向鍵捲動，所有按鈕都到得了。 */
 public class MenuScreen extends Screen {
-    private static final int ROWS = 9;
+    private boolean advancedOpen = false;
+    private int rows() { return advancedOpen ? 11 : 6; }
     private final List<Button> rowButtons = new ArrayList<>();
     private int scrollOffset = 0;
     private boolean draggingScrollbar = false;
@@ -26,7 +27,7 @@ public class MenuScreen extends Screen {
         super(Component.literal("MyNPC 選單"));
     }
 
-    private MenuLayout.Layout layout() { return MenuLayout.compute(this.height, ROWS); }
+    private MenuLayout.Layout layout() { return MenuLayout.compute(this.height, rows()); }
     private int panelW() { return Math.min(260, this.width - 16); }
     private int panelX() { return this.width / 2 - panelW() / 2; }
     private int buttonW(MenuLayout.Layout l) {
@@ -41,24 +42,35 @@ public class MenuScreen extends Screen {
         scrollOffset = l.clampOffset(scrollOffset);
         int bw = buttonW(l);
         int x = this.width / 2 - bw / 2 - (l.scrollable() ? 5 : 0);
-        String[] labels = {
+        // alpha1.8：頂部只放我的場所/角色名冊/領魔杖，進階折疊到底部
+        List<String> labelList = new ArrayList<>(List.of(
+                "🏪 我的場所（已儲存，不用重圈）",
+                "📋 我的角色名冊（看全部 NPC）",
+                "✨ 領取城鎮魔杖（圈建築・點站位）",
                 "➕ 創建新 NPC",
-                "👁 上帝視角（看全部 NPC 與關係）",
-                "🕯 復活死亡的 NPC（找牧師）",
-                "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
-                "🏠 認領建築（拿魔杖圈房子）",
-                "🏪 我的店面（已儲存，不用重圈）",
-                "📐 繼續認領剛圈的建築",
-                "❓ 怎麼玩（新手說明）",
-                "關閉（Esc）",
-        };
-        String[] actions = {"create", "god", "revive_list", "squad",
-                "place_wand", "my_places", "open_pending_place", null, null};
-        for (int i = 0; i < ROWS; i++) {
+                advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
+                "關閉（Esc）"));
+        List<String> actionList = new ArrayList<>(List.of(
+                "my_places", "god", "place_wand", "create", "", ""));
+        if (advancedOpen) {
+            labelList.addAll(5, List.of(
+                    "👁 上帝視角（關係與世界法則）",
+                    "🕯 復活死亡的 NPC（找牧師）",
+                    "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
+                    "📐 繼續認領剛圈的建築",
+                    "❓ 怎麼玩（新手說明）"));
+            actionList.addAll(5, List.of("god", "revive_list", "squad", "open_pending_place", ""));
+        }
+        String[] labels = labelList.toArray(String[]::new);
+        String[] actions = actionList.toArray(String[]::new);
+        for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             Button b = Button.builder(Component.literal(labels[i]), btn -> {
-                if (idx == 7) { MinecraftHelp.open(this); return; }
-                if (idx == 8) { onClose(); return; }
+                if (labels[idx].startsWith("▸") || labels[idx].startsWith("▾")) {
+                    advancedOpen = !advancedOpen; scrollOffset = 0; init(); return;
+                }
+                if (labels[idx].startsWith("❓")) { MinecraftHelp.open(this); return; }
+                if (labels[idx].startsWith("關閉")) { onClose(); return; }
                 PacketDistributor.sendToServer(new MenuPayloads.Action(actions[idx], ""));
                 onClose();
             }).bounds(x, l.rowY(i, scrollOffset), bw, l.rowH()).build();
@@ -186,7 +198,7 @@ public class MenuScreen extends Screen {
                     : "↕ 下面還有，滾輪往下滑";
             g.drawCenteredString(font, hint, cx, footerY, 0xFFD75E);
         } else if (!SeenTips.hasSeen("menu-first")) {
-            g.drawCenteredString(font, "第一次玩？先按「一鍵體驗小隊」", cx, footerY, 0xFFD75E);
+            g.drawCenteredString(font, "第一次玩？先領魔杖圈建築，或進階工具一鍵體驗", cx, footerY, 0xFFD75E);
         }
     }
 

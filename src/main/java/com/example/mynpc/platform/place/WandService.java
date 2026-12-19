@@ -127,11 +127,20 @@ public static void leftClickBlock(ServerPlayer p, BlockPos pos, boolean shift) {
 if (!op(p)) return;
 Session s = session(p.getUUID());
 if (PlaceService.inStandMode(p.getUUID())) {
+String placeId = PlaceService.standModePlaceId(p.getUUID());
 String text = PlaceService.wandClick(p, pos, false);
 p.sendSystemMessage(Component.literal("" + text));
-if (text.startsWith("站位設好了"))
+if (text.startsWith("站位設好了")) {
 selectionFx(p, "{\"mode\":\"stand\",\"x\":" + pos.getX()
 + ",\"y\":" + (pos.getY() + 1) + ",\"z\":" + pos.getZ() + "}");
+// alpha1.8：點完自動彈回原場所頁，帶 Server 最新快照回填站位
+JsonObject reopen = new JsonObject();
+reopen.addProperty("placeId", placeId);
+reopen.addProperty("status", text);
+reopen.add("snapshot", com.google.gson.JsonParser.parseString(
+        PlaceService.bindableJson(p.serverLevel())));
+PacketDistributor.sendToPlayer(p, new PlacePayloads.Result("open_place", reopen.toString()));
+}
 sendState(p);
 return;
 }

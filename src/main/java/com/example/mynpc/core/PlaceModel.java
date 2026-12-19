@@ -73,6 +73,20 @@ public final class PlaceModel {
             case NIGHT_WATCH -> SlotType.POST;
         };
     }
+    /** 勤務模式：作息制才有班表/住家；常駐執勤（如夜哨）不找床不睡。 */
+    public enum DutyMode { SCHEDULED, RESIDENT }
+    public static DutyMode dutyModeFor(Role r) {
+        return r == Role.NIGHT_WATCH ? DutyMode.RESIDENT : DutyMode.SCHEDULED;
+    }
+    public static String dutyModeLabel(DutyMode m) {
+        return m == DutyMode.RESIDENT ? "常駐執勤" : "作息制";
+    }
+    /** 站位仲裁優先權：店長3 > 店員2 > 工匠1 > 夜哨0（數字大先選格）。 */
+    public static int priority(Role r) {
+        return switch (r == null ? Role.CLERK : r) {
+            case OWNER -> 3; case CLERK -> 2; case WORKER -> 1; case NIGHT_WATCH -> 0;
+        };
+    }
     /** 睡覺地點（與工作場所解耦）：回自己家／住店裡／不指定。
      * 預設不睡商店，除非玩家明確選住店裡。 */
     public enum SleepMode { HOME, WORK, NONE }
@@ -89,16 +103,26 @@ public final class PlaceModel {
     }
     /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員、睡覺不指定）。 */
     public record Binding(String placeId, String archetypeId, Role role, String slotId,
-                          String homePlaceId, SleepMode sleepMode) {
+                          String homePlaceId, SleepMode sleepMode, String jobTitle,
+                          int priority, DutyMode dutyMode) {
         public Binding(String placeId, String archetypeId, Role role, String slotId) {
             this(placeId, archetypeId, role, slotId, "", SleepMode.NONE);
         }
+        public Binding(String placeId, String archetypeId, Role role, String slotId,
+                       String homePlaceId, SleepMode sleepMode) {
+            this(placeId, archetypeId, role, slotId, homePlaceId, sleepMode, "",
+                    PlaceModel.priority(role), dutyModeFor(role));
+        }
         public String encode() {
+            Role r = role == null ? Role.CLERK : role;
             return placeId + "|" + (archetypeId == null ? "" : archetypeId)
-                    + "|" + (role == null ? Role.CLERK : role).name()
+                    + "|" + r.name()
                     + "|" + (slotId == null ? "" : slotId)
                     + "|" + (homePlaceId == null ? "" : homePlaceId)
-                    + "|" + (sleepMode == null ? SleepMode.NONE : sleepMode).name();
+                    + "|" + (sleepMode == null ? SleepMode.NONE : sleepMode).name()
+                    + "|" + sanitizePositionName(jobTitle)
+                    + "|" + Math.max(0, Math.min(3, priority))
+                    + "|" + (dutyMode == null ? dutyModeFor(r) : dutyMode).name();
         }
         public static Binding decode(String v) {
             if (v == null || v.isBlank()) return null;
@@ -107,8 +131,14 @@ public final class PlaceModel {
             if (t.length > 2) try { r = Role.valueOf(t[2]); } catch (Exception ignored) {}
             SleepMode sm = SleepMode.NONE;
             if (t.length > 5) try { sm = SleepMode.valueOf(t[5]); } catch (Exception ignored) {}
+            int prio = PlaceModel.priority(r);
+            if (t.length > 7) try { prio = Math.max(0, Math.min(3, Integer.parseInt(t[7]))); }
+            catch (Exception ignored) {}
+            DutyMode dm = dutyModeFor(r);
+            if (t.length > 8) try { dm = DutyMode.valueOf(t[8]); } catch (Exception ignored) {}
             return new Binding(t[0], t.length > 1 ? t[1] : "", r, t.length > 3 ? t[3] : "",
-                    t.length > 4 ? t[4] : "", sm);
+                    t.length > 4 ? t[4] : "", sm, t.length > 6 ? sanitizePositionName(t[6]) : "",
+                    prio, dm);
         }
     }
     /** 家具旁站位候選（純邏輯）：先四鄰、再斜角、再外圈，永遠不含家具本身那格，

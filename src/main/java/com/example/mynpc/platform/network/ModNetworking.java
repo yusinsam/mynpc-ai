@@ -206,12 +206,13 @@ public final class ModNetworking {
                         String customStand = o.has("customRole")
                                 ? o.get("customRole").getAsString() : "";
                         com.example.mynpc.platform.place.PlaceService
-                                .setStandMode(player.getUUID(), pl.id(), srole, customStand);
+                                .setStandMode(player.getUUID(), pl.id(), srole, customStand,
+                                        o.has("npcUuid") ? o.get("npcUuid").getAsString() : "");
                         if (player.getInventory().items.stream().noneMatch(st -> st.is(
                                 com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get())))
                             player.getInventory().add(new net.minecraft.world.item.ItemStack(
                                     com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get()));
-                        player.sendSystemMessage(Component.literal("【站位指定】拿魔杖點「"
+                        player.sendSystemMessage(Component.literal("【站位指定】選單先暫隱，拿魔杖左鍵點「"
                                 + pl.name() + "」裡的平坦地板，"
                                 + (customStand.isBlank()
                                     ? com.example.mynpc.core.PlaceModel.roleLabel(srole) : customStand)
@@ -690,8 +691,12 @@ public final class ModNetworking {
                 npc.setBehavior(CustomNpc.Behavior.FOLLOW, player.getUUID());
             }
             com.example.mynpc.platform.relation.RelationService.syncRegistry(player.serverLevel(), npc);
+            var sc = npc.getSchedule();
             player.sendSystemMessage(Component.literal("已更新 NPC「" + npc.getNpcName() + "」（"
-                    + npc.getData().profession + "）"));
+                    + npc.getData().profession + "）作息已存：工作 "
+                    + (Math.floorMod(sc.workStart() / 1000 + 6, 24)) + "–"
+                    + (Math.floorMod(sc.workEnd() / 1000 + 6, 24)) + " 點、睡 "
+                    + (Math.floorMod(sc.sleepStart() / 1000 + 6, 24)) + " 點起（Server 快照）"));
         });
     }
 

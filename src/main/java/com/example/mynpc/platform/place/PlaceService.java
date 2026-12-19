@@ -36,8 +36,18 @@ public final class PlaceService {
         setStandMode(player, placeId, role, "");
     }
     public static void setStandMode(UUID player, String placeId, PlaceModel.Role role, String customName) {
+        setStandMode(player, placeId, role, customName, "");
+    }
+    /** alpha1.8 單次指派：記住場所＋成員，點完由 Server 快照自動回原場所頁。 */
+    public static void setStandMode(UUID player, String placeId, PlaceModel.Role role,
+                                    String customName, String npcUuid) {
         STAND_MODE.put(player, new String[]{placeId, role.name(),
-                customName == null ? "" : customName.strip()});
+                customName == null ? "" : customName.strip(),
+                npcUuid == null ? "" : npcUuid.strip()});
+    }
+    public static String standModePlaceId(UUID player) {
+        String[] v = STAND_MODE.get(player);
+        return v == null ? "" : v[0];
     }
     public static boolean inStandMode(UUID player) { return STAND_MODE.containsKey(player); }
 
@@ -586,7 +596,8 @@ public final class PlaceService {
         }
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
-                new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId, homeId, sm));
+                new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId, homeId, sm,
+                        npc.getCustomRoleName(), PlaceModel.priority(r), PlaceModel.dutyModeFor(r)));
         rebalanceStands(level, fresh);
         LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={} sleep={} home={}",
                 npc.getNpcName(), fresh.id(), r, slotId, sm, homeId);
@@ -819,23 +830,57 @@ public final class PlaceService {
                 poss.add(po);
             }
             o.add("positions", poss);
+            JsonArray members = new JsonArray();
+            for (CustomNpc n : allNpcs(level))
+                if (pl.id().equals(n.getPlaceId())) members.add(memberJson(level, n));
+            o.add("members", members);
             places.add(o);
         }
         root.add("places", places);
         JsonArray npcs = new JsonArray();
         for (CustomNpc n : allNpcs(level)) {
-            JsonObject o = new JsonObject();
-            o.addProperty("uuid", n.getUUID().toString());
-            o.addProperty("name", n.getNpcName());
-            o.addProperty("placeId", n.getPlaceId());
-            o.addProperty("role", n.getPlaceRole());
-            o.addProperty("sleepMode", n.getSleepMode());
-            o.addProperty("homePlaceId", n.getHomePlaceId());
-            npcs.add(o);
+            npcs.add(memberJson(level, n));
             if (npcs.size() >= 64) break;
         }
         root.add("npcs", npcs);
         return root.toString();
+    }
+
+    /** 場所頁一人一列的 Server 快照：Client 只顯示，變更後一律重拿這份重繪。 */
+    private static JsonObject memberJson(ServerLevel level, CustomNpc n) {
+        JsonObject o = new JsonObject();
+        PlaceModel.Role role;
+        try { role = PlaceModel.Role.valueOf(n.getPlaceRole()); }
+        catch (Exception e) { role = PlaceModel.Role.CLERK; }
+        PlaceModel.DutyMode dutyMode = PlaceModel.dutyModeFor(role);
+        o.addProperty("uuid", n.getUUID().toString());
+        o.addProperty("name", n.getNpcName());
+        o.addProperty("placeId", n.getPlaceId());
+        o.addProperty("role", n.getPlaceRole());
+        o.addProperty("customRole", n.getCustomRoleName());
+        o.addProperty("jobTitle", PlaceModel.roleShort(n.getPlaceRole(), n.getCustomRoleName()));
+        o.addProperty("priority", PlaceModel.priority(role));
+        o.addProperty("dutyMode", dutyMode.name());
+        o.addProperty("dutyLabel", PlaceModel.dutyModeLabel(dutyMode));
+        BlockPos stand = primaryStand(n);
+        o.addProperty("stand", stand == null ? "未指定" : stand.toShortString());
+        var sc = n.getSchedule();
+        o.addProperty("schedule", dutyMode == PlaceModel.DutyMode.RESIDENT
+                ? "晚上站崗・白天休息"
+                : "工作 " + tickHour(sc.workStart()) + "–" + tickHour(sc.workEnd())
+                        + "・睡 " + tickHour(sc.sleepStart()) + " 起");
+        o.addProperty("sleepMode", n.getSleepMode());
+        o.addProperty("homePlaceId", n.getHomePlaceId());
+        PlaceModel.Place home = n.getHomePlaceId().isBlank() ? null
+                : PlaceData.get(level).place(n.getHomePlaceId());
+        o.addProperty("homeLabel", dutyMode == PlaceModel.DutyMode.RESIDENT ? "常駐，不用住家"
+                : "WORK".equals(n.getSleepMode()) ? "住店裡"
+                : home != null ? "住家：" + home.name() : "住家：無");
+        return o;
+    }
+    private static String tickHour(int tick) {
+        int hour = Math.floorMod(tick / 1000 + 6, 24);
+        return String.format("%02d:00", hour);
     }
 
     public static String candidatesJson(ScanResult result) {

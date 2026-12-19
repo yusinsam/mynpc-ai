@@ -200,6 +200,21 @@ class Slice1CoreTest {
         assertTrue(PlaceModel.sleepLabel(PlaceModel.SleepMode.NONE).contains("無"));
     }
 
+    @Test void alpha18BindingJobPriorityDutyMode() {
+        var b = new PlaceModel.Binding("shop","",PlaceModel.Role.OWNER,"c1","",
+                PlaceModel.SleepMode.NONE,"店長",3,PlaceModel.DutyMode.SCHEDULED);
+        assertEquals(b, PlaceModel.Binding.decode(b.encode()));
+        assertTrue(PlaceModel.priority(PlaceModel.Role.OWNER)
+                > PlaceModel.priority(PlaceModel.Role.CLERK));
+        assertTrue(PlaceModel.priority(PlaceModel.Role.CLERK)
+                > PlaceModel.priority(PlaceModel.Role.NIGHT_WATCH));
+        assertEquals(PlaceModel.DutyMode.RESIDENT,
+                PlaceModel.dutyModeFor(PlaceModel.Role.NIGHT_WATCH));
+        var legacy = PlaceModel.Binding.decode("shop|arch|NIGHT_WATCH|post");
+        assertEquals(PlaceModel.DutyMode.RESIDENT, legacy.dutyMode());
+        assertEquals("", legacy.homePlaceId()); // 住家可為無
+    }
+
     @Test void customPositionDutyAndEncode() {
         var pos = new PlaceModel.Position("廚師", PlaceModel.Duty.WORK);
         assertEquals(pos, PlaceModel.Position.decode(pos.encode()));

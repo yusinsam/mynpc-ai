@@ -71,6 +71,8 @@ public final class ClientPayloadHandlers {
             mc.setScreen(new WandModeScreen(payload.json()));
         } else if ("diagnosis".equals(payload.kind())) {
             ClientDiagnosis.apply(payload.json());
+        } else if ("open_place".equals(payload.kind())) {
+            mc.setScreen(PlaceScreen.openPlace(payload.json()));
         } else if ("my_places".equals(payload.kind())) {
             if (mc.screen instanceof PlaceScreen screen) screen.applyResult(payload);
             else mc.setScreen(new PlaceScreen(payload.json()));
