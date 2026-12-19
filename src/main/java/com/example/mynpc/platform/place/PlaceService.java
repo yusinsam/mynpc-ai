@@ -566,7 +566,7 @@ public final class PlaceService {
             sm = PlaceModel.SleepMode.NONE;
             homeId = "";
             npc.setSleepAssignment("NONE", "", null);
-            sleepNote = "，住家：無，晚上就近休息";
+            sleepNote = "，住家：無，晚上就近找床睡";
         } else switch (sm) {
             case WORK -> {
                 var bed = pickBed(level, fresh, npc);
@@ -589,12 +589,12 @@ public final class PlaceService {
                 } else {
                     sm = PlaceModel.SleepMode.NONE;
                     npc.setSleepAssignment("NONE", homeId, null);
-                    sleepNote = "，還沒綁住家，先不睡商店";
+                    sleepNote = "，還沒綁住家，晚上就近找床睡";
                 }
             }
             default -> {
                 npc.setSleepAssignment("NONE", homeId, null);
-                sleepNote = "，睡覺不指定、不睡商店";
+                sleepNote = "，睡覺不指定，晚上就近找床睡";
             }
         }
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);

@@ -88,7 +88,7 @@ public final class PlaceModel {
         };
     }
     /** 睡覺地點（與工作場所解耦）：回自己家／住店裡／不指定。
-     * 預設不睡商店，除非玩家明確選住店裡。 */
+     * 預設不強迫睡商店；住家無時晚上就近找床睡。 */
     public enum SleepMode { HOME, WORK, NONE }
     /** 住家下拉「無」的哨兵值：明確不指定住家（與空字串=沿用既有住家區分）。 */
     public static final String NO_HOME = "__none__";
@@ -143,7 +143,7 @@ public final class PlaceModel {
         return switch (m == null ? SleepMode.NONE : m) {
             case HOME -> "回自己家睡（晚上回家、早上來上班）";
             case WORK -> "住店裡（睡商店的床）";
-            case NONE -> "無（不指定住家，晚上就近休息）";
+            case NONE -> "無（不指定住家，晚上就近找床睡）";
         };
     }
     /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員、睡覺不指定）。 */

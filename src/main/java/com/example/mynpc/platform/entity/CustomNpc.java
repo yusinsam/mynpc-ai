@@ -453,14 +453,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public String getSleepMode() { return sleepMode; }
     public String getHomePlaceId() { return homePlaceId; }
     public BlockPos getSleepPos() { return sleepPos; }
-    /** 設定睡覺地點。HOME=回自己家（pos=住家床/中心），WORK=明確住店裡，NONE=不指定不睡商店。 */
+    /** 設定睡覺地點。HOME=回自己家（pos=住家床/中心），WORK=明確住店裡，NONE=不指定住家、晚上就近找床睡。 */
     public void setSleepAssignment(String mode, String homePlace, BlockPos pos) {
         sleepMode = mode == null ? "NONE" : mode;
         if (homePlace != null) homePlaceId = homePlace;
         sleepPos = pos == null ? null : pos.immutable();
         if ("HOME".equals(sleepMode) && sleepPos != null) homePos = sleepPos;
     }
-    /** 晚上實際回去的錨點：回自己家/住店裡用 sleepPos；不指定且有工作場所=不回商店；
+    /** 晚上實際回去的錨點：回自己家/住店裡用 sleepPos；不指定=不強迫回商店、就近找床；
      * 沒綁場所的舊 NPC 沿用 homePos。 */
     public BlockPos sleepAnchor() {
         if ("HOME".equals(sleepMode) || "WORK".equals(sleepMode)) return sleepPos;
@@ -3360,7 +3360,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     anchor.getZ() + 0.5D, 1.0D);
             return;
         }
-        BlockPos bed = findBed(level);
+        BlockPos bed = findSleepBed(level);
         if (bed != null) {
             String key = bedKey(level, bed);
             CLAIMED_BEDS.put(key, getUUID());
@@ -3383,28 +3383,40 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
 
-    private BlockPos findBed(ServerLevel level) {
-        // 有工作場所但睡覺不指定：不睡商店的床，原地休息
-        if ("NONE".equals(sleepMode) && !placeId.isBlank()) return null;
+    /**
+     * alpha1.13 睡床優先序（真機：綁店 NPC 晚上不睡附近的床）：
+     * 1) 明確指定的床（HOME 住家床／WORK 商店床 sleepPos）可用就先睡那張；
+     * 2) 否則找錨點（住家/商店）或自己附近 6 格最近的空床——
+     *    住家「無」(NONE) 綁店也不擋，附近有床就睡，不再被店設定卡住；
+     *    不指定只是不強迫回商店睡，不是禁止睡床。
+     */
+    public BlockPos findSleepBed(ServerLevel level) {
+        if (sleepPos != null && ("HOME".equals(sleepMode) || "WORK".equals(sleepMode))
+                && isUsableBed(level, sleepPos)) return sleepPos;
         BlockPos center = sleepAnchor() != null ? sleepAnchor() : this.blockPosition();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
         for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, 2, 6))) {
-            BlockState state = level.getBlockState(pos);
-            if (!state.is(BlockTags.BEDS)) continue;
-            if (state.getValue(BedBlock.PART) != BedPart.HEAD) continue; // 只躺床頭，對齊朝向
-            if (state.getValue(BedBlock.OCCUPIED)) continue;
-            UUID owner = CLAIMED_BEDS.get(bedKey(level, pos));
-            if (owner != null && !owner.equals(getUUID())) {
-                // 認領者已不在睡（醒來/卸載/死亡）就回收，不死鎖
-                Entity e = level.getEntity(owner);
-                if (e instanceof CustomNpc npc && npc.isSleeping()) continue;
-                CLAIMED_BEDS.remove(bedKey(level, pos), owner);
-            }
+            if (!isUsableBed(level, pos)) continue;
             double d = this.distanceToSqr(Vec3.atCenterOf(pos));
             if (d < bestDist) { bestDist = d; best = pos.immutable(); }
         }
         return best;
+    }
+
+    private boolean isUsableBed(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!state.is(BlockTags.BEDS)) return false;
+        if (state.getValue(BedBlock.PART) != BedPart.HEAD) return false; // 只躺床頭，對齊朝向
+        if (state.getValue(BedBlock.OCCUPIED)) return false;
+        UUID owner = CLAIMED_BEDS.get(bedKey(level, pos));
+        if (owner != null && !owner.equals(getUUID())) {
+            // 認領者已不在睡（醒來/卸載/死亡）就回收，不死鎖
+            Entity e = level.getEntity(owner);
+            if (e instanceof CustomNpc npc && npc.isSleeping()) return false;
+            CLAIMED_BEDS.remove(bedKey(level, pos), owner);
+        }
+        return true;
     }
 
     private void strollNear(BlockPos center, int radius) {

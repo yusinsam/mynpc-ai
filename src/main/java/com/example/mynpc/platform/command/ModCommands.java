@@ -565,6 +565,22 @@ public final class ModCommands {
                     boolean noHomeOk = hadHome && "NONE".equals(worker.getSleepMode())
                             && worker.getHomePlaceId().isBlank()
                             && worker.getSleepPos() == null && worker.sleepAnchor() == null;
+                    // alpha1.13：綁店+住家無，晚上就近找床睡（不被店設定卡住）
+                    var nearBed = worker.blockPosition().offset(2, 0, 0);
+                    level.setBlock(nearBed, net.minecraft.world.level.block.Blocks.BLUE_BED
+                            .defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.HEAD)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    level.setBlock(nearBed.south(), net.minecraft.world.level.block.Blocks.BLUE_BED
+                            .defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.FOOT)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    boolean nearbyBedOk = worker.isPlaceBound()
+                            && nearBed.equals(worker.findSleepBed(level));
                     com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_stair_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
@@ -595,7 +611,7 @@ public final class ModCommands {
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " multiStandOk=" + multiStandOk + " trioStands=" + trio
-                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " positionOk=" + positionOk
+                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " nearbyBedOk=" + nearbyBedOk + " positionOk=" + positionOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
