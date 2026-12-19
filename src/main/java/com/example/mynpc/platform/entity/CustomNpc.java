@@ -410,6 +410,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     // ---- 1.16 商店/攤位指定 API ----
     public BlockPos getStallPos() { return stallPos; }
     public String getStallName() { return stallName; }
+    public float getStallYaw() { return stallYaw; }
     public void setStall(BlockPos pos, String name, float yaw) {
         stallPos = pos == null ? null : pos.immutable();
         stallName = name == null ? "" : name.strip();
@@ -476,7 +477,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 工作時間回攤位：走回站位、站好面向櫃台外（有玩家靠近就看玩家）。 */
     private boolean stallBehavior(ServerLevel level) {
         if (stallPos == null) return false;
-        if (this.distanceToSqr(Vec3.atCenterOf(stallPos)) > 2.25D) {
+        // alpha1.6：水平距離算到站（舊 2.25 含 Y 差，偏一格就停）；站那格中心 0.6 內才算到
+        double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
+        if (sdx * sdx + sdz * sdz > 0.36D || Math.abs(this.getY() - stallPos.getY()) > 0.6D) {
             this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 1.0D);
         } else {
             this.getNavigation().stop();
@@ -3026,7 +3029,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (currentPhase() == Depth.Phase.WORK && stallPos == null) {
                 BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
                 if (spot != null) {
-                    if (this.distanceToSqr(Vec3.atCenterOf(spot)) > 2.25D) {
+                    double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
+                    if (pdx * pdx + pdz * pdz > 0.36D || Math.abs(this.getY() - spot.getY()) > 0.6D) {
                         this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
                                 spot.getZ() + 0.5D, 1.0D);
                     } else {

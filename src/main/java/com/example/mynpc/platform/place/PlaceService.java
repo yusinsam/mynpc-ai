@@ -264,7 +264,7 @@ public final class PlaceService {
         if (counter.isPresent()) {
             BlockPos stallStand = standPos(level, fresh, counter.get(), occupied);
             occupied.add(stallStand);
-            npc.setStall(stallStand, fresh.name(), Float.NaN);
+            npc.setStall(stallStand, fresh.name(), standYaw(fresh, counter.get(), stallStand));
             boundSlot = counter.get().id();
         } else if (arch.cards().contains(RoleArchetype.Card.COUNTER))
             LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name());
@@ -357,7 +357,7 @@ public final class PlaceService {
                     : standPos(level, updated, slots.get(0), occupied);
             occupied.add(stand);
             switch (role) {
-                case OWNER, CLERK -> n.setStall(stand, place.name(), Float.NaN);
+                case OWNER, CLERK -> n.setStall(stand, place.name(), standYaw(place, slots.get(0), stand));
                 case WORKER -> n.setWorkSpot(stand);
                 case NIGHT_WATCH -> n.setPost(stand);
             }
@@ -376,6 +376,29 @@ public final class PlaceService {
                 .or(() -> place.firstSlot(PlaceModel.SlotType.POST))
                 .or(() -> place.firstSlot(PlaceModel.SlotType.COUNTER));
     }
+    /** 站位朝向：面對櫃台/家具（顧客在櫃台另一側，等於面對顧客）；
+     * 手動站位面對場所內最近的櫃台，沒有櫃台回 NaN（不強制朝向）。 */
+    public static float standYaw(PlaceModel.Place place, PlaceModel.Slot slot, BlockPos stand) {
+        PlaceModel.Pos target = null;
+        if (slot != null && slot.label() != null && slot.label().startsWith("手動站位:")) {
+            if (place != null) {
+                double best = Double.MAX_VALUE;
+                for (PlaceModel.Slot sl : place.slots()) {
+                    if (sl.type() != PlaceModel.SlotType.COUNTER) continue;
+                    double d = Math.pow(sl.pos().x() - stand.getX(), 2)
+                            + Math.pow(sl.pos().z() - stand.getZ(), 2);
+                    if (d < best) { best = d; target = sl.pos(); }
+                }
+            }
+        } else if (slot != null) {
+            target = slot.pos();
+        }
+        if (target == null) return Float.NaN;
+        double dx = target.x() + 0.5D - (stand.getX() + 0.5D);
+        double dz = target.z() + 0.5D - (stand.getZ() + 0.5D);
+        if (dx == 0 && dz == 0) return Float.NaN;
+        return (float) Math.toDegrees(Math.atan2(-dx, dz));
+    }
     public static BlockPos standPos(ServerLevel level, PlaceModel.Slot s, Set<BlockPos> occupied) {
         return standPos(level, null, s, occupied);
     }
@@ -391,9 +414,23 @@ public final class PlaceService {
             BlockPos exact = new BlockPos(s.pos().x(), s.pos().y(), s.pos().z());
             if (!occ.contains(exact) && isFlatStand(level, exact)) return exact;
         }
+        // alpha1.6 櫃台站位：相鄰格優先，且櫃台另一側（顧客側）暢通的那邊優先，
+        // 店主站櫃台後面對顧客，不隨便偏一格。手動站位上面已精確回傳。
+        java.util.List<PlaceModel.Pos> cands = new java.util.ArrayList<>(
+                PlaceModel.standCandidates(s.pos(), manual));
+        if (s.type() == PlaceModel.SlotType.COUNTER && !manual) {
+            cands.sort(java.util.Comparator.comparingInt(c -> {
+                int dist = Math.abs(c.x() - s.pos().x()) + Math.abs(c.z() - s.pos().z());
+                int ring = dist == 1 ? 0 : dist == 2 && (c.x() == s.pos().x() || c.z() == s.pos().z()) ? 2 : 1;
+                // 顧客側 = 櫃台往站位反方向一格，暢通（可站地板）加分
+                BlockPos customer = new BlockPos(2 * s.pos().x() - c.x(), c.y(), 2 * s.pos().z() - c.z());
+                int open = dist == 1 && isFlatStand(level, customer) ? 0 : 1;
+                return ring * 2 + open;
+            }));
+        }
         // 第一輪同高+不貼已佔格，第二輪同高，第三輪上下一格
         for (int pass = 0; pass < 3; pass++) {
-            for (PlaceModel.Pos c : PlaceModel.standCandidates(s.pos(), manual)) {
+            for (PlaceModel.Pos c : cands) {
                 int[] dys = pass < 2 ? new int[]{0} : new int[]{-1, 1};
                 for (int dy : dys) {
                     BlockPos feet = new BlockPos(c.x(), c.y() + dy, c.z());
@@ -484,7 +521,7 @@ public final class PlaceService {
             BlockPos stand = standPos(level, fresh, slot.get(), occupied);
             slotId = slot.get().id();
             switch (r) {
-                case OWNER, CLERK -> npc.setStall(stand, fresh.name(), Float.NaN);
+                case OWNER, CLERK -> npc.setStall(stand, fresh.name(), standYaw(fresh, slot.get(), stand));
                 case WORKER -> npc.setWorkSpot(stand);
                 case NIGHT_WATCH -> npc.setPost(stand);
             }
@@ -569,7 +606,7 @@ public final class PlaceService {
         // 已綁 NPC 的攤名同步新名
         for (CustomNpc n : allNpcs(level))
             if (placeId.equals(n.getPlaceId()) && n.getStallPos() != null)
-                n.setStall(n.getStallPos(), renamed.name(), Float.NaN);
+                n.setStall(n.getStallPos(), renamed.name(), n.getStallYaw());
         LOGGER.info("[MyNPC] place renamed id={} name={}", placeId, renamed.name());
         return renamed;
     }

@@ -409,6 +409,49 @@ public final class ModCommands {
                             && schedReload.getSchedule().equals(worker.getSchedule())
                             && badOpts.schedule() != null && !badOpts.notices().isEmpty();
                     if (schedReload != null) schedReload.discard();
+                    // alpha1.6 階梯櫃台站位：相鄰格+面對櫃台(顧客側暢通優先)；手動站位精確那格
+                    var stb = base.offset(24, 0, -16);
+                    for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) {
+                        level.setBlock(stb.offset(dx, -1, dz),
+                                net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                        level.setBlock(stb.offset(dx, 0, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                        level.setBlock(stb.offset(dx, 1, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    }
+                    level.setBlock(stb, net.minecraft.world.level.block.Blocks.OAK_STAIRS.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.StairBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    var stairPlace = com.example.mynpc.core.PlaceModel.create(
+                            "slice1_stair_shop", "階梯櫃台店", level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(stb.getX() - 3, stb.getY() - 1, stb.getZ() - 3),
+                            new com.example.mynpc.core.PlaceModel.Pos(stb.getX() + 3, stb.getY() + 2, stb.getZ() + 3),
+                            java.util.List.of(new com.example.mynpc.core.PlaceModel.Slot("stair_counter",
+                                    com.example.mynpc.core.PlaceModel.SlotType.COUNTER,
+                                    new com.example.mynpc.core.PlaceModel.Pos(stb.getX(), stb.getY(), stb.getZ()),
+                                    "階梯櫃台", com.example.mynpc.core.PlaceModel.SlotStatus.OK)));
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(stairPlace);
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            stairPlace, com.example.mynpc.core.PlaceModel.Role.OWNER);
+                    var autoStand = worker.getStallPos();
+                    float autoYaw = worker.getStallYaw();
+                    float expectYaw = (float) Math.toDegrees(Math.atan2(
+                            -((double) stb.getX() - autoStand.getX()),
+                            (double) stb.getZ() - autoStand.getZ()));
+                    boolean stairStandOk = autoStand != null
+                            && Math.abs(autoStand.getX() - stb.getX())
+                               + Math.abs(autoStand.getZ() - stb.getZ()) == 1
+                            && autoStand.getY() == stb.getY()
+                            && Math.abs(net.minecraft.util.Mth.wrapDegrees(
+                                    autoYaw - expectYaw)) < 0.01F;
+                    var manualCell = stb.offset(-2, 0, 2);
+                    String manualStairErr = com.example.mynpc.platform.place.PlaceService.setManualStand(
+                            level, com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_stair_shop"),
+                            com.example.mynpc.core.PlaceModel.Role.OWNER, manualCell);
+                    boolean manualExactOk = manualStairErr == null
+                            && manualCell.equals(worker.getStallPos());
+                    com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_stair_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -435,7 +478,8 @@ public final class ModCommands {
                             + " manualStandOk=" + manualStandOk + " manualErr=" + manualErr
                             + " workerStall=" + worker.getStallPos()
                             + " wandRouteOk=" + wandRouteOk + " equipOk=" + equipOk
-                            + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk
+                            + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
+                            + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
