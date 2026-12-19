@@ -153,7 +153,7 @@ selectionFx(p, "{\"mode\":\"corner\",\"x\":" + pos.getX()
 case "radius" -> { msg(p, PlaceService.wandRadius(p, pos)); appliedFx(p);}
 case "set_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回點位模式左鍵地面設站位"); return;}
+if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回設站位模式左鍵地面設站位"); return;}
 BlockPos feet = pos.above();
 if (!PlaceService.isFlatStand(p.serverLevel(), feet)
 && PlaceService.isFlatStand(p.serverLevel(), pos)) feet = pos;
@@ -178,7 +178,7 @@ msg(p, npc.getNpcName() + " 站位設在 " + feet.toShortString() + "（R移除�
 }
 case "route_add" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回路線模式左鍵地面加節點"); return;}
+if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式左鍵地面加巡邏點"); return;}
 List<BlockPos> before = npc.getRoutePoints();
 String err = npc.addRoutePoint(pos.above());
 if (!err.isEmpty()) { msg(p, err); return;}
@@ -194,7 +194,7 @@ s.activePlaceId = pl.id();
 s.activePlaceName = pl.name();
 msg(p, "綁定店面：「" + pl.name() + "」，左鍵 NPC 派他入店");
 }
-default -> msg(p, "診斷模式 L選NPC R開編輯，不改方塊");
+default -> msg(p, "看狀態模式左鍵選人、右鍵開編輯，不改方塊");
 }
 }
 
@@ -210,7 +210,7 @@ switch (s.mode.actionFor(WandMode.Target.BLOCK, false, shift)) {
 case "corner2" -> { msg(p, PlaceService.wandCorner2(p, pos)); appliedFx(p);}
 case "clear_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC"); return;}
+if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC"); return;}
 BlockPos oldStall = npc.getStallPos(), oldWork = npc.getWorkSpotPos(),
 oldPost = npc.getPostPos();
 String oldName = npc.getStallName();
@@ -223,7 +223,7 @@ msg(p, npc.getNpcName() + " 站位移除了（Shift+L空氣復原）");
 }
 case "route_remove" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回路線模式右鍵點節點移除"); return;}
+if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式右鍵點巡邏點移除"); return;}
 List<BlockPos> before = npc.getRoutePoints();
 String err = npc.removeRoutePointAt(pos);
 if (!err.isEmpty()) { msg(p, err.replace("左鍵", "右鍵")); return;}
@@ -235,7 +235,7 @@ case "clear_place" -> {
 s.activePlaceId = ""; s.activePlaceName = "";
 msg(p, "綁定店面清除了，左鍵店面重新選");
 }
-default -> msg(p, "診斷模式 R開編輯（點 NPC），不改方塊");
+default -> msg(p, "看狀態模式右鍵點人開編輯，不改方塊");
 }
 }
 private static void restoreRoute(CustomNpc npc, List<BlockPos> points) {
@@ -250,7 +250,7 @@ Session s = session(p.getUUID());
 String action = s.mode.actionFor(WandMode.Target.NPC, true, false);
 if ("select".equals(action)) { select(p, npc); return; }
 if (!"bind".equals(action)) {
-msg(p, s.mode.label + "模式點 NPC 不選取（選人請切診斷模式）");
+msg(p, s.mode.label + "模式點 NPC 不選取（選人請切看狀態模式）");
 return;
 }
 if (s.activePlaceId.isBlank()) {
@@ -297,7 +297,7 @@ PlaceModel.Role.CLERK);
 });
 msg(p, text);
 }
-default -> msg(p, s.mode.label + "模式點 NPC 不選取（選人請切診斷模式）");
+default -> msg(p, s.mode.label + "模式點 NPC 不選取（選人請切看狀態模式）");
 }
 }
 }

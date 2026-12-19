@@ -23,8 +23,8 @@ public class PlaceWandItem extends Item {
     @Override public boolean isFoil(ItemStack stack) { return true; }
     @Override public void appendHoverText(ItemStack stack, TooltipContext ctx,
             java.util.List<Component> lines, net.minecraft.world.item.TooltipFlag flag) {
-        lines.add(Component.literal("Ctrl＋滾輪切模式（診斷/建築/點位/路線/綁定）"));
-        lines.add(Component.literal("左鍵L設定、右鍵R移除（站位與alpha1.3相反）"));
+        lines.add(Component.literal("Ctrl＋滾輪切模式（看狀態/圈房子/設站位/巡邏路線/派人上班）"));
+        lines.add(Component.literal("左鍵設定、右鍵移除（站位與alpha1.3相反）"));
         lines.add(Component.literal("Shift+右鍵空氣快選面板、Shift+左鍵空氣復原"));
     }
     @Override public InteractionResult useOn(UseOnContext ctx) {

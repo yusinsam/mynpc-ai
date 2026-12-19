@@ -6,11 +6,11 @@ package com.example.mynpc.core;
 * 注意：與 alpha1.3「右鍵點地面設站位」相反，站位改左鍵設定、右鍵移除。
 * 純邏輯：模式循環＋點擊分流，Server 與 Client 共用同一份判定。 */
 public enum WandMode {
-INSPECT("診斷", "L選NPC R開編輯"),
-PLACE("建築", "L角1 R角2（Shift+L半徑8）"),
-SPOT("點位", "L設站位 R移除站位"),
-ROUTE("路線", "L加節點 R移除節點"),
-BIND("綁定", "L綁定 R解綁");
+INSPECT("看狀態", "左鍵選人、右鍵開編輯"),
+PLACE("圈房子", "左鍵點第一角、右鍵點對角（Shift+左鍵半徑8）"),
+SPOT("設站位", "左鍵點地面設站位、右鍵移除"),
+ROUTE("巡邏路線", "左鍵加巡邏點、右鍵移除巡邏點"),
+BIND("派人上班", "左鍵點店選店再點人入店、右鍵點人離店");
 
 public final String label;
 public final String hint;
@@ -67,7 +67,7 @@ public String hudLine(String selectedNpc, String activePlace) {
 StringBuilder sb = new StringBuilder("");
 if (selectedNpc!= null &&!selectedNpc.isBlank()) sb.append("選取：").append(selectedNpc).append(" ");
 if (activePlace!= null &&!activePlace.isBlank()) sb.append("店面：").append(activePlace).append(" ");
-sb.append(hint).append("（Ctrl+滾輪切模式）");
+sb.append(label).append("：").append(hint).append("（Ctrl+滾輪切模式）");
 return sb.toString();
 }
 }

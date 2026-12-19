@@ -112,16 +112,18 @@ int tw = mc.font.width(hud);
 g.fill(w / 2 - tw / 2 - 6, 8, w / 2 + tw / 2 + 6, 24, 0xA0000000);
 g.drawString(mc.font, hud, w / 2 - tw / 2, 12, 0xFFE8A0);
 }
-// 切換橫條：5 模式一排，當前亮起，閃 1.5 秒
+// 切換橫條：5 模式白話一排＋當前模式左右鍵說明，閃 1.5 秒
 if (System.currentTimeMillis() <= barUntil) {
 StringBuilder sb = new StringBuilder();
 for (WandMode m: WandMode.values())
-sb.append(m == mode? "": m.label).append(" ");
+sb.append(m == mode? "【" + m.label + "】": m.label).append(" ");
 String bar = sb.toString().strip();
-int tw = mc.font.width(bar);
-int y = mc.getWindow().getGuiScaledHeight() - 72;
-g.fill(w / 2 - tw / 2 - 8, y - 4, w / 2 + tw / 2 + 8, y + 14, 0xC0000000);
-g.drawString(mc.font, bar, w / 2 - tw / 2, y, 0xFFFFFF);
+String desc = mode.label + "：" + mode.hint;
+int tw = Math.max(mc.font.width(bar), mc.font.width(desc));
+int y = mc.getWindow().getGuiScaledHeight() - 84;
+g.fill(w / 2 - tw / 2 - 8, y - 4, w / 2 + tw / 2 + 8, y + 26, 0xC0000000);
+g.drawString(mc.font, bar, w / 2 - mc.font.width(bar) / 2, y, 0xFFFFFF);
+g.drawString(mc.font, desc, w / 2 - mc.font.width(desc) / 2, y + 12, 0xFFE8A0);
 }
 }
 }

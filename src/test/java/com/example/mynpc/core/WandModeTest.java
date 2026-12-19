@@ -37,7 +37,7 @@ class WandModeTest {
         assertEquals("panel", WandMode.PLACE.actionFor(Target.AIR, false, true));
         assertEquals("undo", WandMode.PLACE.actionFor(Target.AIR, true, true));
         assertEquals("state", WandMode.PLACE.actionFor(Target.AIR, false, false));
-        assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("L加節點 R移除節點"));
+        assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("巡邏路線：左鍵加巡邏點、右鍵移除巡邏點"));
         assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("Ctrl+滾輪切模式"));
     }
     @Test void diagnosisShowsRole() {
