@@ -950,7 +950,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!(this.level() instanceof ServerLevel sl)) return Depth.Phase.WORK;
         if (!RelationService.rule(sl, "schedule")) return Depth.Phase.WORK; // 法則：作息關閉不睡
         if (sl.getGameTime() < awakenedUntilTick) return Depth.Phase.REST;
-        return Depth.phaseAt(schedule, sl.getDayTime());
+        return effectivePhaseAt(sl.getDayTime());
+    }
+
+    /** 夜哨晚上站崗不睡、白天休息；其餘照作息表。 */
+    public boolean isNightWatch() { return "NIGHT_WATCH".equals(placeRole); }
+    public Depth.Phase effectivePhaseAt(long dayTime) {
+        return Depth.effectivePhase(schedule, dayTime, isNightWatch());
     }
 
     public boolean isSleepPhase() {
@@ -1407,13 +1413,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!hasTrades()) return "";
         if (!(this.level() instanceof ServerLevel sl)) return "";
         if (!RelationService.rule(sl, "schedule")) return "";
-        Depth.Phase phase = Depth.phaseAt(schedule, sl.getDayTime());
+        Depth.Phase phase = effectivePhaseAt(sl.getDayTime());
         if (phase == Depth.Phase.WORK) return "";
         // 往後掃作息表找下次進入工作時段的時間（休息後可能直接接睡覺，不能只看 workStart）
         long t = Math.floorMod(sl.getDayTime(), 24000L);
         long reopen = t + 24000L;
         for (long off = 0; off <= 24000L; off += 100L) {
-            if (Depth.phaseAt(schedule, t + off) == Depth.Phase.WORK) { reopen = t + off; break; }
+            if (effectivePhaseAt(t + off) == Depth.Phase.WORK) { reopen = t + off; break; }
         }
         int openHour = (int) ((Math.floorMod(reopen, 24000L) / 1000L + 6) % 24);
         String when = (reopen >= 24000L ? "明天 " : "今天 ")
@@ -3034,7 +3040,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
             long dayTime = level.getDayTime() % 24000L;
-            boolean goHome = (hasModule("dark_home") && dayTime >= 13000L)
+            boolean goHome = !isNightWatch() && (hasModule("dark_home") && dayTime >= 13000L)
                     || (hasModule("thunder_home") && level.isThundering());
             if (goHome && homePos != null) {
                 if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
@@ -3116,6 +3122,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (phase == Depth.Phase.REST) {
                 if (this.isSleeping()) this.stopSleeping();
                 BlockPos restAnchor = sleepAnchor();
+                if (restAnchor == null && isNightWatch()) restAnchor = postPos; // 夜哨白天在崗位附近休息
                 if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor)) > 36.0D) {
                     if (scheduleTimeout(level, phase)) return;
                     this.getNavigation().moveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
@@ -3131,6 +3138,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (b == Behavior.SCHEDULE) {
             long dayTime = level.getDayTime() % 24000L;
             boolean night = dayTime >= 12000L;
+            if (isNightWatch()) {
+                // 夜哨晚上站崗不回家；沒崗位槽就原地附近待著
+                if (postPos != null) this.getNavigation().moveTo(postPos.getX() + 0.5D,
+                        postPos.getY(), postPos.getZ() + 0.5D, 1.0D);
+                else strollNear(this.blockPosition(), 4);
+                return;
+            }
             if (night || level.isThundering()) {
                 b = Behavior.HOME;
             } else {

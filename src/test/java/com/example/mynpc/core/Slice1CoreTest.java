@@ -185,4 +185,29 @@ class Slice1CoreTest {
         String line = Diagnosis.line(s);
         assertTrue(line.contains("櫃台不見了")); assertTrue(line.length()<=32);
     }
+
+    @Test void nightWatchNeverSleepsAndNoSleepMenu() {
+        var s = Depth.Schedule.DEFAULT; // 睡 13000-0
+        assertEquals(Depth.Phase.WORK, Depth.nightWatchPhase(s, 18000)); // 半夜站崗
+        assertEquals(Depth.Phase.WORK, Depth.nightWatchPhase(s, 13000));
+        assertEquals(Depth.Phase.REST, Depth.nightWatchPhase(s, 6000));  // 白天休息
+        assertEquals(Depth.Phase.REST, Depth.nightWatchPhase(s, 12000));
+        for (long t = 0; t < 24000; t += 500)
+            assertNotEquals(Depth.Phase.SLEEP, Depth.effectivePhase(s, t, true));
+        assertEquals(Depth.Phase.SLEEP, Depth.effectivePhase(s, 18000, false));
+        assertFalse(PlaceModel.needsSleepMenu(PlaceModel.Role.NIGHT_WATCH));
+        assertTrue(PlaceModel.needsSleepMenu(PlaceModel.Role.OWNER));
+        assertTrue(PlaceModel.sleepLabel(PlaceModel.SleepMode.NONE).contains("無"));
+    }
+
+    @Test void customPositionDutyAndEncode() {
+        var pos = new PlaceModel.Position("廚師", PlaceModel.Duty.WORK);
+        assertEquals(pos, PlaceModel.Position.decode(pos.encode()));
+        assertEquals(PlaceModel.Role.WORKER, PlaceModel.dutyRole(PlaceModel.Duty.WORK));
+        assertEquals(PlaceModel.Role.NIGHT_WATCH, PlaceModel.dutyRole(PlaceModel.Duty.GUARD));
+        assertEquals(PlaceModel.Role.CLERK, PlaceModel.dutyRole(PlaceModel.Duty.SELL));
+        assertEquals("", PlaceModel.sanitizePositionName("  "));
+        assertFalse(PlaceModel.sanitizePositionName("a|b").contains("|"));
+        assertNull(PlaceModel.Position.decode(""));
+    }
 }

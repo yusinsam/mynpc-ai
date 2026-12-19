@@ -475,6 +475,67 @@ public final class ModCommands {
                             && !mate1.getStallPos().equals(worker.getStallPos())
                             && !mate1.getStallPos().equals(mate2.getStallPos());
                     boolean multiStandOk = trioOk && dupHealOk && releaseOk;
+                    // alpha1.8 夜哨晚上站崗不睡白天休息；住家選「無」清住家就近休息不崩
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            stairNow, com.example.mynpc.core.PlaceModel.Role.NIGHT_WATCH,
+                            com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
+                    boolean nightWatchOk = worker.isNightWatch()
+                            && worker.effectivePhaseAt(18000) == com.example.mynpc.core.Depth.Phase.WORK
+                            && worker.effectivePhaseAt(6000) == com.example.mynpc.core.Depth.Phase.REST
+                            && worker.getPostPos() != null;
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            stairNow, com.example.mynpc.core.PlaceModel.Role.CLERK,
+                            com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
+                    boolean hadHome = "slice1_home".equals(worker.getHomePlaceId());
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            stairNow, com.example.mynpc.core.PlaceModel.Role.CLERK,
+                            com.example.mynpc.core.PlaceModel.SleepMode.NONE,
+                            com.example.mynpc.core.PlaceModel.NO_HOME);
+                    // alpha1.8 自訂職位：新增進店、派人下拉資料含職位、自訂站位槽位區分
+                    String posErr = com.example.mynpc.platform.place.PlaceService.addPosition(
+                            level, "slice1_stair_shop", "廚師",
+                            com.example.mynpc.core.PlaceModel.Duty.WORK);
+                    var chefCell = stb.offset(2, 0, 2);
+                    level.setBlock(chefCell.below(),
+                            net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    level.setBlock(chefCell, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(chefCell.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    String chefStandErr = com.example.mynpc.platform.place.PlaceService.setManualStand(
+                            level, com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_stair_shop"),
+                            com.example.mynpc.core.PlaceModel.Role.WORKER, chefCell, "廚師");
+                    worker.setCustomRoleName("廚師");
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_stair_shop"),
+                            com.example.mynpc.core.PlaceModel.Role.WORKER,
+                            com.example.mynpc.core.PlaceModel.SleepMode.NONE,
+                            com.example.mynpc.core.PlaceModel.NO_HOME);
+                    boolean positionOk = posErr == null && chefStandErr == null
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .positionsOf("slice1_stair_shop").stream()
+                                    .anyMatch(pp -> pp.name().equals("廚師"))
+                            && com.example.mynpc.platform.place.PlaceService.bindableJson(level)
+                                    .contains("廚師")
+                            && chefCell.equals(worker.getWorkSpotPos())
+                            && "廚師".equals(worker.roleDisplayName());
+                    // 職位改名/刪除同步：清單、NPC顯示名、手動站位槽一起變
+                    String renErr = com.example.mynpc.platform.place.PlaceService.renamePosition(
+                            level, "slice1_stair_shop", "廚師", "主廚");
+                    boolean renameSyncOk = renErr == null
+                            && "主廚".equals(worker.roleDisplayName())
+                            && com.example.mynpc.platform.place.PlaceService.bindableJson(level)
+                                    .contains("主廚");
+                    String delErr = com.example.mynpc.platform.place.PlaceService.deletePosition(
+                            level, "slice1_stair_shop", "主廚");
+                    boolean deleteSyncOk = delErr == null
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .positionsOf("slice1_stair_shop").isEmpty()
+                            && worker.getCustomRoleName().isBlank();
+                    positionOk = positionOk && renameSyncOk && deleteSyncOk;
+                    boolean noHomeOk = hadHome && "NONE".equals(worker.getSleepMode())
+                            && worker.getHomePlaceId().isBlank()
+                            && worker.getSleepPos() == null && worker.sleepAnchor() == null;
                     com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_stair_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
@@ -505,6 +566,7 @@ public final class ModCommands {
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " multiStandOk=" + multiStandOk + " trioStands=" + trio
+                            + " nightWatchOk=" + nightWatchOk + " noHomeOk=" + noHomeOk + " positionOk=" + positionOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

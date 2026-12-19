@@ -33,7 +33,11 @@ public final class PlaceService {
     /** 魔杖站位指定模式：player -> [placeId, role]，下一次點地面就設該分工站位。 */
     private static final Map<UUID, String[]> STAND_MODE = new HashMap<>();
     public static void setStandMode(UUID player, String placeId, PlaceModel.Role role) {
-        STAND_MODE.put(player, new String[]{placeId, role.name()});
+        setStandMode(player, placeId, role, "");
+    }
+    public static void setStandMode(UUID player, String placeId, PlaceModel.Role role, String customName) {
+        STAND_MODE.put(player, new String[]{placeId, role.name(),
+                customName == null ? "" : customName.strip()});
     }
     public static boolean inStandMode(UUID player) { return STAND_MODE.containsKey(player); }
 
@@ -55,11 +59,13 @@ public final class PlaceService {
             BlockPos feet = pos.above();
             if (!isFlatStand(player.serverLevel(), feet) && isFlatStand(player.serverLevel(), pos))
                 feet = pos;
+            String custom = standMode.length > 2 ? standMode[2] : "";
             String err = setManualStand(player.serverLevel(), pl,
-                    PlaceModel.Role.valueOf(standMode[1]), feet);
+                    PlaceModel.Role.valueOf(standMode[1]), feet, custom);
             if (err != null) return err + "（還在站位模式，換一格平坦地板點）";
             STAND_MODE.remove(player.getUUID());
-            return "站位設好了：" + PlaceModel.roleLabel(PlaceModel.Role.valueOf(standMode[1]))
+            return "站位設好了：" + (custom.isBlank()
+                    ? PlaceModel.roleLabel(PlaceModel.Role.valueOf(standMode[1])) : custom)
                     + " 之後就站在 " + feet.toShortString() + "（粉紅標記）";
         }
         PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
@@ -334,16 +340,25 @@ public final class PlaceService {
      * 已綁該分工的 NPC 立刻改站這格（多人分散）。回 null=成功，否則錯誤訊息。 */
     public static String setManualStand(ServerLevel level, PlaceModel.Place place,
                                         PlaceModel.Role role, BlockPos feet) {
+        return setManualStand(level, place, role, feet, "");
+    }
+    /** 自訂職位站位：槽位依職位名區分（廚師/保全各站各的，不互相覆蓋）。 */
+    public static String setManualStand(ServerLevel level, PlaceModel.Place place,
+                                        PlaceModel.Role role, BlockPos feet, String customName) {
         if (!place.contains(new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ())))
             return "這格不在「" + place.name() + "」範圍內";
         if (!isFlatStand(level, feet))
             return "這格不是平坦地板（半磚/樓梯/家具上不能站）";
-        String slotId = "manual_stand_" + role.name().toLowerCase(Locale.ROOT);
+        String custom = PlaceModel.sanitizePositionName(customName);
+        String slotId = custom.isBlank()
+                ? "manual_stand_" + role.name().toLowerCase(Locale.ROOT)
+                : "manual_stand_custom_" + Integer.toHexString(custom.hashCode());
         List<PlaceModel.Slot> slots = new ArrayList<>(place.slots());
         slots.removeIf(sl -> sl.id().equals(slotId));
         slots.add(0, new PlaceModel.Slot(slotId, PlaceModel.roleSlot(role),
                 new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ()),
-                "手動站位:" + role.name(), PlaceModel.SlotStatus.OK));
+                custom.isBlank() ? "手動站位:" + role.name() : "手動站位:CUSTOM:" + custom,
+                PlaceModel.SlotStatus.OK));
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(),
                 place.dimension(), place.min(), place.max(), slots, place.noRandomEvents());
         PlaceData.get(level).put(updated);
@@ -355,6 +370,17 @@ public final class PlaceService {
     /** 分工槽位：手動站位優先於自動掃描槽位。 */
     public static java.util.Optional<PlaceModel.Slot> preferredSlot(
             PlaceModel.Place place, PlaceModel.Role role) {
+        return preferredSlot(place, role, "");
+    }
+    public static java.util.Optional<PlaceModel.Slot> preferredSlot(
+            PlaceModel.Place place, PlaceModel.Role role, String customName) {
+        String custom = PlaceModel.sanitizePositionName(customName);
+        if (!custom.isBlank()) {
+            var cm = place.slots().stream().filter(sl ->
+                    ("手動站位:CUSTOM:" + custom).equals(sl.label())
+                    && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
+            if (cm.isPresent()) return cm;
+        }
         var manual = place.slots().stream().filter(sl ->
                 ("手動站位:" + role.name()).equals(sl.label())
                 && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
@@ -500,7 +526,7 @@ public final class PlaceService {
         PlaceModel.Place fresh = refreshStatus(level, place);
         PlaceModel.Role r = role == null ? PlaceModel.Role.CLERK : role;
         Set<BlockPos> occupied = occupiedStands(level, fresh.id(), npc.getUUID());
-        var slot = preferredSlot(fresh, r);
+        var slot = preferredSlot(fresh, r, npc.getCustomRoleName());
         npc.setPlaceAssignment(fresh.id(), npc.getArchetypeId(), "FLEE", npc.isFreeAiChat());
         npc.setPlaceRole(r.name());
         String slotId = "";
@@ -517,7 +543,18 @@ public final class PlaceService {
         PlaceModel.SleepMode sm = sleepMode == null ? PlaceModel.SleepMode.NONE : sleepMode;
         String homeId = npc.getHomePlaceId();
         String sleepNote;
-        switch (sm) {
+        if (r == PlaceModel.Role.NIGHT_WATCH) {
+            // 夜哨晚上站崗不睡、白天休息：不動既有睡覺/住家設定（白天休息錨點沿用）
+            try { sm = PlaceModel.SleepMode.valueOf(npc.getSleepMode()); }
+            catch (Exception e) { sm = PlaceModel.SleepMode.NONE; }
+            sleepNote = "，夜哨晚上站崗不睡、白天休息";
+        } else if (PlaceModel.NO_HOME.equals(homePlaceId)) {
+            // 住家明確選「無」：清住家，晚上就近休息，不要求建築
+            sm = PlaceModel.SleepMode.NONE;
+            homeId = "";
+            npc.setSleepAssignment("NONE", "", null);
+            sleepNote = "，住家：無，晚上就近休息";
+        } else switch (sm) {
             case WORK -> {
                 var bed = pickBed(level, fresh, npc);
                 npc.setSleepAssignment("WORK", homeId, bed);
@@ -611,11 +648,12 @@ public final class PlaceService {
         Set<CustomNpc> done = new HashSet<>();
         // 手動站位格先保留給該分工第一位（玩家明確指定，不被優先權搶走）
         for (CustomNpc n : residents) {
-            var slot = preferredSlot(fresh, roleOf(n));
+            var slot = preferredSlot(fresh, roleOf(n), n.getCustomRoleName());
             if (slot.isEmpty() || slot.get().label() == null
                     || !slot.get().label().startsWith("手動站位:")) continue;
-            if (residents.stream().filter(m -> roleOf(m) == roleOf(n)).findFirst()
-                    .map(m -> m != n).orElse(true)) continue;
+            if (residents.stream().filter(m -> roleOf(m) == roleOf(n)
+                    && java.util.Objects.equals(m.getCustomRoleName(), n.getCustomRoleName()))
+                    .findFirst().map(m -> m != n).orElse(true)) continue;
             BlockPos exact = new BlockPos(slot.get().pos().x(), slot.get().pos().y(), slot.get().pos().z());
             if (!taken.contains(exact) && isFlatStand(level, exact)) {
                 taken.add(exact); done.add(n); applyStand(fresh, n, exact);
@@ -625,7 +663,7 @@ public final class PlaceService {
         // standPos 候選排序確定性，同成員同地形重啟分配一致；有人離開釋放後自動遞補
         for (CustomNpc n : residents) {
             if (done.contains(n)) continue;
-            var slot = preferredSlot(fresh, roleOf(n));
+            var slot = preferredSlot(fresh, roleOf(n), n.getCustomRoleName());
             if (slot.isEmpty()) continue;
             BlockPos stand = standPos(level, fresh, slot.get(), taken);
             taken.add(stand);
@@ -704,6 +742,61 @@ public final class PlaceService {
         LOGGER.info("[MyNPC] place deleted id={} name={}", placeId, pl.name());
         return gone;
     }
+    /** 新增自訂職位到一間店。回錯誤訊息，null=成功。 */
+    public static String addPosition(ServerLevel level, String placeId, String name,
+                                     PlaceModel.Duty duty) {
+        PlaceModel.Place pl = PlaceData.get(level).place(placeId);
+        if (pl == null) return "找不到這間店面";
+        String clean = PlaceModel.sanitizePositionName(name);
+        if (clean.isEmpty()) return "職位名稱不能空白，例：廚師、保全、接待";
+        if (!PlaceData.get(level).addPosition(placeId,
+                new PlaceModel.Position(clean, duty == null ? PlaceModel.Duty.FREE : duty)))
+            return "這間店自訂職位已滿（最多 12 個）";
+        LOGGER.info("[MyNPC] position added place={} name={} duty={}", placeId, clean, duty);
+        return null;
+    }
+    /** 職位改名：派人下拉與點站位清單共用同一清單，改名同步已派 NPC 顯示名與手動站位槽。 */
+    public static String renamePosition(ServerLevel level, String placeId, String oldName, String newName) {
+        String clean = PlaceModel.sanitizePositionName(newName);
+        if (clean.isEmpty()) return "新職位名稱不能空白";
+        if (PlaceData.get(level).positionsOf(placeId).stream()
+                .anyMatch(pp -> pp.name().equals(clean) && !clean.equals(oldName)))
+            return "已有同名職位「" + clean + "」";
+        if (!PlaceData.get(level).renamePosition(placeId, oldName, clean))
+            return "找不到職位「" + oldName + "」";
+        PlaceModel.Place pl = PlaceData.get(level).place(placeId);
+        if (pl != null) {
+            List<PlaceModel.Slot> slots = new ArrayList<>();
+            for (PlaceModel.Slot sl : pl.slots())
+                slots.add(("手動站位:CUSTOM:" + oldName).equals(sl.label())
+                        ? new PlaceModel.Slot(
+                            "manual_stand_custom_" + Integer.toHexString(clean.hashCode()),
+                            sl.type(), sl.pos(), "手動站位:CUSTOM:" + clean, sl.status())
+                        : sl);
+            PlaceData.get(level).put(new PlaceModel.Place(pl.id(), pl.name(), pl.dimension(),
+                    pl.min(), pl.max(), slots, pl.noRandomEvents()));
+        }
+        for (CustomNpc n : allNpcs(level))
+            if (placeId.equals(n.getPlaceId()) && oldName.equals(n.getCustomRoleName()))
+                n.setCustomRoleName(clean);
+        return null;
+    }
+    /** 職位刪除：清單與手動站位槽同步移除，已派 NPC 本人保留、顯示名回預設分工。 */
+    public static String deletePosition(ServerLevel level, String placeId, String name) {
+        if (!PlaceData.get(level).deletePosition(placeId, name))
+            return "找不到職位「" + name + "」";
+        PlaceModel.Place pl = PlaceData.get(level).place(placeId);
+        if (pl != null) {
+            List<PlaceModel.Slot> slots = new ArrayList<>(pl.slots());
+            slots.removeIf(sl -> ("手動站位:CUSTOM:" + name).equals(sl.label()));
+            PlaceData.get(level).put(new PlaceModel.Place(pl.id(), pl.name(), pl.dimension(),
+                    pl.min(), pl.max(), slots, pl.noRandomEvents()));
+        }
+        for (CustomNpc n : allNpcs(level))
+            if (placeId.equals(n.getPlaceId()) && name.equals(n.getCustomRoleName()))
+                n.setCustomRoleName("");
+        return null;
+    }
     /** 綁定介面資料：全部已儲存場所＋已載入 NPC（名字/目前場所/分工）。 */
     public static String bindableJson(ServerLevel level) {
         JsonObject root = new JsonObject();
@@ -718,6 +811,14 @@ public final class PlaceService {
             o.addProperty("maxY", pl.max().y()); o.addProperty("maxZ", pl.max().z());
             o.addProperty("hasCounter", pl.slots().stream().anyMatch(
                     sl -> sl.type() == PlaceModel.SlotType.COUNTER));
+            JsonArray poss = new JsonArray();
+            for (PlaceModel.Position pos : PlaceData.get(level).positionsOf(pl.id())) {
+                JsonObject po = new JsonObject();
+                po.addProperty("name", pos.name());
+                po.addProperty("duty", pos.duty().name());
+                poss.add(po);
+            }
+            o.add("positions", poss);
             places.add(o);
         }
         root.add("places", places);

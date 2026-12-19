@@ -32,6 +32,40 @@ public final class PlaceModel {
             default -> roleName.strip();
         };
     }
+    /** 自訂職位的工作積木：賣東西/做事/站哨/自由，映射到既有分工行為。 */
+    public enum Duty { SELL, WORK, GUARD, FREE }
+    public static String dutyLabel(Duty d) {
+        return switch (d == null ? Duty.FREE : d) {
+            case SELL -> "賣東西（站櫃台旁）";
+            case WORK -> "做事（站工位）";
+            case GUARD -> "站哨（晚上守夜不睡）";
+            case FREE -> "自由（站你點的位置）";
+        };
+    }
+    public static Role dutyRole(Duty d) {
+        return switch (d == null ? Duty.FREE : d) {
+            case SELL, FREE -> Role.CLERK;
+            case WORK -> Role.WORKER;
+            case GUARD -> Role.NIGHT_WATCH;
+        };
+    }
+    /** 一間店的自訂職位（廚師/保全/接待…），名稱顯示用、積木決定行為。 */
+    public record Position(String name, Duty duty) {
+        public String encode() { return name + "|" + (duty == null ? Duty.FREE : duty).name(); }
+        public static Position decode(String v) {
+            if (v == null || v.isBlank()) return null;
+            String[] t = v.split("\\|", -1);
+            Duty d = Duty.FREE;
+            if (t.length > 1) try { d = Duty.valueOf(t[1]); } catch (Exception ignored) {}
+            String n = sanitizePositionName(t[0]);
+            return n.isEmpty() ? null : new Position(n, d);
+        }
+    }
+    public static String sanitizePositionName(String raw) {
+        if (raw == null) return "";
+        String s = raw.strip().replaceAll("[|\\r\\n\\t]", " ").strip();
+        return s.length() > 16 ? s.substring(0, 16).strip() : s;
+    }
     public static SlotType roleSlot(Role r) {
         return switch (r == null ? Role.CLERK : r) {
             case OWNER, CLERK -> SlotType.COUNTER;
@@ -42,11 +76,15 @@ public final class PlaceModel {
     /** 睡覺地點（與工作場所解耦）：回自己家／住店裡／不指定。
      * 預設不睡商店，除非玩家明確選住店裡。 */
     public enum SleepMode { HOME, WORK, NONE }
+    /** 住家下拉「無」的哨兵值：明確不指定住家（與空字串=沿用既有住家區分）。 */
+    public static final String NO_HOME = "__none__";
+    /** 夜哨晚上站崗不睡，派人介面不顯示晚上睡哪/住家選單。 */
+    public static boolean needsSleepMenu(Role r) { return r != Role.NIGHT_WATCH; }
     public static String sleepLabel(SleepMode m) {
         return switch (m == null ? SleepMode.NONE : m) {
             case HOME -> "回自己家睡（晚上回家、早上來上班）";
             case WORK -> "住店裡（睡商店的床）";
-            case NONE -> "不指定（不睡商店，附近原地休息）";
+            case NONE -> "無（不指定住家，晚上就近休息）";
         };
     }
     /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員、睡覺不指定）。 */

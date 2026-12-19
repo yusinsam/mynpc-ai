@@ -203,16 +203,56 @@ public final class ModNetworking {
                         try { srole = com.example.mynpc.core.PlaceModel.Role.valueOf(
                                 o.has("role") ? o.get("role").getAsString() : "OWNER"); }
                         catch (Exception e) { srole = com.example.mynpc.core.PlaceModel.Role.OWNER; }
+                        String customStand = o.has("customRole")
+                                ? o.get("customRole").getAsString() : "";
                         com.example.mynpc.platform.place.PlaceService
-                                .setStandMode(player.getUUID(), pl.id(), srole);
+                                .setStandMode(player.getUUID(), pl.id(), srole, customStand);
                         if (player.getInventory().items.stream().noneMatch(st -> st.is(
                                 com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get())))
                             player.getInventory().add(new net.minecraft.world.item.ItemStack(
                                     com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get()));
                         player.sendSystemMessage(Component.literal("【站位指定】拿魔杖點「"
                                 + pl.name() + "」裡的平坦地板，"
-                                + com.example.mynpc.core.PlaceModel.roleLabel(srole)
+                                + (customStand.isBlank()
+                                    ? com.example.mynpc.core.PlaceModel.roleLabel(srole) : customStand)
                                 + " 之後就站在那格"));
+                    }
+                    case "add_position" -> {
+                        com.example.mynpc.core.PlaceModel.Duty duty;
+                        try { duty = com.example.mynpc.core.PlaceModel.Duty.valueOf(
+                                o.has("duty") ? o.get("duty").getAsString() : "FREE"); }
+                        catch (Exception e) { duty = com.example.mynpc.core.PlaceModel.Duty.FREE; }
+                        String posName = o.has("name") ? o.get("name").getAsString() : "";
+                        String err = com.example.mynpc.platform.place.PlaceService.addPosition(
+                                level, o.has("placeId") ? o.get("placeId").getAsString() : "",
+                                posName, duty);
+                        if (err != null) { sendPlaceError(player, err); return; }
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bound", "自訂職位「"
+                                        + com.example.mynpc.core.PlaceModel.sanitizePositionName(posName)
+                                        + "」加好了：派人時選得到，也能點他的站位"));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("my_places",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    }
+                    case "rename_position", "delete_position" -> {
+                        String pid = o.has("placeId") ? o.get("placeId").getAsString() : "";
+                        String oldN = o.has("name") ? o.get("name").getAsString() : "";
+                        String err = "rename_position".equals(payload.action())
+                                ? com.example.mynpc.platform.place.PlaceService.renamePosition(
+                                        level, pid, oldN,
+                                        o.has("newName") ? o.get("newName").getAsString() : "")
+                                : com.example.mynpc.platform.place.PlaceService.deletePosition(
+                                        level, pid, oldN);
+                        if (err != null) { sendPlaceError(player, err); return; }
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bound",
+                                        "rename_position".equals(payload.action())
+                                                ? "職位改名好了，派人下拉與點站位清單都同步"
+                                                : "職位刪除了，派人下拉與點站位清單都同步；人還在"));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("my_places",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
                     }
                     case "list_places" -> net.neoforged.neoforge.network.PacketDistributor
                             .sendToPlayer(player, new PlacePayloads.Result("my_places",
@@ -353,7 +393,9 @@ public final class ModNetworking {
                     }
                 }
                 String phase = switch (npc.currentPhase()) {
-                    case WORK -> "工作中"; case REST -> "休息中"; case SLEEP -> "睡覺時間";
+                    case WORK -> npc.isNightWatch() ? "守夜中" : "工作中";
+                    case REST -> npc.isNightWatch() ? "白天休息中" : "休息中";
+                    case SLEEP -> "睡覺時間";
                 };
                 boolean badStand = java.util.stream.Stream.of(
                                 npc.getStallPos(), npc.getWorkSpotPos(), npc.getPostPos())

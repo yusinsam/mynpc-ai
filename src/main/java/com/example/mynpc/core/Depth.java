@@ -37,6 +37,16 @@ public final class Depth {
         return Phase.WORK;
     }
 
+    /** 夜哨作息反轉：原睡覺時段站崗（WORK），原工作/休息時段白天休息（REST），永不睡覺。 */
+    public static Phase nightWatchPhase(Schedule s, long dayTime) {
+        return phaseAt(s, dayTime) == Phase.SLEEP ? Phase.WORK : Phase.REST;
+    }
+
+    /** 有效作息時段：夜哨反轉，其餘照作息表。 */
+    public static Phase effectivePhase(Schedule s, long dayTime, boolean nightWatch) {
+        return nightWatch ? nightWatchPhase(s, dayTime) : phaseAt(s, dayTime);
+    }
+
     private static boolean inRange(int t, int start, int end) {
         if (start == end) return false;
         if (start < end) return t >= start && t < end;

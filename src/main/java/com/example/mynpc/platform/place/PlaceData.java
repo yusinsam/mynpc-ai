@@ -15,6 +15,8 @@ public final class PlaceData extends SavedData {
     private final Map<String, PlaceModel.Place> places = new LinkedHashMap<>();
     /** npcUuid -> Binding.encode()（舊格式 placeId|archetypeId 相容讀） */
     private final Map<String, String> residents = new LinkedHashMap<>();
+    /** placeId -> 自訂職位 encode 清單（舊存檔沒有=空） */
+    private final Map<String, List<String>> positions = new LinkedHashMap<>();
 
     public static PlaceData get(ServerLevel level) {
         return level.getDataStorage().computeIfAbsent(FACTORY, DATA_NAME);
@@ -30,6 +32,7 @@ public final class PlaceData extends SavedData {
                 PlaceModel.Binding b = PlaceModel.Binding.decode(v);
                 return b != null && b.placeId().equals(id);
             });
+            positions.remove(id);
             setDirty();
         }
         return gone;
@@ -59,6 +62,42 @@ public final class PlaceData extends SavedData {
         });
         return out;
     }
+    public List<PlaceModel.Position> positionsOf(String placeId) {
+        List<PlaceModel.Position> out = new ArrayList<>();
+        for (String v : positions.getOrDefault(placeId, List.of())) {
+            PlaceModel.Position pos = PlaceModel.Position.decode(v);
+            if (pos != null) out.add(pos);
+        }
+        return out;
+    }
+    /** 新增自訂職位：同名覆蓋積木，上限 12。回 false=已滿。 */
+    public boolean addPosition(String placeId, PlaceModel.Position pos) {
+        List<String> list = positions.computeIfAbsent(placeId, k -> new ArrayList<>());
+        list.removeIf(v -> { var old = PlaceModel.Position.decode(v);
+            return old != null && old.name().equals(pos.name()); });
+        if (list.size() >= 12) return false;
+        list.add(pos.encode()); setDirty(); return true;
+    }
+    public boolean renamePosition(String placeId, String oldName, String newName) {
+        List<String> list = positions.get(placeId);
+        if (list == null) return false;
+        for (int i = 0; i < list.size(); i++) {
+            var pos = PlaceModel.Position.decode(list.get(i));
+            if (pos != null && pos.name().equals(oldName)) {
+                list.set(i, new PlaceModel.Position(newName, pos.duty()).encode());
+                setDirty(); return true;
+            }
+        }
+        return false;
+    }
+    public boolean deletePosition(String placeId, String name) {
+        List<String> list = positions.get(placeId);
+        if (list == null) return false;
+        boolean gone = list.removeIf(v -> { var pos = PlaceModel.Position.decode(v);
+            return pos != null && pos.name().equals(name); });
+        if (gone) setDirty();
+        return gone;
+    }
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();
         places.values().forEach(p -> list.add(StringTag.valueOf(PlaceModel.toJson(p))));
@@ -66,6 +105,13 @@ public final class PlaceData extends SavedData {
         CompoundTag res = new CompoundTag();
         residents.forEach(res::putString);
         tag.put("residents", res);
+        CompoundTag posTag = new CompoundTag();
+        positions.forEach((k, v) -> {
+            ListTag lt = new ListTag();
+            v.forEach(s -> lt.add(StringTag.valueOf(s)));
+            posTag.put(k, lt);
+        });
+        tag.put("positions", posTag);
         return tag;
     }
     public static PlaceData load(CompoundTag tag, HolderLookup.Provider provider) {
@@ -78,6 +124,14 @@ public final class PlaceData extends SavedData {
         if (tag.contains("residents", Tag.TAG_COMPOUND)) {
             CompoundTag res = tag.getCompound("residents");
             res.getAllKeys().forEach(k -> d.residents.put(k, res.getString(k)));
+        }
+        if (tag.contains("positions", Tag.TAG_COMPOUND)) {
+            CompoundTag posTag = tag.getCompound("positions");
+            for (String k : posTag.getAllKeys()) {
+                List<String> list = new ArrayList<>();
+                for (Tag t : posTag.getList(k, Tag.TAG_STRING)) list.add(t.getAsString());
+                d.positions.put(k, list);
+            }
         }
         return d;
     }

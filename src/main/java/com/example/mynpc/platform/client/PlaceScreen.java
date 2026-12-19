@@ -49,6 +49,22 @@ public class PlaceScreen extends Screen {
     private PlaceModel.Role bindRole = PlaceModel.Role.CLERK;
     private String bindCustomRole = "";
     private EditBox customRoleBox;
+    private int bindRoleIdx = 1; // 0-3 預設職位，4+ 自訂職位
+    private String newPosName = "";
+    private PlaceModel.Duty newPosDuty = PlaceModel.Duty.WORK;
+    private EditBox posNameBox;
+    private String selectedPosName = "";
+    /** 某店的自訂職位清單（server bindableJson 帶來的）。 */
+    private List<JsonObject> positionsOf(JsonObject pl) {
+        List<JsonObject> out = new ArrayList<>();
+        if (pl != null && pl.has("positions"))
+            pl.getAsJsonArray("positions").forEach(e -> out.add(e.getAsJsonObject()));
+        return out;
+    }
+    private JsonObject currentBindPlace() {
+        return bindPlaces.isEmpty() ? null
+                : bindPlaces.get(Math.min(bindPlaceIdx, bindPlaces.size() - 1));
+    }
     private final String spawnToken = java.util.UUID.randomUUID().toString();
     private boolean spawnSent = false;
 
@@ -240,7 +256,9 @@ public class PlaceScreen extends Screen {
                         "🏪 " + pl.get("name").getAsString() + "（已有 "
                         + pl.get("residents").getAsInt() + " 人）點我管理"), b -> {
                     bindPlaceIdx = idx; selectPlace(bindPlaces.get(idx));
-                    step = 8; status = "管理「" + placeName + "」：派人、做新居民、改名或刪除";
+                    step = 8; status = bindPlaces.get(idx).get("residents").getAsInt() == 0
+                            ? "這間店還沒人，下一步：1 派人或做新居民 2 點站位 3 派人時選晚上睡哪"
+                            : "管理「" + placeName + "」：1 派人或做新居民 2 點站位 3 晚上睡哪在派人頁選";
                     init();
                 }).bounds(x, y, w - 110, rowH()).build());
                 addRenderableWidget(Button.builder(Component.literal("🎯 設為魔杖對象"), b -> {
@@ -276,20 +294,38 @@ public class PlaceScreen extends Screen {
                 step = 1; status = "先寫他是誰"; init();
             }).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
+            addRenderableWidget(Button.builder(Component.literal(
+                    "➕ 新增自訂職位（廚師/保全/接待…自己命名）"), b -> {
+                step = 9; status = "填職位名稱、選他做什麼，之後派人就選得到"; init();
+            }).bounds(x, y, w, rowH()).build());
+            y += rowH() + 6;
             // 魔杖點站位：關頁後點地面格指定該分工站位（手動優先於自動）
-            String[] standRoles = {"OWNER", "CLERK", "WORKER", "NIGHT_WATCH"};
-            String[] standLabels = {"點店主站位", "點店員站位", "點工匠站位", "點夜哨站位"};
-            for (int i = 0; i < 4; i++) {
-                final String roleName = standRoles[i];
-                addRenderableWidget(Button.builder(Component.literal("📍 " + standLabels[i]), b -> {
+            // 點站位清單與派人分工下拉共用同一職位清單（預設+自訂，新增改名刪除兩邊同步）
+            var standOpts = new ArrayList<String[]>();
+            standOpts.add(new String[]{"OWNER", "", "點店主站位"});
+            standOpts.add(new String[]{"CLERK", "", "點店員站位"});
+            standOpts.add(new String[]{"WORKER", "", "點工匠站位"});
+            standOpts.add(new String[]{"NIGHT_WATCH", "", "點夜哨站位"});
+            for (JsonObject po : positionsOf(currentBindPlace())) {
+                PlaceModel.Duty d;
+                try { d = PlaceModel.Duty.valueOf(po.get("duty").getAsString()); }
+                catch (Exception e) { d = PlaceModel.Duty.FREE; }
+                standOpts.add(new String[]{PlaceModel.dutyRole(d).name(),
+                        po.get("name").getAsString(), "點" + po.get("name").getAsString() + "站位"});
+            }
+            int standShown = Math.min(standOpts.size(), 6);
+            for (int i = 0; i < standShown; i++) {
+                final String[] so = standOpts.get(i);
+                addRenderableWidget(Button.builder(Component.literal("📍 " + so[2]), b -> {
                     JsonObject o = new JsonObject();
                     o.addProperty("placeId", placeId);
-                    o.addProperty("role", roleName);
+                    o.addProperty("role", so[0]);
+                    if (!so[1].isBlank()) o.addProperty("customRole", so[1]);
                     send("stand_mode", o);
                     onClose();
                 }).bounds(x + (i % 2) * (w / 2), y + (i / 2) * (rowH() + 4), w / 2 - 4, rowH()).build());
             }
-            y += 2 * (rowH() + 4) + 2;
+            y += ((standShown + 1) / 2) * (rowH() + 4) + 2;
             addRenderableWidget(Button.builder(Component.literal(confirmDelete
                     ? "確定刪除「" + placeName + "」？NPC 本人還在，再按一次確定"
                     : "刪除這間店面"), b -> {
@@ -302,6 +338,80 @@ public class PlaceScreen extends Screen {
                 step = 7; confirmDelete = false;
                 send("list_places", new JsonObject()); init();
             }).bounds(x, height - 52, 120, rowH()).build());
+            addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
+                    .bounds(x + w - 104, height - 52, 104, rowH()).build());
+        } else if (step == 9) {
+            // 新增自訂職位＋既有職位點站位
+            posNameBox = new EditBox(font, x, y, w, rowH(), Component.literal("職位名稱"));
+            posNameBox.setValue(newPosName); posNameBox.setMaxLength(16);
+            posNameBox.setHint(Component.literal("職位名稱，例：廚師、保全、接待、鐵匠學徒"));
+            posNameBox.setResponder(v -> newPosName = v);
+            addRenderableWidget(posNameBox);
+            y += rowH() + 6;
+            addDropdown("duty", x, y, w, "他做什麼：" + PlaceModel.dutyLabel(newPosDuty),
+                    Arrays.stream(PlaceModel.Duty.values()).map(PlaceModel::dutyLabel).toList(),
+                    newPosDuty.ordinal(), i -> newPosDuty = PlaceModel.Duty.values()[i]);
+            y += rowH() + 6;
+            addRenderableWidget(Button.builder(Component.literal("加這個職位到「" + placeName + "」"), b -> {
+                if (newPosName.isBlank()) { status = "先填職位名稱，例：廚師"; init(); return; }
+                JsonObject o = new JsonObject();
+                o.addProperty("placeId", placeId);
+                o.addProperty("name", newPosName.strip());
+                o.addProperty("duty", newPosDuty.name());
+                send("add_position", o); status = "新增職位中…";
+            }).bounds(x, y, w, rowH()).build());
+            y += rowH() + 8;
+            var poss = positionsOf(currentBindPlace());
+            if (poss.isEmpty()) {
+                addRenderableWidget(Button.builder(Component.literal(
+                        "還沒有自訂職位：上面填名稱按加，派人時就會出現在職位下拉"), b -> { })
+                        .bounds(x, y, w, rowH()).build());
+                y += rowH() + 4;
+            }
+            for (JsonObject po : poss) {
+                String pname = po.get("name").getAsString();
+                PlaceModel.Duty duty;
+                try { duty = PlaceModel.Duty.valueOf(po.get("duty").getAsString()); }
+                catch (Exception e) { duty = PlaceModel.Duty.FREE; }
+                final PlaceModel.Duty fd = duty;
+                addRenderableWidget(Button.builder(Component.literal(
+                        (pname.equals(selectedPosName) ? "✔ " : "") + pname
+                                + "（" + PlaceModel.dutyLabel(duty) + "）點我選取改名/刪除"), b -> {
+                    selectedPosName = pname; newPosName = pname; init();
+                }).bounds(x, y, w - 110, rowH()).build());
+                addRenderableWidget(Button.builder(Component.literal("📍 點站位"), b -> {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("placeId", placeId);
+                    o.addProperty("role", PlaceModel.dutyRole(fd).name());
+                    o.addProperty("customRole", pname);
+                    send("stand_mode", o);
+                    status = "拿魔杖點地面，指定「" + pname + "」站位";
+                    onClose();
+                }).bounds(x + w - 104, y, 104, rowH()).build());
+                y += rowH() + 4;
+                if (y > height - 90) break;
+            }
+            if (!selectedPosName.isBlank()) {
+                addRenderableWidget(Button.builder(Component.literal(
+                        "把「" + selectedPosName + "」改名成上面填的"), b -> {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("placeId", placeId);
+                    o.addProperty("name", selectedPosName);
+                    o.addProperty("newName", newPosName.strip());
+                    send("rename_position", o); selectedPosName = newPosName.strip();
+                    status = "改名中…派人下拉與點站位清單會一起更新";
+                }).bounds(x, height - 82, w / 2 - 4, rowH()).build());
+                addRenderableWidget(Button.builder(Component.literal(
+                        "刪除職位「" + selectedPosName + "」"), b -> {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("placeId", placeId);
+                    o.addProperty("name", selectedPosName);
+                    send("delete_position", o); selectedPosName = "";
+                    status = "刪除中…兩邊清單一起更新，人還在";
+                }).bounds(x + w / 2, height - 82, w / 2, rowH()).build());
+            }
+            addRenderableWidget(Button.builder(Component.literal("回管理頁"), b -> { step = 8; init(); })
+                    .bounds(x, height - 52, 120, rowH()).build());
             addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
                     .bounds(x + w - 104, height - 52, 104, rowH()).build());
         } else if (step == 5) {
@@ -344,9 +454,29 @@ public class PlaceScreen extends Screen {
                         bindPlaceIdx, i -> bindPlaceIdx = i);
             }
             y += rowH() + 6;
-            addDropdown("role", x, y, w, "職位：" + PlaceModel.roleLabel(bindRole),
-                    Arrays.stream(PlaceModel.Role.values()).map(PlaceModel::roleLabel).toList(),
-                    bindRole.ordinal(), i -> bindRole = PlaceModel.Role.values()[i]);
+            var rolePoss = positionsOf(currentBindPlace());
+            var roleOpts = new ArrayList<String>();
+            Arrays.stream(PlaceModel.Role.values()).map(PlaceModel::roleLabel).forEach(roleOpts::add);
+            rolePoss.forEach(po -> {
+                PlaceModel.Duty d;
+                try { d = PlaceModel.Duty.valueOf(po.get("duty").getAsString()); }
+                catch (Exception e) { d = PlaceModel.Duty.FREE; }
+                roleOpts.add(po.get("name").getAsString() + "（自訂・" + PlaceModel.dutyLabel(d) + "）");
+            });
+            bindRoleIdx = Math.max(0, Math.min(bindRoleIdx, roleOpts.size() - 1));
+            addDropdown("role", x, y, w, "職位：" + roleOpts.get(bindRoleIdx),
+                    roleOpts, bindRoleIdx, i -> {
+                        bindRoleIdx = i;
+                        if (i < 4) { bindRole = PlaceModel.Role.values()[i]; bindCustomRole = ""; }
+                        else {
+                            JsonObject po = rolePoss.get(i - 4);
+                            PlaceModel.Duty d;
+                            try { d = PlaceModel.Duty.valueOf(po.get("duty").getAsString()); }
+                            catch (Exception e) { d = PlaceModel.Duty.FREE; }
+                            bindRole = PlaceModel.dutyRole(d);
+                            bindCustomRole = po.get("name").getAsString();
+                        }
+                    });
             y += rowH() + 6;
             customRoleBox = new EditBox(font, x, y, w, rowH(), Component.literal("自訂職位名"));
             customRoleBox.setValue(bindCustomRole); customRoleBox.setMaxLength(16);
@@ -354,24 +484,30 @@ public class PlaceScreen extends Screen {
             customRoleBox.setResponder(v -> bindCustomRole = v);
             addRenderableWidget(customRoleBox);
             y += rowH() + 6;
-            addDropdown("sleep", x, y, w, "晚上睡哪：" + PlaceModel.sleepLabel(bindSleep),
-                    Arrays.stream(PlaceModel.SleepMode.values()).map(PlaceModel::sleepLabel).toList(),
-                    bindSleep.ordinal(), i -> bindSleep = PlaceModel.SleepMode.values()[i]);
-            y += rowH() + 6;
-            if (bindSleep == PlaceModel.SleepMode.HOME) {
-                if (bindPlaces.isEmpty()) {
-                    addRenderableWidget(Button.builder(Component.literal(
-                            "住家：還沒有存好的場所當家"), b -> { })
-                            .bounds(x, y, w, rowH()).build());
-                } else {
-                    bindHomeIdx = Math.min(bindHomeIdx, bindPlaces.size() - 1);
-                    addDropdown("home", x, y, w,
-                            "住家：" + bindPlaces.get(bindHomeIdx).get("name").getAsString()
-                                    + "（晚上回這裡睡）",
-                            bindPlaces.stream().map(pl -> pl.get("name").getAsString()).toList(),
-                            bindHomeIdx, i -> bindHomeIdx = i);
-                }
+            if (!PlaceModel.needsSleepMenu(bindRole)) {
+                // 夜哨晚上站崗不睡：不顯示晚上睡哪/住家選單
+                addRenderableWidget(Button.builder(Component.literal(
+                        "夜哨晚上站崗不睡、白天休息（不用選睡覺地方）"), b -> { })
+                        .bounds(x, y, w, rowH()).build());
                 y += rowH() + 6;
+            } else {
+                addDropdown("sleep", x, y, w, "晚上睡哪：" + PlaceModel.sleepLabel(bindSleep),
+                        Arrays.stream(PlaceModel.SleepMode.values()).map(PlaceModel::sleepLabel).toList(),
+                        bindSleep.ordinal(), i -> bindSleep = PlaceModel.SleepMode.values()[i]);
+                y += rowH() + 6;
+                if (bindSleep == PlaceModel.SleepMode.HOME) {
+                    // 住家不一定要建築：第一項「無」=不指定，晚上就近休息（預設）
+                    bindHomeIdx = Math.max(0, Math.min(bindHomeIdx, bindPlaces.size()));
+                    var homeOpts = new java.util.ArrayList<String>();
+                    homeOpts.add("無（不指定住家，晚上就近休息）");
+                    bindPlaces.forEach(pl -> homeOpts.add(pl.get("name").getAsString()));
+                    addDropdown("home", x, y, w,
+                            bindHomeIdx == 0 ? "住家：無（不指定，晚上就近休息）"
+                                    : "住家：" + bindPlaces.get(bindHomeIdx - 1).get("name").getAsString()
+                                            + "（晚上回這裡睡）",
+                            homeOpts, bindHomeIdx, i -> bindHomeIdx = i);
+                    y += rowH() + 6;
+                }
             }
             y += 2;
             addRenderableWidget(Button.builder(Component.literal("派他來這間店上班"), b -> {
@@ -383,10 +519,15 @@ public class PlaceScreen extends Screen {
                 o.addProperty("placeId", bindPlaces.get(bindPlaceIdx).get("id").getAsString());
                 o.addProperty("role", bindRole.name());
                 o.addProperty("customRole", bindCustomRole.strip());
-                o.addProperty("sleepMode", bindSleep.name());
-                if (bindSleep == PlaceModel.SleepMode.HOME && !bindPlaces.isEmpty())
-                    o.addProperty("homePlaceId", bindPlaces.get(
-                            Math.min(bindHomeIdx, bindPlaces.size() - 1)).get("id").getAsString());
+                if (PlaceModel.needsSleepMenu(bindRole)) {
+                    boolean noHome = bindSleep == PlaceModel.SleepMode.NONE
+                            || (bindSleep == PlaceModel.SleepMode.HOME && bindHomeIdx == 0);
+                    o.addProperty("sleepMode", noHome ? "NONE" : bindSleep.name());
+                    if (noHome) o.addProperty("homePlaceId", PlaceModel.NO_HOME);
+                    else if (bindSleep == PlaceModel.SleepMode.HOME)
+                        o.addProperty("homePlaceId", bindPlaces.get(
+                                Math.min(bindHomeIdx - 1, bindPlaces.size() - 1)).get("id").getAsString());
+                }
                 send("bind_npc", o); status = "派人中…";
             }).bounds(x, y, w / 2 - 4, rowH()).build());
             addRenderableWidget(Button.builder(Component.literal("讓他離開店（解綁）"), b -> {
@@ -651,10 +792,10 @@ public class PlaceScreen extends Screen {
             case "bindable", "my_places" -> {
                 parseBindable(r.json());
                 // 管理頁改名後同步顯示名
-                if (step == 8) bindPlaces.stream()
+                if (step == 8 || step == 9) bindPlaces.stream()
                         .filter(pl -> pl.get("id").getAsString().equals(placeId))
                         .findFirst().ifPresent(this::selectPlace);
-                if (step == 6 || step == 7 || step == 8) init();
+                if (step == 6 || step == 7 || step == 8 || step == 9) init();
             }
             case "deleted" -> {
                 status = r.json(); placeId = ""; confirmDelete = false; step = 7; init();
