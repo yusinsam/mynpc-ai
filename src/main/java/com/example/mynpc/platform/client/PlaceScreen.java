@@ -23,7 +23,7 @@ public class PlaceScreen extends Screen {
     private int bindHomeIdx = 0;
     // 下拉選單（alpha1.3 取代循環按鈕）：可捲動、Scale 適配
     private String openDropdown = null;
-    private int dropdownScroll = 0, dropdownX, dropdownY, dropdownW;
+    private int dropdownScroll = 0, dropdownX, dropdownY, dropdownW, dropdownVis = 0;
     private List<String> dropdownOptions = List.of();
     private java.util.function.IntConsumer dropdownPick = i -> {};
     private int step = 0; // 0認領 1身分 2積木 3細項 4生成
@@ -455,14 +455,26 @@ public class PlaceScreen extends Screen {
             if (key.equals(openDropdown)) { openDropdown = null; }
             else {
                 openDropdown = key; dropdownOptions = options; dropdownPick = pick;
-                dropdownX = x; dropdownY = y + rowH() + 2; dropdownW = w;
+                dropdownX = x; dropdownW = w;
+                // alpha1.4：下拉在畫面下半部時往上翻，不超出畫面底部被切掉
+                int step = rowH() + 1;
+                int below = (height - 8 - (y + rowH() + 2)) / step;
+                int above = (y - 10) / step;
+                int want = Math.min(options.size(), dropdownVisible());
+                if (want > below && above > below) {
+                    dropdownVis = Math.max(1, Math.min(want, above));
+                    dropdownY = y - 2 - dropdownVis * step + 1;
+                } else {
+                    dropdownVis = Math.max(1, Math.min(want, Math.max(1, below)));
+                    dropdownY = y + rowH() + 2;
+                }
                 dropdownScroll = Math.max(0, Math.min(selected,
-                        Math.max(0, options.size() - dropdownVisible())));
+                        Math.max(0, options.size() - dropdownVis)));
             }
             init();
         }).bounds(x, y, w, rowH()).build());
         if (key.equals(openDropdown)) {
-            int vis = Math.min(dropdownVisible(), options.size());
+            int vis = Math.min(dropdownVis, options.size());
             for (int i = 0; i < vis; i++) {
                 final int idx = dropdownScroll + i;
                 if (idx >= options.size()) break;
@@ -646,9 +658,9 @@ public class PlaceScreen extends Screen {
         }
     }
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (openDropdown != null && dropdownOptions.size() > dropdownVisible()) {
+        if (openDropdown != null && dropdownOptions.size() > dropdownVis) {
             dropdownScroll = Math.max(0, Math.min(
-                    dropdownOptions.size() - dropdownVisible(),
+                    dropdownOptions.size() - dropdownVis,
                     dropdownScroll + (sy < 0 ? 1 : -1)));
             init();
             return true;
@@ -672,7 +684,7 @@ public class PlaceScreen extends Screen {
         g.fill(x, 8, x + pw(), height - 8, 0xC0000000);
         super.render(g, mouseX, mouseY, pt);
         if (openDropdown != null) {
-            int vis = Math.min(dropdownVisible(), dropdownOptions.size());
+            int vis = Math.min(dropdownVis, dropdownOptions.size());
             g.fill(dropdownX - 2, dropdownY - 2, dropdownX + dropdownW + 2,
                     dropdownY + vis * (rowH() + 1) + 2, 0xE0101010);
             // 底色蓋住後重畫選項文字（按鈕已在 super.render 畫過，補一層可讀性）

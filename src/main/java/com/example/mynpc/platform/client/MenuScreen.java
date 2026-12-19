@@ -1,77 +1,192 @@
 package com.example.mynpc.platform.client;
 
+import com.example.mynpc.core.MenuLayout;
 import com.example.mynpc.platform.network.MenuPayloads;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
 
-/** 1.7 MyNPC 主選單（按 N）：不用打指令，主要操作都在這。 */
+import java.util.ArrayList;
+import java.util.List;
+
+/** 1.7 MyNPC 主選單（按 N）：不用打指令，主要操作都在這。
+ * alpha1.4：按鈕變多後 Scale 4 面板超出畫面、底部被切且不能捲。
+ * 版面走 core MenuLayout：面板不超出畫面，Scale 2/3/4 全放得下，
+ * 更矮視窗用滾輪/拖捲軸/方向鍵捲動，所有按鈕都到得了。 */
 public class MenuScreen extends Screen {
+    private static final int ROWS = 9;
+    private final List<Button> rowButtons = new ArrayList<>();
+    private int scrollOffset = 0;
+    private boolean draggingScrollbar = false;
+
     public MenuScreen() {
         super(Component.literal("MyNPC 選單"));
     }
 
-    // 1.8.1：面板依內容高度置中，Scale4（480x270）提示行有專屬位置不壓按鈕。
-    private int rowH() { return this.height >= 340 ? 22 : this.height >= 240 ? 19 : 15; }
-    private int rowGap() { return this.height >= 240 ? 6 : 3; }
-    private int panelTop() {
-        int panelH = 34 + 9 * rowH() + 8 * rowGap() + 16;
-        return Math.max(4, (this.height - panelH) / 2);
+    private MenuLayout.Layout layout() { return MenuLayout.compute(this.height, ROWS); }
+    private int panelW() { return Math.min(260, this.width - 16); }
+    private int panelX() { return this.width / 2 - panelW() / 2; }
+    private int buttonW(MenuLayout.Layout l) {
+        return panelW() - 20 - (l.scrollable() ? 10 : 0);
     }
-    private int firstRowY() { return panelTop() + 34; }
+    private int scrollbarX() { return panelX() + panelW() - 9; }
 
     @Override
     protected void init() {
-        int cx = this.width / 2;
-        int top = firstRowY();
-        addRenderableWidget(Button.builder(Component.literal("➕ 創建新 NPC"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("create", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top, 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("👁 上帝視角（看全部 NPC 與關係）"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("god", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 1 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("🕯 復活死亡的 NPC（找牧師）"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("revive_list", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 2 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("squad", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 3 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("🏠 認領建築（拿魔杖圈房子）"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("place_wand", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 4 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("🏪 我的店面（已儲存，不用重圈）"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("my_places", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 5 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("📐 繼續認領剛圈的建築"), b -> {
-            PacketDistributor.sendToServer(new MenuPayloads.Action("open_pending_place", ""));
-            onClose();
-        }).bounds(cx - Math.min(110, width / 2 - 8), top + 6 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("❓ 怎麼玩（新手說明）"), b ->
-                MinecraftHelp.open(this)).bounds(cx - Math.min(110, width / 2 - 8), top + 7 * (rowH() + rowGap()), 220, rowH()).build());
-        addRenderableWidget(Button.builder(Component.literal("關閉（Esc）"), b -> onClose())
-                .bounds(cx - Math.min(110, width / 2 - 8), top + 8 * (rowH() + rowGap()), 220, rowH()).build());
+        rowButtons.clear();
+        MenuLayout.Layout l = layout();
+        scrollOffset = l.clampOffset(scrollOffset);
+        int bw = buttonW(l);
+        int x = this.width / 2 - bw / 2 - (l.scrollable() ? 5 : 0);
+        String[] labels = {
+                "➕ 創建新 NPC",
+                "👁 上帝視角（看全部 NPC 與關係）",
+                "🕯 復活死亡的 NPC（找牧師）",
+                "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
+                "🏠 認領建築（拿魔杖圈房子）",
+                "🏪 我的店面（已儲存，不用重圈）",
+                "📐 繼續認領剛圈的建築",
+                "❓ 怎麼玩（新手說明）",
+                "關閉（Esc）",
+        };
+        String[] actions = {"create", "god", "revive_list", "squad",
+                "place_wand", "my_places", "open_pending_place", null, null};
+        for (int i = 0; i < ROWS; i++) {
+            final int idx = i;
+            Button b = Button.builder(Component.literal(labels[i]), btn -> {
+                if (idx == 7) { MinecraftHelp.open(this); return; }
+                if (idx == 8) { onClose(); return; }
+                PacketDistributor.sendToServer(new MenuPayloads.Action(actions[idx], ""));
+                onClose();
+            }).bounds(x, l.rowY(i, scrollOffset), bw, l.rowH()).build();
+            rowButtons.add(b);
+            addRenderableWidget(b);
+        }
+        applyScroll();
+    }
+
+    /** 捲動後重排按鈕 y；完全在可視區外的隱藏（不畫、不點）。 */
+    private void applyScroll() {
+        MenuLayout.Layout l = layout();
+        scrollOffset = l.clampOffset(scrollOffset);
+        for (int i = 0; i < rowButtons.size(); i++) {
+            Button b = rowButtons.get(i);
+            int y = l.rowY(i, scrollOffset);
+            b.setY(y);
+            b.visible = y + b.getHeight() > l.viewportTop() && y < l.viewportBottom();
+        }
+    }
+
+    private void scrollBy(int delta) {
+        MenuLayout.Layout l = layout();
+        int next = l.clampOffset(scrollOffset + delta);
+        if (next != scrollOffset) { scrollOffset = next; applyScroll(); }
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        MenuLayout.Layout l = layout();
+        if (l.scrollable() && scrollY != 0) {
+            scrollBy((scrollY < 0 ? 1 : -1) * (l.rowH() + l.gap()));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        MenuLayout.Layout l = layout();
+        if (l.scrollable()) {
+            if (keyCode == GLFW.GLFW_KEY_DOWN) { scrollBy(l.rowH() + l.gap()); return true; }
+            if (keyCode == GLFW.GLFW_KEY_UP) { scrollBy(-(l.rowH() + l.gap())); return true; }
+            if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+                scrollBy(l.viewportBottom() - l.viewportTop()); return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_PAGE_UP) {
+                scrollBy(-(l.viewportBottom() - l.viewportTop())); return true;
+            }
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private int thumbH(MenuLayout.Layout l) {
+        int trackH = l.viewportBottom() - l.viewportTop();
+        return Math.max(16, trackH * trackH / Math.max(1, l.contentH()));
+    }
+    private int thumbY(MenuLayout.Layout l) {
+        int trackH = l.viewportBottom() - l.viewportTop();
+        if (l.maxScroll() == 0) return l.viewportTop();
+        return l.viewportTop() + (trackH - thumbH(l)) * scrollOffset / l.maxScroll();
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        MenuLayout.Layout l = layout();
+        if (l.scrollable() && button == 0) {
+            // 點捲軸：拖曳捲動
+            if (mouseX >= scrollbarX() - 2 && mouseX <= scrollbarX() + 6
+                    && mouseY >= l.viewportTop() && mouseY <= l.viewportBottom()) {
+                draggingScrollbar = true;
+                dragScrollbarTo(mouseY);
+                return true;
+            }
+            // 可視區外（標題/底部提示區）不讓被裁切的按鈕吃到點擊
+            if (mouseX >= panelX() && mouseX <= panelX() + panelW()
+                    && (mouseY < l.viewportTop() || mouseY >= l.viewportBottom())) {
+                return true;
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private void dragScrollbarTo(double mouseY) {
+        MenuLayout.Layout l = layout();
+        int trackH = l.viewportBottom() - l.viewportTop();
+        int travel = Math.max(1, trackH - thumbH(l));
+        double frac = (mouseY - l.viewportTop() - thumbH(l) / 2.0) / travel;
+        scrollOffset = l.clampOffset((int) Math.round(frac * l.maxScroll()));
+        applyScroll();
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button,
+                                double dragX, double dragY) {
+        if (draggingScrollbar) { dragScrollbarTo(mouseY); return true; }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (draggingScrollbar) { draggingScrollbar = false; return true; }
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         int cx = this.width / 2;
-        int top = panelTop();
-        int panelH = 34 + 9 * rowH() + 8 * rowGap() + 16;
-        g.fill(cx - 130, top, cx + 130, top + panelH, 0xB0000000);
+        MenuLayout.Layout l = layout();
+        g.fill(panelX(), l.panelTop(), panelX() + panelW(),
+                l.panelTop() + l.panelH(), 0xB0000000);
+        // 按鈕只畫在可視區內，上下不溢出壓標題/提示
+        g.enableScissor(panelX(), l.viewportTop(), panelX() + panelW(), l.viewportBottom());
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta", cx, top + 7, 0xFFFFFF);
-        g.drawCenteredString(font, "右鍵 NPC 聊天・Shift+右鍵編輯", cx, top + 19, 0xA0A0A0);
-        if (!SeenTips.hasSeen("menu-first")) {
-            g.drawCenteredString(font, "第一次玩？先按「一鍵體驗小隊」", cx,
-                    top + panelH - 13, 0xFFD75E);
+        g.disableScissor();
+        g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta",
+                cx, l.panelTop() + 7, 0xFFFFFF);
+        g.drawCenteredString(font, "右鍵 NPC 聊天・Shift+右鍵編輯", cx, l.panelTop() + 19, 0xA0A0A0);
+        int footerY = l.panelTop() + l.panelH() - 13;
+        if (l.scrollable()) {
+            // 捲軸軌道＋滑塊＋提示，讓人知道下面還有
+            g.fill(scrollbarX(), l.viewportTop(), scrollbarX() + 4, l.viewportBottom(), 0x60FFFFFF);
+            g.fill(scrollbarX(), thumbY(l), scrollbarX() + 4, thumbY(l) + thumbH(l), 0xFFFFFFFF);
+            String hint = scrollOffset >= l.maxScroll() ? "↕ 已捲到底，滾輪往上回頂部"
+                    : "↕ 下面還有，滾輪往下滑";
+            g.drawCenteredString(font, hint, cx, footerY, 0xFFD75E);
+        } else if (!SeenTips.hasSeen("menu-first")) {
+            g.drawCenteredString(font, "第一次玩？先按「一鍵體驗小隊」", cx, footerY, 0xFFD75E);
         }
     }
 
