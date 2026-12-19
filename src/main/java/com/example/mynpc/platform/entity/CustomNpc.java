@@ -683,11 +683,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new RangedWeaponGoal());
         this.goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2D, true) {
+            // 狀態機真管攻擊：躺床/交易中不追打（惹毛反擊會先強制關交易叫醒，不受影響）
             @Override public boolean canUse() {
-                return (!hasRangedWeapon() || isRetaliateTarget(getTarget())) && super.canUse();
+                return (!hasRangedWeapon() || isRetaliateTarget(getTarget()))
+                        && !isSleeping() && tradingPlayer == null && super.canUse();
             }
             @Override public boolean canContinueToUse() {
-                return (!hasRangedWeapon() || isRetaliateTarget(getTarget())) && super.canContinueToUse();
+                return (!hasRangedWeapon() || isRetaliateTarget(getTarget()))
+                        && !isSleeping() && tradingPlayer == null && super.canContinueToUse();
             }
         });
         // 行為狀態機做成正式 Goal（佔 MOVE），不然 goalSelector 會把 tick 裡下的移動令停掉。
@@ -715,7 +718,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         RangedWeaponGoal() { setFlags(java.util.EnumSet.of(Flag.MOVE, Flag.LOOK)); }
         @Override public boolean canUse() {
             LivingEntity t = getTarget();
-            return hasRangedWeapon() && t != null && t.isAlive() && !isSleepPhase()
+            return hasRangedWeapon() && t != null && t.isAlive() && !isSleeping()
+                    && tradingPlayer == null
                     && !t.getUUID().equals(retaliateTargetUuid); // 惹毛就打只用近戰，不射惹他的人
         }
         @Override public boolean canContinueToUse() { return canUse(); }
@@ -761,6 +765,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     private boolean shouldAttack(LivingEntity target) {
+        // 睡中/交易/對話中不主動索敵（危機由被打/護主路徑觸發，不靠主動掃描打斷互動）
+        if (this.isSleeping() || tradingPlayer != null || isConversing()) return false;
         if (this.level() instanceof ServerLevel sl && !RelationService.rule(sl, "retaliate")) {
             return false; // 法則：反擊關閉不索敵
         }
@@ -1047,7 +1053,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     public boolean isSleepPhase() {
-        return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW && !isHired(); // 1.16.4 合約中不睡
+        return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW
+                && !isHired() && !isNightWatch(); // 合約中/夜哨不睡（夜哨時段本就不含SLEEP，雙保險）
     }
     // alpha1.16 單一權威狀態：所有「該做/不該做」查這裡，不再各存布林
     private final com.example.mynpc.core.NpcStateMachine.Tracker stateTracker =
@@ -1062,7 +1069,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         var next = com.example.mynpc.core.NpcStateMachine.decide(
             new com.example.mynpc.core.NpcStateMachine.Inputs(isAlive(), crisis, isHired(),
                 isConversing() || tradingPlayer != null, isNightWatch(), routePoints.size() >= 2,
-                ph, sleepPos != null || homePos != null, isSleeping()));
+                // hasHome=會找床睡：有錨點，或有行為會跑 sleepBehavior 就近找床（住家無店員）；
+                // Behavior.NONE 不跑睡覺行為才是 OFF_DUTY。以前只看 sleepPos/homePos，
+                // 住家無店員走去床邊時狀態是 OFF_DUTY（可閒聊/接僱傭），與真行為不符。
+                ph, sleepAnchor() != null || getBehavior() != Behavior.NONE, isSleeping()));
         if (level() instanceof ServerLevel sl) stateTracker.transition(next, sl.getGameTime(), false);
         return stateTracker.current() == com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
                 && next != com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
@@ -1070,6 +1080,43 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
     public boolean canDoNow(com.example.mynpc.core.NpcStateMachine.Action a) {
         return com.example.mynpc.core.NpcStateMachine.canDo(primaryState(), a);
+    }
+    // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
+    private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
+    private long lastIllegalLogTick = -1200;
+    public int stateBlockedCount() { return stateBlockedCount; }
+    public int stateSilentCount() { return stateSilentCount; }
+    public int illegalObservedCount() { return illegalObservedCount; }
+    public int stateFlipsLastMinute() {
+        return this.level() instanceof ServerLevel sl
+                ? stateTracker.flipsLastMinute(sl.getGameTime()) : 0;
+    }
+    public int stateMaxFlipsPerMinute() { return stateTracker.maxFlipsPerMinute(); }
+    /** 玩家入口被狀態擋下時記帳：reason 空白=靜默失敗，計 silent 並在 log 標出來。 */
+    private void noteStateRefusal(String what, String reason) {
+        stateBlockedCount++;
+        if (reason == null || reason.isBlank()) stateSilentCount++;
+        LOGGER.info("[MyNPC] state blocked npc={} what={} state={} reason={} blocked={} silent={}",
+                data.name, what, primaryState(), reason, stateBlockedCount, stateSilentCount);
+    }
+    /** 每秒稽核真行為違規組合（躺床僱傭/站崗躺床/躺著交易或鎖目標等）：
+     *  計數＋節流 log，夜哨站崗躺床直接叫醒自癒，其餘交既有 tick 收尾。 */
+    private void stateAuditTick(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now % 20 != Math.floorMod(this.getUUID().hashCode(), 20)) return;
+        var st = primaryState();
+        boolean illegal = com.example.mynpc.core.NpcStateMachine.illegalObserved(st,
+                isNightWatch(), isHired(), this.isSleeping(), tradingPlayer != null,
+                getTarget() != null && getTarget().isAlive());
+        if (!illegal) return;
+        illegalObservedCount++;
+        if (now - lastIllegalLogTick >= 1200) {
+            lastIllegalLogTick = now;
+            LOGGER.warn("[MyNPC] state illegal npc={} state={} nightWatch={} hired={} sleeping={} trading={} target={} count={}",
+                    data.name, st, isNightWatch(), isHired(), this.isSleeping(),
+                    tradingPlayer != null, getTarget() != null, illegalObservedCount);
+        }
+        if (this.isSleeping() && isNightWatch() && nightWatchDutyActive()) this.stopSleeping();
     }
 
     /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
@@ -1467,9 +1514,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       if(this.entityData.get(POSE)!=pose) this.entityData.set(POSE,pose);
       // captain aura every second
       double ar=com.example.mynpc.core.OrgModel.auraRadius(rankValue);
-      if(ar>0 && now%20==Math.floorMod(getUUID().hashCode(),20) && isAlive() && !isSleepPhase()){
+      if(ar>0 && now%20==Math.floorMod(getUUID().hashCode(),20) && isAlive() && !isSleepPhase() && !isSleeping()){
         for(CustomNpc ally: level.getEntitiesOfClass(CustomNpc.class,getBoundingBox().inflate(ar),
-            a->a!=this&&a.isAlive()&&com.example.mynpc.core.OrgModel.friendly(orgId,a.orgId,squadId,a.squadId))){
+            a->a!=this&&a.isAlive()&&com.example.mynpc.core.OrgTree.auraApplies(orgId,rankValue,a.orgId,a.rankValue))){ // 光環只給同組織低階
           ally.addEffect(new net.minecraft.world.effect.MobEffectInstance(
             net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE,60,
             com.example.mynpc.core.OrgModel.auraAmp(rankValue),true,false));
@@ -1481,7 +1528,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       }
       // mage real magic: beam instant + bolt projectile-like particles, no terrain damage, friendly exempt
       LivingEntity t=getTarget();
-      if(isMage()&&t!=null&&t.isAlive()&&now>=nextMagicTick&&!isSleepPhase()
+      if(isMage()&&t!=null&&t.isAlive()&&now>=nextMagicTick&&!isSleepPhase()&&!isSleeping()&&tradingPlayer==null
           &&distanceToSqr(t)<=24*24&&hasLineOfSight(t)){
         boolean friendlyTarget=t instanceof CustomNpc cn
           &&com.example.mynpc.core.OrgModel.magicFriendlyExempt(orgId,cn.orgId,squadId,cn.squadId);
@@ -1565,10 +1612,30 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      */
     public String tradeClosedReason() {
         if (!hasTrades()) return "";
+        if (this.isSleeping()) return "他睡了，明早再來。"; // 躺床中一律不開店（作息法則關閉也一樣）
         if (!(this.level() instanceof ServerLevel sl)) return "";
-        if (!RelationService.rule(sl, "schedule")) return "";
+        if (!RelationService.rule(sl, "schedule")) {
+            // 作息法則關閉=不打烊，但僱傭/危機/站崗/死亡仍由狀態機擋
+            var st = primaryState();
+            return com.example.mynpc.core.NpcStateMachine.canDo(st,
+                    com.example.mynpc.core.NpcStateMachine.Action.TRADE)
+                    || st == com.example.mynpc.core.NpcStateMachine.PrimaryState.OFF_DUTY
+                    || st == com.example.mynpc.core.NpcStateMachine.PrimaryState.GO_HOME
+                    || st == com.example.mynpc.core.NpcStateMachine.PrimaryState.SLEEPING
+                    ? "" : com.example.mynpc.core.NpcStateMachine.blockReason(st,
+                            com.example.mynpc.core.NpcStateMachine.Action.TRADE);
+        }
         Depth.Phase phase = effectivePhaseAt(sl.getDayTime());
-        if (phase == Depth.Phase.WORK) return "";
+        if (phase == Depth.Phase.WORK) {
+            // 狀態機真管交易：上班時段但僱傭中/危機/站崗/已死照樣不開店
+            // （以前只看時段，僱傭中的商人跟著僱主還能開交易、打架中也能賣）。
+            // 交易已開著時狀態是 INTERACTING，canDo TRADE 為真，不會誤關自己。
+            var st = primaryState();
+            return com.example.mynpc.core.NpcStateMachine.canDo(st,
+                    com.example.mynpc.core.NpcStateMachine.Action.TRADE) ? ""
+                    : com.example.mynpc.core.NpcStateMachine.blockReason(st,
+                            com.example.mynpc.core.NpcStateMachine.Action.TRADE);
+        }
         // 往後掃作息表找下次進入工作時段的時間（休息後可能直接接睡覺，不能只看 workStart）
         long t = Math.floorMod(sl.getDayTime(), 24000L);
         long reopen = t + 24000L;
@@ -1910,9 +1977,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (tradeStates.isEmpty()) return "我這裡不賣東西。";
         String closed = tradeClosedReason();
         if (!closed.isBlank()) {
+            noteStateRefusal("trade", closed);
             LOGGER.info("[MyNPC] trade refused (closed) npc={} phase={} reason={}",
                     data.name, currentPhase(), closed);
             return closed;
+        }
+        if (conversingWith != null && !conversingWith.equals(player.getUUID())) {
+            noteStateRefusal("trade-other-conversing", "等一下，我先招呼這位客人。");
+            return "等一下，我先招呼這位客人。";
         }
         int affinity = getAffinity(player.getUUID());
         if (Economy.refusesTrade(affinity)) {
@@ -2364,8 +2436,21 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (getAffinity(playerId) < hireDef.minAffinity()) return hireLine("refuse", "不接你的活。");
         if (getPatience(playerId) * 100 <= patienceMax * hireDef.refuseAtPatiencePercent())
             return hireLine("refuse", "現在沒力氣接活，改天再說。");
-        if (isSleepPhase()) return "打烊了，明早來。";
+        if (this.isSleeping() || isSleepPhase()) return "打烊了，明早來。";
         if (isWeak()) return "我剛回來，身體還沒好，改天再談。";
+        // 與他人互動中不接新僱傭（與本人對話面板按僱傭是正常路徑，不擋）
+        if ((tradingPlayer != null && !tradingPlayer.getUUID().equals(playerId))
+                || (conversingWith != null && !conversingWith.equals(playerId)))
+            return "等一下，我先招呼這位客人。";
+        // 狀態機真管僱傭：危機/站崗/回家睡覺/死亡不接新合約（以前只擋睡覺時段，
+        // 打架中、夜哨站崗中都能被僱走）。續約者已是 HIRED，豁免此表。
+        if (!isHiredBy(playerId)) {
+            var st = primaryState();
+            if (!com.example.mynpc.core.NpcStateMachine.canDo(st,
+                    com.example.mynpc.core.NpcStateMachine.Action.HIRE))
+                return com.example.mynpc.core.NpcStateMachine.blockReason(st,
+                        com.example.mynpc.core.NpcStateMachine.Action.HIRE);
+        }
         return null;
     }
     /** 成立/續約合約（付費已由呼叫端扣完或 grant 免費）。 */
@@ -2397,6 +2482,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public String tryHire(ServerPlayer player, int hiresOfPlayer, boolean allowRenew) {
         String refusal = hireRefusal(player.getUUID(), hiresOfPlayer, allowRenew);
         if (refusal != null) {
+            noteStateRefusal("hire", refusal);
             LOGGER.info("[MyNPC] hire refused npc={} player={} reason={}", data.name, player.getGameProfile().getName(), refusal);
             return data.name + "：" + refusal;
         }
@@ -3028,10 +3114,28 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     @Override
     public boolean doHurtTarget(Entity target) {
+        // 最後防線：躺床/交易中不命中（任何索敵路徑漏進來都擋下並清目標，不靜默）
+        if (!this.level().isClientSide && (this.isSleeping() || tradingPlayer != null)) {
+            if (getTarget() == target) setTarget(null);
+            illegalObservedCount++;
+            LOGGER.warn("[MyNPC] attack blocked npc={} state={} sleeping={} trading={} count={}",
+                    data.name, primaryState(), this.isSleeping(), tradingPlayer != null,
+                    illegalObservedCount);
+            return false;
+        }
         // 1.16.4 僱主保底：合約中永遠不打僱主（任何索敵路徑漏進來都擋下）
         if (!this.level().isClientSide && isHired() && target != null
                 && employerUuid.equals(target.getUUID())) {
             if (getTarget() == target) setTarget(null);
+            return false;
+        }
+        // 權力閉環階級差：低階不攻擊同組織高階（任何索敵路徑漏進來都擋下，同僱主保底層級）
+        if (!this.level().isClientSide && target instanceof CustomNpc superior
+                && !com.example.mynpc.core.OrgTree.mayAttack(orgId, rankValue,
+                        superior.orgId, superior.rankValue)) {
+            if (getTarget() == target) setTarget(null);
+            LOGGER.info("[MyNPC] rank hierarchy block npc={} rank={} target={} targetRank={} org={}",
+                    data.name, rankValue, superior.data.name, superior.rankValue, orgId);
             return false;
         }
         boolean wasAlive = target instanceof LivingEntity le0 && le0.isAlive();
@@ -3111,6 +3215,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setTarget(null);
             combat = null;
         }
+        stateAuditTick(serverLevel);
         chaseLeashTick(serverLevel);
         nightWatchLeashTick(serverLevel);
         protectEmployerTick(serverLevel);
@@ -3222,6 +3327,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (threat == null || !threat.isAlive() || threat == this || threat == employer) return;
         if (threat instanceof Player pl && (pl.isCreative() || pl.isSpectator())) return;
         if (threat instanceof CustomNpc other && other.isHiredBy(employerUuid)) return;
+        // 階級差：護主也不鎖同組織高階（doHurtTarget 會擋，提早不追才不鬼畜跟著跑）
+        if (threat instanceof CustomNpc other
+                && !com.example.mynpc.core.OrgTree.mayAttack(orgId, rankValue, other.orgId, other.rankValue)) return;
         if (!HireGuardPolicy.shouldLock(Math.sqrt(threat.distanceToSqr(employer)))) return; // Slice0 遲滯鎖定18格
         if (inReturnLock) returnToEmployerLockUntilTick = 0; // 護主優先，解除回主鎖
         if (getTarget() != threat) {
@@ -3234,6 +3342,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 主動索敵：守衛掃崗哨 16 格、跟隨中掃自己 12 格內的敵對生物（原生 MeleeAttackGoal 負責追打）。 */
     private void acquireTarget(ServerLevel level) {
+        if (this.isSleeping() || tradingPlayer != null || isConversing()) return;
         boolean guard = ("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null;
         boolean nightWatch = nightWatchDutyActive();
         if (!guard && !nightWatch && behavior != Behavior.FOLLOW) return;
@@ -3271,7 +3380,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && CustomNpc.this.getTarget() == null
                     && !CustomNpc.this.isConversing()
                     && CustomNpc.this.tradingPlayer == null
-                    && getBehavior() != Behavior.NONE;
+                    && getBehavior() != Behavior.NONE
+                    // 狀態機真管移動：躺床/死亡/互動中不下移動令（GO_HOME 可走去睡）
+                    && CustomNpc.this.canDoNow(
+                            com.example.mynpc.core.NpcStateMachine.Action.MOVE);
         }
         @Override public boolean canContinueToUse() { return canUse(); }
         @Override public void tick() {
@@ -3305,6 +3417,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     private void runBehavior(ServerLevel level) {
+        // 躺在床上不跑任何移動行為（模塊層攤位/路線以前沒查 isSleeping，
+        // 早上相位切 WORK 但還沒被叫醒的那幾 tick 會躺著被下 moveTo）
+        if (this.isSleeping()) {
+            if (currentPhase() != Depth.Phase.SLEEP && !isHired()) this.stopSleeping();
+            else return;
+        }
         Behavior b = getBehavior();
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
@@ -3595,6 +3713,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      */
     private void sleepBehavior(ServerLevel level) {
         if (this.isSleeping()) return;
+        // 狀態機真管睡覺：只有 GO_HOME/SLEEPING 能找床躺下
+        // （危機/僱傭/互動/夜哨狀態漏進來不睡，節流 log 不靜默）
+        if (!canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SLEEP)) {
+            long now = level.getGameTime();
+            if (now - lastIllegalLogTick >= 1200) {
+                lastIllegalLogTick = now;
+                LOGGER.warn("[MyNPC] sleep blocked npc={} state={} phase={}",
+                        data.name, primaryState(), currentPhase());
+            }
+            this.getNavigation().stop();
+            return;
+        }
         releaseBedClaim();
         BlockPos anchor = sleepAnchor();
         if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 36.0D) {
@@ -3912,7 +4042,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String sayLine(ServerLevel level, String line) {
         // 2.0.0-alpha0.1：睡著/作息睡眠時段不主動講話（閒置/社交/怕火怕水台詞全擋）；
         // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
-        if (!canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
+        if (this.isSleeping()
+                || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
             nextIdleTick = level.getGameTime() + 1200;
             return "";
         }

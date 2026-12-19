@@ -53,9 +53,9 @@ class GuiAuditTest {
     }
 
     @Test void menuCollapsedAndExpandedNoOverlapAnyScale() {
-        // Scale2 540 / Scale3 360 / Scale4 270 / 矮視窗 220,180；收合6列、展開11列
+        // Scale2 540 / Scale3 360 / Scale4 270 / 矮視窗 220,180；收合5列、展開9列
         for (int h : new int[]{540, 360, 270, 220, 180}) {
-            for (int rows : new int[]{5, 12}) {
+            for (int rows : new int[]{5, 9}) { // 三門收合5列/進階展開9列（人卡入口去重後）
                 var l = MenuLayout.compute(h, rows);
                 assertTrue(l.panelTop() >= 4, "h=" + h + " rows=" + rows);
                 assertTrue(l.panelTop() + l.panelH() <= h - 4, "h=" + h + " rows=" + rows);
@@ -72,5 +72,56 @@ class GuiAuditTest {
                     assertTrue(l.rowY(rows - 1, 0) + l.rowH() <= l.viewportBottom());
             }
         }
+    }
+
+    @Test void menuPersonCardEntrancesNotDuplicated() throws Exception {
+        // 人卡去重：god/create/org_ui 在 N 選單各只出現一份（全在「我的人」門內），
+        // 進階不得再放第二份上帝視角/創建/兵團；rows 公式與實際列數一致。
+        String src = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/MenuScreen.java"));
+        for (String action : new String[]{"\"god\"", "\"create\"", "\"org_ui\""}) {
+            long n = src.lines().filter(l -> l.contains(action) && !l.contains(".equals(")).count();
+            assertEquals(1, n, action + " 入口應只有一份，實際 " + n + " 行");
+        }
+        assertTrue(src.contains("peopleOpen"), "「我的人」門內展開遺失");
+        assertTrue(src.contains("advancedOpen ? 9 : 5"), "rows 公式與列數不一致會爆版/留白");
+        assertFalse(src.contains("上帝視角（關係與世界法則）"), "進階重複上帝視角入口又回來了");
+    }
+
+    @Test void orgScreenDropdownPresetsNoCycleClick() throws Exception {
+        // OrgScreen：組織/小隊/人數一律下拉（UiComponents），人數預設檔位，
+        // 不得退回點切換/+1 循環按；Esc 先關下拉、返回回「我的人」門。
+        String src = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/OrgScreen.java"));
+        assertTrue(src.contains("UiComponents.Dropdown"), "Org 未用共用下拉");
+        assertTrue(src.contains("COUNT_PRESETS = {3, 5, 10, 15, 20, 30}"), "人數預設檔位遺失");
+        assertFalse(src.contains("（點切換）"), "點切換循環按又回來了");
+        assertFalse(src.contains("hasShiftDown"), "人數 +1/-1 點按又回來了");
+        assertTrue(src.contains("new MenuScreen(true)"), "返回應回「我的人」門");
+        // 版面公式鏡像 OrgScreen.rowH/gap/headerH/panelH：Scale2/3/4 與矮視窗不爆版
+        for (int h : new int[]{540, 360, 270, 220, 180}) {
+            int rowH = h >= 340 ? 20 : h >= 240 ? 17 : 14;
+            int gap = h >= 240 ? 4 : 3;
+            int headerH = h < 240 ? 18 : 30;
+            int pad = h < 240 ? 6 : 12;
+            int panelH = pad + headerH + 8 * rowH + 7 * gap + pad;
+            int top = Math.max(4, (h - panelH) / 2);
+            assertTrue(top + panelH <= h - 4, "Org 爆版 h=" + h + " panelH=" + panelH);
+            assertTrue(rowH >= 14, "列高太矮點不到 h=" + h);
+        }
+        // 公式字串鎖定：改 OrgScreen 版面公式必須同步上面鏡像，否則此斷言先爆
+        assertTrue(src.contains("height >= 340 ? 20 : height >= 240 ? 17 : 14"));
+        assertTrue(src.contains("pad() + headerH() + ROWS * rowH() + (ROWS - 1) * gap() + pad()"));
+    }
+
+    @Test void createNpcConfirmAndPanelWidthGuards() throws Exception {
+        String src = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/CreateNpcScreen.java"));
+        // 名字空白按確認要退回基本頁（含裝備頁），不能留在子頁看不到名字框
+        assertTrue(src.contains("interactionPage = false; equipmentPage = false;"),
+                "confirm 名字空白漏清 equipmentPage");
+        // render 面板寬與 computeLayout 同公式，窄視窗底板不比內容窄
+        long n = src.lines().filter(l -> l.contains("Math.min(360, Math.max(160, this.width - 16))")).count();
+        assertEquals(2, n, "computeLayout/render 面板寬公式不一致");
     }
 }

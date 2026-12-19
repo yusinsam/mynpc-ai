@@ -337,6 +337,8 @@ public final class RelationService {
     public static void socialTick(ServerLevel level, CustomNpc npc) {
         if (npc.isHired() || npc.getBehavior() == CustomNpc.Behavior.FOLLOW) return;
         if (npc.isSleepPhase()) return;
+        // 狀態機真管移動：互動/躺床中社交迴避不把人拖走
+        if (!npc.canDoNow(com.example.mynpc.core.NpcStateMachine.Action.MOVE)) return;
         long now = level.getGameTime();
         for (CustomNpc other : loadedNpcs(level)) {
             if (other == npc || !other.isAlive()) continue;

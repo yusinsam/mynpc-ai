@@ -105,6 +105,25 @@ public final class GodService {
                     sendSnapshot(player, 0, 0, "", "", act.seq());
                 }
             }
+            case "orgOrder" -> {
+                // 權力閉環上帝下令：value=orgId|squadId|ORDER（squadId 空=全組織），
+                // 走既有 OrgService order 封包邏輯（顯式 id 路徑），結果白話回報＋刷新組織樹
+                String[] p = (act.value() == null ? "" : act.value()).split("\\|", -1);
+                if (p.length != 3) {
+                    player.sendSystemMessage(Component.literal("下令失敗：格式不對，先重新整理組織樹再點。"));
+                    return;
+                }
+                com.google.gson.JsonObject req = new com.google.gson.JsonObject();
+                req.addProperty("op", "order");
+                req.addProperty("orgId", p[0]);
+                req.addProperty("squadId", p[1]);
+                req.addProperty("order", p[2]);
+                String result = com.example.mynpc.platform.org.OrgService.handle(player, req.toString());
+                player.sendSystemMessage(Component.literal(result));
+                LOGGER.info("[MyNPC] god orgOrder player={} org={} squad={} order={} result={}",
+                        player.getGameProfile().getName(), p[0], p[1], p[2], result);
+                sendSnapshot(player, 0, 0, "", "", act.seq());
+            }
             default -> { }
         }
     }
@@ -201,6 +220,9 @@ public final class GodService {
             rules.add(o);
         }
         if (kind == 0 || kind == 3) root.add("rules", rules);
+        // 權力閉環：組織樹（勢力/階級/成員狀態）跟輕量快照一起送，組織樹分頁直接畫
+        if (kind == 0 || kind == 3)
+            root.add("orgTree", com.example.mynpc.platform.org.OrgService.treeJson(level));
         String json = root.toString();
         LOGGER.info("[MyNPC] god snapshot kind={} total={} page={}/{} bytes={} seq={}",
                 kind, total, page + 1, pages, json.length(), seq);

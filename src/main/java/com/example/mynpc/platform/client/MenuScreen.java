@@ -18,13 +18,18 @@ import java.util.List;
  * 更矮視窗用滾輪/拖捲軸/方向鍵捲動，所有按鈕都到得了。 */
 public class MenuScreen extends Screen {
     private boolean advancedOpen = false;
-    private int rows() { return advancedOpen ? 12 : 5; } // alpha1.16 三個門
+    private boolean peopleOpen = false; // 「我的人」門內：看全部/做新人/兵團，入口只此一份
+    private int rows() { return advancedOpen ? 9 : 5; } // alpha1.16 三個門；進階展開 9 列
     private final List<Button> rowButtons = new ArrayList<>();
     private int scrollOffset = 0;
     private boolean draggingScrollbar = false;
 
-    public MenuScreen() {
+    public MenuScreen() { this(false); }
+
+    /** 從兵團頁返回時直接回到「我的人」門內，不用再點一次。 */
+    MenuScreen(boolean peopleOpen) {
         super(Component.literal("MyNPC 選單"));
+        this.peopleOpen = peopleOpen;
     }
 
     private MenuLayout.Layout layout() { return MenuLayout.compute(this.height, rows()); }
@@ -45,26 +50,36 @@ public class MenuScreen extends Screen {
         scrollOffset = l.clampOffset(scrollOffset);
         int bw = buttonW(l);
         int x = this.width / 2 - bw / 2 - (l.scrollable() ? 5 : 0);
-        // alpha1.8：頂部只放我的場所/角色名冊/領魔杖，進階折疊到底部
         // alpha1.16 三個門：場所 / 我的人 / 魔杖；其餘全進進階摺疊，不再五個入口搶第一眼
-        List<String> labelList = new ArrayList<>(List.of(
-                "🏪 我的場所（圈建築・派人上班）",
-                "👤 我的人（看全部・做新人）",
-                "✨ 領取城鎮魔杖（圈建築・點站位）",
-                advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
-                "關閉（Esc）"));
-        List<String> actionList = new ArrayList<>(List.of(
-                "my_places", "god", "place_wand", "", ""));
-        if (advancedOpen) {
-            labelList.addAll(4, List.of(
-                    "➕ 創建新 NPC",
-                    "⚔ 組織兵團（批次造兵）",
-                    "👁 上帝視角（關係與世界法則）",
-                    "🕯 復活死亡的 NPC（找牧師）",
-                    "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
-                    "📐 繼續認領剛圈的建築",
-                    "❓ 怎麼玩（新手說明）"));
-            actionList.addAll(4, List.of("create", "org_ui", "god", "revive_list", "squad", "open_pending_place", ""));
+        // 人卡去重複：看全部(god)/做新人(create)/兵團(org_ui) 只在「我的人」門內各一份，
+        // 進階不再重複放上帝視角與創建（舊版 god 出現兩次、做新人標籤卻進不了人卡）。
+        List<String> labelList;
+        List<String> actionList;
+        if (peopleOpen) {
+            labelList = new ArrayList<>(List.of(
+                    "👁 看全部的人（編輯・關係・世界法則）",
+                    "➕ 做新人（人卡：名字・人設・工作）",
+                    "⚔ 組織兵團（批次造兵・下命令）",
+                    "← 回三個門",
+                    "關閉（Esc）"));
+            actionList = new ArrayList<>(List.of("god", "create", "org_ui", "back_people", ""));
+        } else {
+            labelList = new ArrayList<>(List.of(
+                    "🏪 我的場所（圈建築・派人上班）",
+                    "👤 我的人（看全部・做新人・兵團）",
+                    "✨ 領取城鎮魔杖（圈建築・點站位）",
+                    advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
+                    "關閉（Esc）"));
+            actionList = new ArrayList<>(List.of(
+                    "my_places", "people", "place_wand", "", ""));
+            if (advancedOpen) {
+                labelList.addAll(4, List.of(
+                        "🕯 復活死亡的 NPC（找牧師）",
+                        "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
+                        "📐 繼續認領剛圈的建築",
+                        "❓ 怎麼玩（新手說明）"));
+                actionList.addAll(4, List.of("revive_list", "squad", "open_pending_place", ""));
+            }
         }
         String[] labels = labelList.toArray(String[]::new);
         String[] actions = actionList.toArray(String[]::new);
@@ -76,6 +91,12 @@ public class MenuScreen extends Screen {
                 }
                 if (labels[idx].startsWith("❓")) { MinecraftHelp.open(this); return; }
                 if (labels[idx].startsWith("關閉")) { onClose(); return; }
+                if ("people".equals(actions[idx])) {
+                    peopleOpen = true; advancedOpen = false; scrollOffset = 0; init(); return;
+                }
+                if ("back_people".equals(actions[idx])) {
+                    peopleOpen = false; scrollOffset = 0; init(); return;
+                }
                 if ("org_ui".equals(actions[idx])) { net.minecraft.client.Minecraft.getInstance().setScreen(new OrgScreen()); return; }
                 PacketDistributor.sendToServer(new MenuPayloads.Action(actions[idx], ""));
                 onClose();
@@ -118,6 +139,9 @@ public class MenuScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && peopleOpen) {
+            peopleOpen = false; scrollOffset = 0; init(); return true; // Esc 先退回三個門
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && advancedOpen) {
             advancedOpen = false; scrollOffset = 0; init(); return true; // Esc 先收進階
         }
@@ -199,7 +223,8 @@ public class MenuScreen extends Screen {
         g.disableScissor();
         g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta",
                 cx, l.panelTop() + 7, 0xFFFFFF);
-        g.drawCenteredString(font, "右鍵 NPC 聊天・Shift+右鍵編輯", cx, l.panelTop() + 19, 0xA0A0A0);
+        g.drawCenteredString(font, peopleOpen ? "我的人：看全部・做新人・兵團"
+                : "右鍵 NPC 聊天・Shift+右鍵編輯", cx, l.panelTop() + 19, 0xA0A0A0);
         int footerY = l.panelTop() + l.panelH() - 13;
         if (l.scrollable()) {
             // 捲軸軌道＋滑塊＋提示，讓人知道下面還有
@@ -209,7 +234,7 @@ public class MenuScreen extends Screen {
                     : "↕ 下面還有，滾輪往下滑";
             g.drawCenteredString(font, hint, cx, footerY, 0xFFD75E);
         } else if (!SeenTips.hasSeen("menu-first")) {
-            g.drawCenteredString(font, "第一次玩？先領魔杖圈建築，或進階工具一鍵體驗", cx, footerY, 0xFFD75E);
+            g.drawCenteredString(font, "第一次玩？領魔杖圈建築，或到「我的人」做新人", cx, footerY, 0xFFD75E);
         }
     }
 
@@ -234,14 +259,14 @@ public class MenuScreen extends Screen {
         }
         private static final String[] LINES = {
                 "MyNPC 怎麼玩",
-                "1. 按 N 開選單 → 創建新 NPC，填名字和一句人設就好。",
+                "1. 按 N 開選單 → 我的人 → 做新人，填名字和一句人設就好。",
                 "2. 右鍵 NPC 直接聊天；交易、僱傭、任務、復活、贈書都在對話畫面按按鈕。",
                 "3. Shift+右鍵編輯他（職業點開列表直接選）。",
                 "4. 商人照作息開店：休息/睡覺打烊不能交易，開店再來。",
                 "5. 他有耐心和情緒：一直煩他他會翻臉，隔天就好。",
                 "6. 他會記得你說過的話，也會聽說村裡發生的事。",
                 "7. 他死了找牧師付綠寶石請回來，記憶還在（牧師不賣東西）。",
-                "8. 上帝視角看全部 NPC、關係和世界法則。",
+                "8. 我的人 → 看全部的人：全部 NPC、關係和世界法則。",
                 "AI 回話需要金鑰：config/mynpc.properties 填 Gemini 金鑰，",
                 "沒填也能玩，只是回話比較笨（簡易模式）。",
         };

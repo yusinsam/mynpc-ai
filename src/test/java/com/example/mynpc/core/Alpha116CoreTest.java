@@ -34,7 +34,46 @@ class Alpha116CoreTest{
  @Test void daySimulation(){
   var r=NpcStateMachine.simulateDay();
   assertTrue(r.ok(),r.timeline());assertEquals(0,r.illegal());
-  assertTrue(r.timeline().contains("夜哨"));assertTrue(r.timeline().contains("凱@0=HIRED"));}
+  assertEquals(0,r.silent(),r.timeline());assertEquals(0,r.failures(),r.timeline());
+  assertTrue(r.blocked()>100,"逐小時ShouldNOT應大量被擋且有原因:"+r.blocked());
+  assertTrue(r.maxFlipsPerMinute()<=21,"翻轉駐留失效:"+r.maxFlipsPerMinute());
+  assertTrue(r.timeline().contains("夜哨"));assertTrue(r.timeline().contains("凱@0=HIRED"));
+  assertTrue(r.timeline().contains("店員@22=GO_HOME"),r.timeline()); // 住家無走去找床
+  assertTrue(r.timeline().contains("店員@23=SLEEPING"),r.timeline()); // 就近床躺下
+  assertTrue(r.timeline().contains("夜哨@18=GUARD_POST"),r.timeline());
+  assertTrue(r.timeline().contains("店長@6=WORK"),r.timeline());}
+ @Test void canDoTrueBehaviorMatrix(){
+  var S=NpcStateMachine.PrimaryState.class;var A=NpcStateMachine.Action.class;
+  // 每個狀態每個動作：擋下必有白話原因（silent=0 的查表保證）
+  for(var st:S.getEnumConstants())for(var a:A.getEnumConstants())
+   assertEquals(NpcStateMachine.canDo(st,a),NpcStateMachine.blockReason(st,a).isBlank(),
+    st+" "+a);
+  // 僱傭/站崗/危機上班時段也不交易不接僱傭；對話面板可交易可僱傭不可移動
+  assertFalse(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.HIRED,NpcStateMachine.Action.TRADE));
+  assertFalse(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.GUARD_PATROL,NpcStateMachine.Action.TRADE));
+  assertFalse(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.CRISIS,NpcStateMachine.Action.HIRE));
+  assertTrue(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.INTERACTING,NpcStateMachine.Action.HIRE));
+  assertFalse(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.INTERACTING,NpcStateMachine.Action.MOVE));
+  assertTrue(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.GO_HOME,NpcStateMachine.Action.MOVE));
+  assertFalse(NpcStateMachine.canDo(NpcStateMachine.PrimaryState.SLEEPING,NpcStateMachine.Action.MOVE));}
+ @Test void illegalObservedTrueBehavior(){
+  var S=NpcStateMachine.PrimaryState.class;
+  assertTrue(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.HIRED,false,true,true,false,false)); // 合約中躺床
+  assertTrue(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.GUARD_POST,true,false,true,false,false)); // 站崗躺床
+  assertTrue(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.INTERACTING,false,false,true,true,false)); // 躺著交易
+  assertTrue(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.SLEEPING,false,false,true,false,true)); // 躺著鎖目標
+  assertFalse(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.SLEEPING,false,false,true,false,false));
+  assertFalse(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.INTERACTING,false,false,false,true,false));
+  assertFalse(NpcStateMachine.illegalObserved(NpcStateMachine.PrimaryState.HIRED,false,true,false,false,true));}
+ @Test void trackerEventDrivenNoDwellAndFlipCounts(){
+  var t=new NpcStateMachine.Tracker();
+  assertTrue(t.transition(NpcStateMachine.PrimaryState.WORK,0,false));
+  assertTrue(t.transition(NpcStateMachine.PrimaryState.GO_HOME,10,false)); // 回家不吃駐留
+  assertTrue(t.transition(NpcStateMachine.PrimaryState.SLEEPING,20,false));
+  assertTrue(t.transition(NpcStateMachine.PrimaryState.WORK,30,false)); // 出睡立刻上班
+  assertFalse(t.transition(NpcStateMachine.PrimaryState.OFF_DUTY,40,false)); // 作息邊界吃駐留
+  assertEquals(4,t.totalFlips());assertEquals(4,t.maxFlipsPerMinute());
+  assertEquals(4,t.flipsLastMinute(30));assertEquals(0,t.flipsLastMinute(5000));}
  @Test void migrationFixtures()throws Exception{
   for(String f:new String[]{"npc-1.16.6.json","npc-alpha1.json"}){
    try(InputStream is=getClass().getResourceAsStream("/migrations/"+f)){

@@ -1150,7 +1150,7 @@ public class CreateNpcScreen extends Screen {
             statusLine = "名字不能空，先幫他取個名字。";
             advancedPage = false; professionPage = false;
             skinPage = false; factionPage = false; factionCustomEditing = false; behaviorPage = false;
-            schedulePage = false; tradePage = false; interactionPage = false;
+            schedulePage = false; tradePage = false; interactionPage = false; equipmentPage = false;
             rebuildWidgets();
             return;
         }
@@ -1206,7 +1206,7 @@ public class CreateNpcScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         computeLayout();
         int cx = this.width / 2;
-        int panelW = Math.min(360, this.width - 16);
+        int panelW = Math.min(360, Math.max(160, this.width - 16)); // 與 computeLayout 同公式
         g.fill(cx - panelW / 2, layPanelTop, cx + panelW / 2, layPanelBottom, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"

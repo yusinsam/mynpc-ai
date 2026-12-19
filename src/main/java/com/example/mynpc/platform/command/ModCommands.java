@@ -197,10 +197,28 @@ public final class ModCommands {
                     })))
                 .then(Commands.literal("daytest").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var r = com.example.mynpc.core.NpcStateMachine.simulateDay();
+                    // 真行為稽核：掃全維度已載入 NPC 的即時狀態與計數，不只純函式模擬
+                    int live = 0, liveIllegal = 0, liveBlocked = 0, liveSilent = 0, liveMaxFlips = 0;
+                    var hist = new java.util.TreeMap<String, Integer>();
+                    for (ServerLevel dim : ctx.getSource().getServer().getAllLevels())
+                        for (var e : dim.getAllEntities())
+                            if (e instanceof CustomNpc npc && npc.isAlive()) {
+                                live++;
+                                hist.merge(npc.primaryState().name(), 1, Integer::sum);
+                                liveIllegal += npc.illegalObservedCount();
+                                liveBlocked += npc.stateBlockedCount();
+                                liveSilent += npc.stateSilentCount();
+                                liveMaxFlips = Math.max(liveMaxFlips, npc.stateMaxFlipsPerMinute());
+                            }
                     String msg = "[MyNPC] daytest ok=" + r.ok() + " illegal=" + r.illegal()
+                            + " blocked=" + r.blocked() + " silent=" + r.silent()
+                            + " failures=" + r.failures() + " maxFlipsPerMinute=" + r.maxFlipsPerMinute()
+                            + " liveNpcs=" + live + " liveStates=" + hist
+                            + " liveIllegal=" + liveIllegal + " liveBlocked=" + liveBlocked
+                            + " liveSilent=" + liveSilent + " liveMaxFlipsPerMinute=" + liveMaxFlips
                             + " timeline=" + r.timeline();
                     ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
-                    return r.ok() ? 1 : 0;
+                    return r.ok() && liveSilent == 0 ? 1 : 0;
                 }))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null

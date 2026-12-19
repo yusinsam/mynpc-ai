@@ -33,13 +33,14 @@ import java.util.List;
  * 修總覽舊排行列攔走關係圖明細欄點擊；Esc 第 1 次只關明細欄。
  */
 public class GodScreen extends Screen {
-    private static final String[] TABS = {"總覽", "詳情", "關係圖", "歷史年表", "世界法則"};
-    private static final String[] TABS_SHORT = {"總覽", "詳情", "關係", "年表", "法則"};
+    private static final String[] TABS = {"總覽", "詳情", "關係圖", "歷史年表", "世界法則", "組織樹"};
+    private static final String[] TABS_SHORT = {"總覽", "詳情", "關係", "年表", "法則", "組織"};
     private static final int TAB_SUMMARY = 0;
     private static final int TAB_DETAIL = 1;
     private static final int TAB_GRAPH = 2;
     private static final int TAB_HISTORY = 3;
     private static final int TAB_RULES = 4;
+    private static final int TAB_ORG = 5; // 權力閉環：組織樹＋上帝下令
     private static final int ROW_H = 26;
     private JsonObject data = new JsonObject();
     private int tab = TAB_DETAIL; // 預設開詳情
@@ -67,6 +68,11 @@ public class GodScreen extends Screen {
     private final List<int[]> nodeBoxes = new ArrayList<>();
     private final List<int[]> capsuleBoxes = new ArrayList<>();
     private final List<int[]> rankBoxes = new ArrayList<>();
+    // 組織樹：可點列（組織/小隊）命中區＋目前下令對象（squadId 空=全組織）
+    private final List<int[]> orgBoxes = new ArrayList<>();
+    private final List<String[]> orgBoxTargets = new ArrayList<>(); // {orgId,squadId,label}
+    private int orgScroll = 0, orgContentH = 0;
+    private String orgTargetOrg = "", orgTargetSquad = "", orgTargetLabel = "";
     // 1.16.4 關係圖相機（地圖式平移/縮放）
     private double panX = 0;
     private double panY = 0;
@@ -194,6 +200,7 @@ public class GodScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                         switchTab(t);
                         if (t == TAB_HISTORY) request(2);
+                        if (t == TAB_ORG) request(0); // 組織樹跟輕量快照一起刷新
                         rebuildWidgets();
                     }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
         }
@@ -222,6 +229,18 @@ public class GodScreen extends Screen {
             if (tab == TAB_GRAPH) addRenderableWidget(Button.builder(Component.literal("重置視角"),
                     b -> resetGraphView())
                     .bounds(centerX() + centerW() - 76, by, 76, 18).build());
+        }
+        if (tab == TAB_ORG) {
+            // 上帝下令三鈕：召集=跟隨我、待命=原地、巡邏；對象先點組織/小隊列選
+            int by = height - 24, bw = 64;
+            String[][] orders = {{"召集", "FOLLOW"}, {"待命", "STAY"}, {"巡邏", "PATROL"}};
+            for (int i = 0; i < orders.length; i++) {
+                String order = orders[i][1];
+                addRenderableWidget(Button.builder(Component.literal(orders[i][0]),
+                        b -> { if (!orgTargetOrg.isBlank())
+                            action("orgOrder", "", orgTargetOrg + "|" + orgTargetSquad + "|" + order); })
+                        .bounds(centerX() + i * (bw + 4), by, bw, 18).build());
+            }
         }
         if (tab == TAB_RULES && data.has("rules")) {
             JsonArray rules = data.getAsJsonArray("rules");
@@ -252,6 +271,8 @@ public class GodScreen extends Screen {
         selectedEdge = -1; // 切分頁清明細欄，不殘留到別頁
         detailPanelScroll = 0;
         rankBoxes.clear();
+        orgBoxes.clear();
+        orgBoxTargets.clear();
         nodeBoxes.clear();
         capsuleBoxes.clear();
         graphDragging = false;
@@ -293,6 +314,7 @@ public class GodScreen extends Screen {
             case TAB_GRAPH -> renderGraphPage(g, mouseX, mouseY);
             case TAB_HISTORY -> renderHistory(g);
             case TAB_RULES -> renderRules(g);
+            case TAB_ORG -> renderOrgTab(g, mouseX, mouseY);
             default -> { }
         }
     }
@@ -489,6 +511,112 @@ public class GodScreen extends Screen {
             g.drawString(font, "（詳情滾輪捲動 " + (detailScroll + 1) + "/"
                     + wrapped.size() + " 行）", rx, bottom + 2, 0x888888);
         }
+    }
+
+    /**
+     * 權力閉環組織樹分頁：組織（勢力分佈）→小隊（現行命令）→階級層→成員（階級/勢力/狀態）。
+     * 點組織列=下令對象全組織，點小隊列=只該隊；底部三鈕召集/待命/巡邏走 orgOrder。
+     * 只顯示已載入區塊成員（Server 快照範圍），空組織也列出不消失。
+     */
+    private void renderOrgTab(GuiGraphics g, int mouseX, int mouseY) {
+        orgBoxes.clear();
+        orgBoxTargets.clear();
+        int px = centerX();
+        int pw = centerW() - 4;
+        int top = 34, bottom = height - 48; // 留下令對象行＋三鈕
+        g.drawString(font, trunc("組織樹（點組織/小隊選下令對象，滾輪捲動）", pw), px, top, 0xFFFFAA);
+        if (!data.has("orgTree")) {
+            g.drawString(font, "載入組織樹中…（按重新整理）", px, top + 16, 0xAAAAAA);
+            return;
+        }
+        JsonArray orgs = data.getAsJsonObject("orgTree").getAsJsonArray("orgs");
+        if (orgs.isEmpty()) {
+            g.drawString(font, trunc("還沒有組織。用組織兵團批次造兵，或先指派 NPC 組織。", pw),
+                    px, top + 16, 0xAAAAAA);
+        }
+        int viewH = Math.max(24, bottom - (top + 16));
+        int maxScroll = Math.max(0, (orgContentH - viewH + 11) / 12);
+        orgScroll = Math.max(0, Math.min(maxScroll, orgScroll));
+        g.enableScissor(px, top + 14, px + pw, bottom);
+        int y = top + 16 - orgScroll * 12;
+        for (JsonElement oe : orgs) {
+            JsonObject o = oe.getAsJsonObject();
+            String orgId = str(o, "id");
+            StringBuilder factions = new StringBuilder();
+            for (JsonElement fe : o.getAsJsonArray("factions")) {
+                JsonObject f = fe.getAsJsonObject();
+                if (!factions.isEmpty()) factions.append("、");
+                factions.append(str(f, "name")).append("×").append(f.get("count").getAsInt());
+            }
+            boolean orgSel = orgId.equals(orgTargetOrg) && orgTargetSquad.isBlank();
+            y = orgRow(g, px, y, pw, top + 14, bottom,
+                    "🏰 " + str(o, "name") + "（" + o.get("memberCount").getAsInt() + " 人"
+                            + (factions.isEmpty() ? "" : "・勢力：" + factions) + "）",
+                    orgSel ? 0xFFFFCC44 : 0xFFFFFF, mouseX, mouseY,
+                    new String[]{orgId, "", "整個組織「" + str(o, "name") + "」"});
+            for (JsonElement se : o.getAsJsonArray("squads")) {
+                JsonObject sq = se.getAsJsonObject();
+                boolean sqSel = orgId.equals(orgTargetOrg) && str(sq, "id").equals(orgTargetSquad);
+                y = orgRow(g, px + 12, y, pw - 12, top + 14, bottom,
+                        "⚔ " + str(sq, "name") + "（" + sq.get("memberCount").getAsInt()
+                                + " 人・命令：" + str(sq, "orderLabel") + "）",
+                        sqSel ? 0xFFFFCC44 : 0xFFCCDDFF, mouseX, mouseY,
+                        new String[]{orgId, str(sq, "id"),
+                                "小隊「" + str(o, "name") + "／" + str(sq, "name") + "」"});
+                y = renderOrgTiers(g, px + 24, y, pw - 24, sq.getAsJsonArray("tiers"));
+            }
+            JsonArray unassigned = o.getAsJsonArray("unassigned");
+            if (!unassigned.isEmpty()) {
+                g.drawString(font, trunc("未編隊：", pw - 12), px + 12, y, 0xFFAAAAAA);
+                y += 12;
+                y = renderOrgTiers(g, px + 24, y, pw - 24, unassigned);
+            }
+            y += 6;
+        }
+        orgContentH = y + orgScroll * 12 - (top + 16);
+        g.disableScissor();
+        if (orgContentH > viewH)
+            drawScrollbar(g, px + pw - 4, top + 16, bottom,
+                    Math.max(1, orgContentH / 12), Math.max(1, viewH / 12), orgScroll);
+        g.drawString(font, trunc(orgTargetOrg.isBlank()
+                        ? "下令對象：未選（先點上面的組織或小隊）"
+                        : "下令對象：" + orgTargetLabel + " → 按下方召集/待命/巡邏", pw),
+                px, bottom + 4, orgTargetOrg.isBlank() ? 0xFFAAAAAA : 0xFFFFCC44);
+    }
+
+    /** 組織/小隊可點列：選中高亮、hover 微亮，命中區只給可見列（scissor 外不給）。 */
+    private int orgRow(GuiGraphics g, int x, int y, int w, int clipTop, int clipBottom,
+                       String label, int color, int mouseX, int mouseY, String[] target) {
+        if (y >= clipTop && y + 12 <= clipBottom) {
+            boolean sel = target[0].equals(orgTargetOrg) && target[1].equals(orgTargetSquad)
+                    && !orgTargetOrg.isBlank();
+            if (sel) g.fill(x - 2, y - 1, x + w, y + 11, 0x604466AA);
+            else if (mouseX >= x && mouseX < x + w && mouseY >= y - 1 && mouseY < y + 11)
+                g.fill(x - 2, y - 1, x + w, y + 11, 0x40FFFFFF);
+            orgBoxes.add(new int[]{x, y - 1, w, 12});
+            orgBoxTargets.add(target);
+        }
+        g.drawString(font, trunc(label, w), x, y, color);
+        return y + 13;
+    }
+
+    private int renderOrgTiers(GuiGraphics g, int x, int y, int w, JsonArray tiers) {
+        for (JsonElement te : tiers) {
+            JsonObject t = te.getAsJsonObject();
+            g.drawString(font, trunc("【" + str(t, "label") + "】", w), x, y, 0xFF88CC88);
+            y += 12;
+            for (JsonElement me : t.getAsJsonArray("members")) {
+                JsonObject m = me.getAsJsonObject();
+                String title = str(m, "title");
+                g.drawString(font, trunc("・" + str(m, "name")
+                                + (title.isBlank() ? "" : "（" + title + "）")
+                                + " 階級" + m.get("rank").getAsInt()
+                                + "・" + str(m, "faction") + "・" + str(m, "state"), w - 12),
+                        x + 12, y, 0xFFDDDDDD);
+                y += 12;
+            }
+        }
+        return y;
     }
 
     private void renderRules(GuiGraphics g) {
@@ -799,6 +927,8 @@ public class GodScreen extends Screen {
             detailScroll = Math.max(0, detailScroll + dir);
         else if (inCenter && tab == TAB_SUMMARY)
             factorScroll = Math.max(0, Math.min(summaryMaxScroll, factorScroll + dir));
+        else if (inCenter && tab == TAB_ORG)
+            orgScroll = Math.max(0, orgScroll + dir);
         else return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
         return true;
     }
@@ -828,6 +958,15 @@ public class GodScreen extends Screen {
         if (tab == TAB_SUMMARY) {
             for (int[] box : rankBoxes) {
                 if (inBox(mouseX, mouseY, box)) { setSelectedEdge(box[4]); return true; }
+            }
+        }
+        if (tab == TAB_ORG && button == 0) {
+            for (int i = 0; i < orgBoxes.size(); i++) {
+                if (inBox(mouseX, mouseY, orgBoxes.get(i)) && i < orgBoxTargets.size()) {
+                    String[] t = orgBoxTargets.get(i);
+                    orgTargetOrg = t[0]; orgTargetSquad = t[1]; orgTargetLabel = t[2];
+                    return true;
+                }
             }
         }
         if (button == 0 && inGraphArea(mouseX, mouseY)) {
