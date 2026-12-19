@@ -49,6 +49,25 @@ public final class NpcSpawner {
         return npc;
     }
 
+    /**
+     * Slice3 隨機事件臨時 NPC：進世界前先標 ephemeral（不存檔/不進名冊），
+     * preAdd 讓事件導演在 EntityJoinLevel 前登記 actor，join 掃除才不會誤殺。
+     */
+    public static CustomNpc spawnEphemeral(ServerLevel level, Vec3 pos, float yaw,
+            String name, String profession, String persona, int skinId,
+            String eventId, String role, java.util.function.Consumer<CustomNpc> preAdd) {
+        CustomNpc npc = ModEntities.NPC.get().create(level);
+        if (npc == null) throw new IllegalArgumentException("生成失敗（實體建立不起來）");
+        npc.moveTo(pos.x, pos.y, pos.z, yaw, 0.0F);
+        npc.applyData(NpcData.create(name, profession, persona, "", Math.max(0, Math.min(SKIN_COUNT - 1, skinId))));
+        npc.applyDepthPreset(DepthPreset.DEFAULT);
+        npc.markEphemeral(eventId, role);
+        npc.setBehavior(CustomNpc.Behavior.STAY, null);
+        if (preAdd != null) preAdd.accept(npc);
+        level.addFreshEntity(npc);
+        return npc;
+    }
+
     /** 1.7 GUI 進階創建：職業/特質/耐心/秘密/勢力一次套好。 */
     public static CustomNpc spawnAdvanced(ServerLevel level, Vec3 pos, float yaw,
                                           String name, String persona, int skinId, String extraJson) {

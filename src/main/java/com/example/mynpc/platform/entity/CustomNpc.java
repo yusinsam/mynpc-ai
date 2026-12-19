@@ -253,6 +253,26 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String orgId=""; private String squadId=""; private int rankValue=0;
     private String rankTitle=""; private String tier="HERO"; private long nextMagicTick=-1;
     private long poseUntilTick=-1;
+    // Slice3 隨機事件臨時 NPC：不存檔/不進名冊/不可復活/裝備零掉落，升格才轉具名
+    private boolean ephemeral=false; private String encounterId=""; private String encounterRole="";
+    public boolean isEphemeral(){return ephemeral;}
+    public String getEncounterId(){return encounterId;}
+    public String getEncounterRole(){return encounterRole;}
+    public void markEphemeral(String eventId,String role){
+      ephemeral=true;encounterId=eventId==null?"":eventId;encounterRole=role==null?"":role;
+      setCanPickUpLoot(false);
+      for(net.minecraft.world.entity.EquipmentSlot slot:net.minecraft.world.entity.EquipmentSlot.values())
+        setDropChance(slot,0.0F);}
+    /** 升格具名：翻轉 ephemeral，之後正常存檔/名冊（呼叫端負責 onSpawn 同步）。 */
+    public void promoteToNamed(){
+      ephemeral=false;encounterId="";encounterRole="";setPersistenceRequired();
+      setCanPickUpLoot(false);
+      pinMemory("曾在路上與玩家相遇，被邀請留下來成為具名居民");}
+    @Override public boolean shouldBeSaved(){return !ephemeral && super.shouldBeSaved();}
+    @Override public boolean removeWhenFarAway(double dist){return ephemeral || super.removeWhenFarAway(dist);}
+    @Override public boolean canBeLeashed(){return !ephemeral && super.canBeLeashed();}
+    @Override public boolean startRiding(Entity vehicle,boolean force){
+      return !ephemeral && super.startRiding(vehicle,force);}
     public String getOrgId(){return orgId;} public String getSquadId(){return squadId;}
     public int getRankValue(){return rankValue;} public String getRankTitle(){return rankTitle;}
     public boolean isUnit(){return "UNIT".equals(tier);}
@@ -2788,6 +2808,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 1.6.1 只認主手：雙手各觸發一次會讓交易/對話介面閃現消失
         if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         if (!this.level().isClientSide && player instanceof ServerPlayer serverPlayer) {
+            // Slice3 臨時 NPC：右鍵只開結構化選項（零 LLM），不開編輯/交易/僱傭防劫持
+            if (ephemeral) {
+                com.example.mynpc.platform.encounter.EncounterDirector.interact(serverPlayer, this);
+                return InteractionResult.SUCCESS;
+            }
             // 7d 僱傭付費：手拿綠寶石＋蹲下右鍵（防誤觸：沒拿不扣）；OP 空手蹲下仍開編輯。
             if (player.isShiftKeyDown() && canHire && hireDef != null
                     && player.getMainHandItem().is(itemOf(hireDef.price()) == null ? Items.AIR : itemOf(hireDef.price()))) {
@@ -2924,7 +2949,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 addAffinity(attacker.getUUID(), Traits.attackAffinityPenalty(traits), "hurt");
                 pinMemory("曾被玩家攻擊，心裡有疙瘩");
                 // 1.5 八卦：攻擊是大事，熱度高（同玩家同天只傳一條，防刷在事實表）
-                if (this.level() instanceof ServerLevel sl) {
+                // Slice3 臨時 NPC 不寫持久八卦
+                if (!ephemeral && this.level() instanceof ServerLevel sl) {
                     RelationService.recordEvent(sl, "attack", -1, attacker.getUUID(), this, 3,
                             "玩家攻擊了" + data.name);
                 }
@@ -2943,7 +2969,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
         }
         // 1.5 關係網：死亡是全村大事，事實＋名冊/關係邊標 gone（邊保留不刪）
-        if (!this.level().isClientSide && this.level() instanceof ServerLevel sl) {
+        // Slice3 臨時 NPC 不進名冊/不可復活，死亡只由事件導演回收
+        if (!ephemeral && !this.level().isClientSide && this.level() instanceof ServerLevel sl) {
             UUID killer = cause.getEntity() instanceof Player pl ? pl.getUUID() : new UUID(0, 0);
             RelationService.recordEvent(sl, "death", -1, killer, this, 3,
                     data.name + "死了");
@@ -2962,7 +2989,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 死亡/丟棄清僱傭登記；UNLOADED/CHANGED_DIMENSION 保留（卸載/跨維度仍佔上限）
         if (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)
             HIRE_REGISTRY.remove(getUUID());
-        if (!this.level().isClientSide && this.level() instanceof ServerLevel sl
+        if (!ephemeral && !this.level().isClientSide && this.level() instanceof ServerLevel sl
                 && (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)) {
             RelationService.onNpcGone(sl, this);
             ChatService.onNpcRemoved(this);
@@ -3069,16 +3096,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         slice2Tick(serverLevel);
         waterFearTick(serverLevel);
         fireFearTick(serverLevel);
-        if(!isUnit()) maybeIdleLine(serverLevel);
-        depthTick(serverLevel);
+        if(!isUnit() && !ephemeral) maybeIdleLine(serverLevel);
+        if(!ephemeral) depthTick(serverLevel);
         // 1.5 總名冊同步（每 5 秒錯開）＋社交互動檢查（每秒錯開，零 API）
         long gt = serverLevel.getGameTime();
         int offset = Math.floorMod(this.getUUID().hashCode(), 100);
-        if (gt % 100 == offset) RelationService.syncRegistry(serverLevel, this);
-        if (!isUnit() && gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
+        if (!ephemeral && gt % 100 == offset) RelationService.syncRegistry(serverLevel, this);
+        if (!ephemeral && !isUnit() && gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
         if (serverLevel.getGameTime() % 20 == 0) contractTick(serverLevel);
         // alpha1.7：同店站位同格自癒（舊存檔擠櫃台），10秒節流+UUID錯峰
-        if (serverLevel.getGameTime() % 200 == Math.floorMod(getUUID().hashCode(), 200))
+        if (!ephemeral && serverLevel.getGameTime() % 200 == Math.floorMod(getUUID().hashCode(), 200))
             com.example.mynpc.platform.place.PlaceService.rebalanceIfDuplicate(serverLevel, this);
         // 審查第 4/6 項：交易中狀態變化關介面（死亡/打烊/好感拒絕/走遠/玩家已關介面清鎖）
         if (tradingPlayer != null) {
@@ -3995,6 +4022,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tag.putString("FactionId", factionId);
         tag.putString("OrgId",orgId);tag.putString("SquadId",squadId);
         tag.putInt("RankValue",rankValue);tag.putString("RankTitle",rankTitle);tag.putString("Tier",tier);
+        tag.putBoolean("Ephemeral",ephemeral);tag.putString("EncounterId",encounterId);tag.putString("EncounterRole",encounterRole);
         tag.putBoolean("CanRevive", canRevive);
         tag.putInt("ReviveCostTier", reviveCostTier);
         tag.putBoolean("PermanentDeath", permanentDeath);
@@ -4359,6 +4387,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         orgId=tag.getString("OrgId");squadId=tag.getString("SquadId");
         rankValue=Math.max(0,Math.min(100,tag.getInt("RankValue")));rankTitle=tag.getString("RankTitle");
         tier="UNIT".equals(tag.getString("Tier"))?"UNIT":"HERO";
+        ephemeral=tag.getBoolean("Ephemeral");encounterId=tag.getString("EncounterId");encounterRole=tag.getString("EncounterRole");
+        if(ephemeral){setCanPickUpLoot(false);}
         placeId = tag.getString("PlaceId");
         archetypeId = tag.getString("ArchetypeId");
         dangerMode = tag.contains("DangerMode") ? tag.getString("DangerMode") : "FLEE";
@@ -4419,6 +4449,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     @Override
     public boolean isPersistenceRequired() {
-        return true;
+        return !ephemeral;
     }
 }

@@ -126,6 +126,24 @@ public final class NpcRegistryData extends SavedData {
     public boolean ruleRetaliate = true;
     public boolean rulePatience = true;
     public boolean ruleAffinityPrice = true;
+    /** Slice3 隨機事件世界總開關（預設開；舊存檔缺欄位=開）。 */
+    public boolean ruleRandomEvents = true;
+    /** Slice3 每人獨立開關：關閉隨機事件的玩家（持久化）。 */
+    private final Set<String> encounterOptOut = new LinkedHashSet<>();
+    /** Slice3 每日獎勵計數 key=玩家uuid|遊戲日 -> [有獎勵事件數, 綠寶石數]。 */
+    private final Map<String, int[]> encounterDaily = new LinkedHashMap<>();
+    public boolean encounterOptedOut(UUID id){return id!=null&&encounterOptOut.contains(id.toString());}
+    public void setEncounterOptOut(UUID id,boolean out){
+        if(id==null)return;
+        if(out)encounterOptOut.add(id.toString());else encounterOptOut.remove(id.toString());
+        setDirty();}
+    public int[] encounterDaily(UUID id,long day){
+        int[] v=encounterDaily.get(id+"|"+day);return v==null?new int[]{0,0}:v.clone();}
+    public void addEncounterReward(UUID id,long day,int emeralds){
+        // 只留近 7 天，避免無限成長
+        encounterDaily.keySet().removeIf(k->{try{return Long.parseLong(k.substring(k.lastIndexOf('|')+1))<day-7;}catch(Exception e){return true;}});
+        int[] v=encounterDaily.computeIfAbsent(id+"|"+day,k->new int[]{0,0});
+        v[0]++;v[1]+=Math.max(0,emeralds);setDirty();}
     public boolean rule(String name) {
         return switch (name) {
             case "gossip" -> ruleGossip;
@@ -134,6 +152,7 @@ public final class NpcRegistryData extends SavedData {
             case "retaliate" -> ruleRetaliate;
             case "patience" -> rulePatience;
             case "affinityPrice" -> ruleAffinityPrice;
+            case "randomEvents" -> ruleRandomEvents;
             default -> true;
         };
     }
@@ -145,6 +164,7 @@ public final class NpcRegistryData extends SavedData {
             case "retaliate" -> ruleRetaliate = value;
             case "patience" -> rulePatience = value;
             case "affinityPrice" -> ruleAffinityPrice = value;
+            case "randomEvents" -> ruleRandomEvents = value;
             default -> { return false; }
         }
         setDirty();
@@ -352,7 +372,14 @@ public final class NpcRegistryData extends SavedData {
         rules.putBoolean("Retaliate", ruleRetaliate);
         rules.putBoolean("Patience", rulePatience);
         rules.putBoolean("AffinityPrice", ruleAffinityPrice);
+        rules.putBoolean("RandomEvents", ruleRandomEvents);
         tag.put("WorldRules", rules);
+        ListTag optOut = new ListTag();
+        encounterOptOut.forEach(u -> optOut.add(StringTag.valueOf(u)));
+        tag.put("EncounterOptOut", optOut);
+        CompoundTag daily = new CompoundTag();
+        encounterDaily.forEach((k, v) -> daily.putIntArray(k, v));
+        tag.put("EncounterDaily", daily);
         return tag;
     }
 
@@ -453,6 +480,15 @@ public final class NpcRegistryData extends SavedData {
             data.ruleRetaliate = !rules.contains("Retaliate") || rules.getBoolean("Retaliate");
             data.rulePatience = !rules.contains("Patience") || rules.getBoolean("Patience");
             data.ruleAffinityPrice = !rules.contains("AffinityPrice") || rules.getBoolean("AffinityPrice");
+            data.ruleRandomEvents = !rules.contains("RandomEvents") || rules.getBoolean("RandomEvents");
+        }
+        if (tag.contains("EncounterOptOut", Tag.TAG_LIST))
+            for (Tag t : tag.getList("EncounterOptOut", Tag.TAG_STRING))
+                data.encounterOptOut.add(t.getAsString());
+        CompoundTag dailyTag = tag.getCompound("EncounterDaily");
+        for (String k : dailyTag.getAllKeys()) {
+            int[] v = dailyTag.getIntArray(k);
+            if (v.length >= 2) data.encounterDaily.put(k, new int[]{v[0], v[1]});
         }
         return data;
     }

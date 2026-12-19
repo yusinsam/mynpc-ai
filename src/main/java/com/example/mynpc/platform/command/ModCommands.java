@@ -89,6 +89,74 @@ public final class ModCommands {
                     ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
                     return 1;
                 }))
+                .then(Commands.literal("slice3test").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    ServerLevel level = ctx.getSource().getLevel() != null
+                            ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                    var from = ctx.getSource().getEntity() != null
+                            ? ctx.getSource().getPosition()
+                            : net.minecraft.world.phys.Vec3.atCenterOf(level.getSharedSpawnPos());
+                    float yaw = ctx.getSource().getEntity() != null
+                            ? ctx.getSource().getEntity().getYRot() : 0f;
+                    String msg = com.example.mynpc.platform.encounter.EncounterDirector
+                            .selfTest(level, from, yaw);
+                    ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
+                    return 1;
+                }))
+                .then(Commands.literal("encounter")
+                    .then(Commands.literal("status").executes(ctx -> {
+                        ServerLevel level = ctx.getSource().getLevel() != null
+                                ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                        String msg = com.example.mynpc.platform.encounter.EncounterDirector
+                                .status(level, ctx.getSource().getPlayer());
+                        ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                        return 1;
+                    }))
+                    .then(Commands.literal("on").executes(ctx -> {
+                        var player = ctx.getSource().getPlayer();
+                        if (player == null) { ctx.getSource().sendFailure(Component.literal("只有玩家能設定自己的隨機事件開關")); return 0; }
+                        com.example.mynpc.platform.relation.NpcRegistryData.get(player.serverLevel())
+                                .setEncounterOptOut(player.getUUID(), false);
+                        ctx.getSource().sendSuccess(() -> Component.literal("隨機事件已開啟（城內小插曲＋野外，冷卻約 12 分鐘）"), false);
+                        return 1;
+                    }))
+                    .then(Commands.literal("off").executes(ctx -> {
+                        var player = ctx.getSource().getPlayer();
+                        if (player == null) { ctx.getSource().sendFailure(Component.literal("只有玩家能設定自己的隨機事件開關")); return 0; }
+                        com.example.mynpc.platform.relation.NpcRegistryData.get(player.serverLevel())
+                                .setEncounterOptOut(player.getUUID(), true);
+                        ctx.getSource().sendSuccess(() -> Component.literal("隨機事件已關閉，不會再打擾你（/mynpc encounter on 重開）"), false);
+                        return 1;
+                    }))
+                    .then(Commands.literal("choose")
+                        .then(Commands.argument("id", StringArgumentType.word())
+                        .then(Commands.argument("option", StringArgumentType.word()).executes(ctx -> {
+                            var player = ctx.getSource().getPlayer();
+                            if (player == null) { ctx.getSource().sendFailure(Component.literal("只有玩家能選事件選項")); return 0; }
+                            String msg = com.example.mynpc.platform.encounter.EncounterDirector.choose(player,
+                                    StringArgumentType.getString(ctx, "id"),
+                                    StringArgumentType.getString(ctx, "option"));
+                            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                            return 1;
+                        }))))
+                    .then(Commands.literal("trigger").requires(src -> src.hasPermission(2))
+                        .executes(ctx -> encounterTrigger(ctx, "auto", "auto"))
+                        .then(Commands.argument("context", StringArgumentType.word())
+                            .executes(ctx -> encounterTrigger(ctx,
+                                    StringArgumentType.getString(ctx, "context"), "auto"))
+                            .then(Commands.argument("skeleton", StringArgumentType.word())
+                                .executes(ctx -> encounterTrigger(ctx,
+                                        StringArgumentType.getString(ctx, "context"),
+                                        StringArgumentType.getString(ctx, "skeleton"))))))
+                    .then(Commands.literal("clear").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                        ServerLevel level = ctx.getSource().getLevel() != null
+                                ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                        int n = com.example.mynpc.platform.encounter.EncounterDirector.clearAll(level);
+                        ctx.getSource().sendSuccess(() -> Component.literal("已清除 " + n + " 場進行中的隨機事件"), false);
+                        return 1;
+                    }))
+                    .then(Commands.literal("rule").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("on").executes(ctx -> encounterRule(ctx, true)))
+                        .then(Commands.literal("off").executes(ctx -> encounterRule(ctx, false)))))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null
                             ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
@@ -2120,5 +2188,47 @@ public final class ModCommands {
             }
         }
         return nearest;
+    }
+
+    private static int encounterTrigger(com.mojang.brigadier.context.CommandContext<net.minecraft.commands.CommandSourceStack> ctx,
+                                        String contextArg, String skeletonArg) {
+        ServerLevel level = ctx.getSource().getLevel() != null
+                ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+        var player = ctx.getSource().getPlayer();
+        var from = ctx.getSource().getEntity() != null
+                ? ctx.getSource().getPosition()
+                : net.minecraft.world.phys.Vec3.atCenterOf(level.getSharedSpawnPos());
+        float yaw = ctx.getSource().getEntity() != null ? ctx.getSource().getEntity().getYRot() : 0f;
+        var ctxKind = switch (contextArg.toLowerCase(java.util.Locale.ROOT)) {
+            case "city" -> com.example.mynpc.core.EncounterPolicy.Context.CITY;
+            case "wild", "wilderness" -> com.example.mynpc.core.EncounterPolicy.Context.WILDERNESS;
+            default -> player != null
+                    ? com.example.mynpc.platform.encounter.EncounterDirector.contextAt(level, player,
+                            net.minecraft.core.BlockPos.containing(from))
+                    : com.example.mynpc.core.EncounterPolicy.Context.WILDERNESS;
+        };
+        if (ctxKind == com.example.mynpc.core.EncounterPolicy.Context.BLOCKED)
+            ctxKind = com.example.mynpc.core.EncounterPolicy.Context.WILDERNESS;
+        var skeleton = switch (skeletonArg.toLowerCase(java.util.Locale.ROOT)) {
+            case "ambush" -> com.example.mynpc.core.EncounterPolicy.Skeleton.AMBUSH_RESCUE;
+            case "ask", "trade" -> com.example.mynpc.core.EncounterPolicy.Skeleton.ASK_OR_TRADE;
+            case "dispute" -> com.example.mynpc.core.EncounterPolicy.Skeleton.DISPUTE;
+            default -> com.example.mynpc.core.EncounterPolicy.pickSkeleton(ctxKind,
+                    java.util.List.of(), level.random.nextDouble());
+        };
+        String msg = com.example.mynpc.platform.encounter.EncounterDirector
+                .trigger(level, player, from, yaw, ctxKind, skeleton, true);
+        ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+        return 1;
+    }
+
+    private static int encounterRule(com.mojang.brigadier.context.CommandContext<net.minecraft.commands.CommandSourceStack> ctx,
+                                     boolean on) {
+        ServerLevel level = ctx.getSource().getLevel() != null
+                ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+        com.example.mynpc.platform.relation.NpcRegistryData.get(level).setRule("randomEvents", on);
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                "隨機事件世界總開關已" + (on ? "開啟" : "關閉")), false);
+        return 1;
     }
 }

@@ -41,11 +41,14 @@ public class MyNpcMod {
             PresetStore.clearCache();
             RelationService.clearStaticState();
             com.example.mynpc.platform.god.GodService.clearStaticState();
+            com.example.mynpc.platform.encounter.EncounterDirector.clearStaticState();
         });
         // 1.5 八卦每日結算掛 LevelTick（換日傳播一層，不依賴實體是否載入）
         NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
             if (event.getLevel() instanceof ServerLevel sl) {
                 RelationService.onLevelTick(sl);
+                // Slice3 隨機事件導演（內部節流：推進每秒、評估每 3 秒）
+                com.example.mynpc.platform.encounter.EncounterDirector.tick(sl);
             }
         });
         // 1.7 新手引導：玩家進世界提示按 N（每次登入一句，不洗版）
@@ -53,7 +56,7 @@ public class MyNpcMod {
                 (net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) -> {
                     if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
                         sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                                "【MyNPC】按 N 開選單創建 NPC，右鍵 NPC 聊天。第一次玩先按 N → 怎麼玩。"));
+                                "【MyNPC】按 N 開選單創建 NPC，右鍵 NPC 聊天。路上偶爾有隨機事件，右鍵路人可選處理方式（/mynpc encounter off 可關）。"));
                         // 1.16.6 P2：離線期間的合約到期等通知，上線補發 1 次即清
                         for (String notice : com.example.mynpc.platform.relation.NpcRegistryData
                                 .get(sp.serverLevel()).drainPendingNotices(sp.getUUID())) {
@@ -61,11 +64,20 @@ public class MyNpcMod {
                         }
                     }
                 });
+        // Slice3 復活保護期：復活後 10 分鐘不觸發隨機事件
+        NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerRespawnEvent event) -> {
+                    if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp)
+                        com.example.mynpc.platform.encounter.EncounterDirector
+                                .noteRespawn(sp.getUUID(), sp.serverLevel().getGameTime());
+                });
         // 1.5 NPC 載入（區塊回來/重啟）：綁 pending 邊＋套卸載期間待結算
         NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent event) -> {
             if (event.getLevel() instanceof ServerLevel sl
                     && event.getEntity() instanceof CustomNpc npc) {
-                RelationService.onSpawn(sl, npc, false);
+                // Slice3 鬼魂掃除：不在進行中事件的 ephemeral（重啟/區塊載入殘留）直接丟棄
+                if (com.example.mynpc.platform.encounter.EncounterDirector.sweepJoin(sl, npc)) return;
+                if (!npc.isEphemeral()) RelationService.onSpawn(sl, npc, false);
             }
         });
     }
