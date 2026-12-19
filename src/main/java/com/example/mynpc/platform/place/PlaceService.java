@@ -32,16 +32,16 @@ public final class PlaceService {
     private static final Map<UUID, Bounds> PENDING = new HashMap<>();
 
     public static String wandClick(ServerPlayer player, BlockPos pos, boolean radiusMode) {
-        if (!player.hasPermissions(2)) return "認領建築需要 OP 權限（單人請開作弊）";
+        if (!player.hasPermissions(2)) return "認領建築需要管理員權限（單人請先開作弊）";
         if (radiusMode) {
             Bounds b = new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8));
             PENDING.put(player.getUUID(), b);
-            return "已用中心半徑 8 格圈好，開介面掃描吧";
+            return "已用中心半徑 8 格圈好（藍色框就是範圍），介面打開後按掃描";
         }
         BlockPos first = CORNER1.remove(player.getUUID());
         if (first == null) {
             CORNER1.put(player.getUUID(), pos.immutable());
-            return "第一個角記好了，再點建築對角";
+            return "第一個角記好了（金色標記），移動準星會預覽範圍，再點建築對角完成";
         }
         Bounds b = new Bounds(
                 new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
@@ -51,9 +51,9 @@ public final class PlaceService {
         if (b.max().getX() - b.min().getX() + 1 > PlaceModel.MAX_X
                 || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
                 || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
-            return "圈太大了（上限 32x16x32），重新點兩個角";
+            return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
         PENDING.put(player.getUUID(), b);
-        return "圈好了，開介面掃描吧";
+        return "圈好了（藍色框就是範圍），介面打開後按掃描";
     }
     public static Bounds pending(UUID player) { return PENDING.get(player); }
     public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
@@ -179,8 +179,9 @@ public final class PlaceService {
     public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
                                           RoleArchetype.Archetype arch) {
         PlaceModel.Place fresh = refreshStatus(level, place);
+        Set<BlockPos> occupied = occupiedStands(level, fresh.id(), null);
         BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
-                .map(PlaceService::standPos)
+                .map(slot -> standPos(level, slot, occupied))
                 .orElseGet(() -> new BlockPos((fresh.min().x() + fresh.max().x()) / 2,
                         fresh.min().y() + 1, (fresh.min().z() + fresh.max().z()) / 2));
         String persona = arch.persona().isBlank()
@@ -188,15 +189,19 @@ public final class PlaceService {
         CustomNpc npc = NpcSpawner.spawn(level, Vec3.atBottomCenterOf(spawn),
                 yaw, arch.name(), persona, arch.skinId());
         npc.setPlaceAssignment(fresh.id(), arch.id(), arch.dangerMode().name(), arch.freeAiChat());
-        // 積木落地：櫃台營業=攤位站位＋交易；工位=工作站點；夜晚休息=床邊 home；遇險=模塊
-        fresh.firstSlot(PlaceModel.SlotType.COUNTER).ifPresentOrElse(
-                s -> npc.setStall(standPos(s), fresh.name(), Float.NaN),
-                () -> { if (arch.cards().contains(RoleArchetype.Card.COUNTER))
-                    LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name()); });
+        npc.setPlaceRole(PlaceModel.Role.OWNER.name());
+        // 積木落地：站家具旁邊地板格（不站櫃台上），多人同店站位不重疊
+        String boundSlot = "";
+        var counter = fresh.firstSlot(PlaceModel.SlotType.COUNTER);
+        if (counter.isPresent()) {
+            npc.setStall(standPos(level, counter.get(), occupied), fresh.name(), Float.NaN);
+            boundSlot = counter.get().id();
+        } else if (arch.cards().contains(RoleArchetype.Card.COUNTER))
+            LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name());
         fresh.firstSlot(PlaceModel.SlotType.WORK_SPOT).ifPresent(
-                s -> npc.setWorkSpot(standPos(s)));
+                slot -> npc.setWorkSpot(standPos(level, slot, occupied)));
         fresh.firstSlot(PlaceModel.SlotType.POST).ifPresent(
-                s -> npc.setPost(standPos(s)));
+                slot -> npc.setPost(standPos(level, slot, occupied)));
         if (arch.cards().contains(RoleArchetype.Card.NIGHT_REST)) {
             fresh.firstSlot(PlaceModel.SlotType.BED).ifPresentOrElse(
                     s -> npc.setHomePos(new BlockPos(s.pos().x(), s.pos().y(), s.pos().z())),
@@ -238,7 +243,8 @@ public final class PlaceService {
         }
         npc.setBehaviorModules(modules);
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
-        PlaceData.get(level).assign(npc.getUUID(), fresh.id(), arch.id());
+        PlaceData.get(level).assign(npc.getUUID(),
+                new PlaceModel.Binding(fresh.id(), arch.id(), PlaceModel.Role.OWNER, boundSlot));
         LOGGER.info("[MyNPC] resident spawned npc={} place={} archetype={} cards={}",
                 arch.name(), fresh.id(), arch.id(), arch.cards());
         return npc;
@@ -246,10 +252,124 @@ public final class PlaceService {
 
     /** 掃描結果 json：{candidates:[...], skipped:n}；candidate 帶穩定 id，
      * client apply 時原樣帶回，server 尊重該 id（重掃合併靠它＋type/pos 對齊）。 */
-    /** NPC 站位：掃描槽位記的是家具方塊，站它上面（+1）；手動槽位記的是玩家站位本身。 */
-    static BlockPos standPos(PlaceModel.Slot s) {
+    /** NPC 站位（alpha1.2 修「站在櫃台上」）：掃描槽位記的是家具方塊本身，
+     * 站它旁邊的地板格、面對家具；手動槽位記的是玩家站位，第一候選就是它。
+     * 逐格驗：腳下有地板、腳與頭兩格沒被堵、沒被同店其他 NPC 佔走。
+     * 全部候選都不行才退回家具旁第一格（寧可擠也不要站上櫃台）。 */
+    public static BlockPos standPos(ServerLevel level, PlaceModel.Slot s, Set<BlockPos> occupied) {
         boolean manual = s.label() != null && s.label().contains("手動");
-        return new BlockPos(s.pos().x(), s.pos().y() + (manual ? 0 : 1), s.pos().z());
+        Set<BlockPos> occ = occupied == null ? Set.of() : occupied;
+        BlockPos fallback = null;
+        for (PlaceModel.Pos c : PlaceModel.standCandidates(s.pos(), manual)) {
+            for (int dy : new int[]{0, -1, 1}) {
+                BlockPos feet = new BlockPos(c.x(), c.y() + dy, c.z());
+                if (fallback == null && dy == 0) fallback = feet;
+                if (occ.contains(feet)) continue;
+                if (isWalkable(level, feet)) return feet;
+            }
+        }
+        return fallback != null ? fallback
+                : new BlockPos(s.pos().x() + 1, s.pos().y(), s.pos().z());
+    }
+    private static boolean isWalkable(ServerLevel level, BlockPos feet) {
+        if (!level.hasChunk(feet.getX() >> 4, feet.getZ() >> 4)) return false;
+        var floor = level.getBlockState(feet.below());
+        if (floor.getCollisionShape(level, feet.below()).isEmpty()) return false;
+        return level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+                && level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty();
+    }
+    /** 同場所其他 NPC 已佔的站位（櫃台/工位/崗位），新綁定避開不重疊。 */
+    public static Set<BlockPos> occupiedStands(ServerLevel level, String placeId, UUID exclude) {
+        Set<BlockPos> out = new HashSet<>();
+        for (CustomNpc n : allNpcs(level)) {
+            if (exclude != null && n.getUUID().equals(exclude)) continue;
+            if (!placeId.equals(n.getPlaceId())) continue;
+            if (n.getStallPos() != null) out.add(n.getStallPos());
+            if (n.getWorkSpotPos() != null) out.add(n.getWorkSpotPos());
+            if (n.getPostPos() != null) out.add(n.getPostPos());
+        }
+        return out;
+    }
+    /** 把已有 NPC 綁進已儲存的場所（不用重創）。回白話結果，null=成功訊息在回傳值。
+     * 多人同店：各自角色槽位、站位避開已佔格、交易表/作息保留各自的。 */
+    public static String bindExisting(ServerLevel level, CustomNpc npc,
+                                      PlaceModel.Place place, PlaceModel.Role role) {
+        PlaceModel.Place fresh = refreshStatus(level, place);
+        PlaceModel.Role r = role == null ? PlaceModel.Role.CLERK : role;
+        Set<BlockPos> occupied = occupiedStands(level, fresh.id(), npc.getUUID());
+        var slot = fresh.firstSlot(PlaceModel.roleSlot(r))
+                .or(() -> fresh.firstSlot(PlaceModel.SlotType.POST))
+                .or(() -> fresh.firstSlot(PlaceModel.SlotType.COUNTER));
+        npc.setPlaceAssignment(fresh.id(), npc.getArchetypeId(), "FLEE", npc.isFreeAiChat());
+        npc.setPlaceRole(r.name());
+        String slotId = "";
+        if (slot.isPresent()) {
+            BlockPos stand = standPos(level, slot.get(), occupied);
+            slotId = slot.get().id();
+            switch (r) {
+                case OWNER, CLERK -> npc.setStall(stand, fresh.name(), Float.NaN);
+                case WORKER -> npc.setWorkSpot(stand);
+                case NIGHT_WATCH -> npc.setPost(stand);
+            }
+        }
+        // 床：一人一張優先（已被同店別人當 home 的床跳過），沒有就共用第一張
+        var beds = fresh.slots().stream()
+                .filter(sl -> sl.type() == PlaceModel.SlotType.BED
+                        && sl.status() == PlaceModel.SlotStatus.OK).toList();
+        if (!beds.isEmpty()) {
+            Set<BlockPos> usedHomes = new HashSet<>();
+            for (CustomNpc n : allNpcs(level))
+                if (!n.getUUID().equals(npc.getUUID()) && fresh.id().equals(n.getPlaceId())
+                        && n.getHomePos() != null) usedHomes.add(n.getHomePos());
+            var bed = beds.stream().filter(b -> !usedHomes.contains(
+                    new BlockPos(b.pos().x(), b.pos().y(), b.pos().z()))).findFirst()
+                    .orElse(beds.get(0));
+            npc.setHomePos(new BlockPos(bed.pos().x(), bed.pos().y(), bed.pos().z()));
+        }
+        npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
+        PlaceData.get(level).assign(npc.getUUID(),
+                new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId));
+        LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={}",
+                npc.getNpcName(), fresh.id(), r, slotId);
+        return npc.getNpcName() + " 已加入「" + fresh.name() + "」當"
+                + PlaceModel.roleLabel(r) + (slot.isEmpty() ? "（這裡還沒有對應位置，先在店裡待著）" : "");
+    }
+    /** 解綁：NPC 不再屬於場所，站位清除，本人/記憶/交易保留。 */
+    public static String unbind(ServerLevel level, CustomNpc npc) {
+        String placeId = npc.getPlaceId();
+        PlaceData.get(level).unassign(npc.getUUID());
+        npc.clearPlaceAssignment();
+        LOGGER.info("[MyNPC] npc unbound npc={} wasPlace={}", npc.getNpcName(), placeId);
+        return npc.getNpcName() + " 已離開場所，之後不會再回店裡站崗";
+    }
+    static List<CustomNpc> allNpcs(ServerLevel level) {
+        List<CustomNpc> out = new ArrayList<>();
+        for (var e : level.getAllEntities()) if (e instanceof CustomNpc n) out.add(n);
+        return out;
+    }
+    /** 綁定介面資料：全部已儲存場所＋已載入 NPC（名字/目前場所/分工）。 */
+    public static String bindableJson(ServerLevel level) {
+        JsonObject root = new JsonObject();
+        JsonArray places = new JsonArray();
+        for (PlaceModel.Place pl : PlaceData.get(level).places()) {
+            JsonObject o = new JsonObject();
+            o.addProperty("id", pl.id()); o.addProperty("name", pl.name());
+            o.addProperty("residents", PlaceData.get(level).residentsOf(pl.id()).size());
+            places.add(o);
+        }
+        root.add("places", places);
+        JsonArray npcs = new JsonArray();
+        for (CustomNpc n : allNpcs(level)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("uuid", n.getUUID().toString());
+            o.addProperty("name", n.getNpcName());
+            o.addProperty("placeId", n.getPlaceId());
+            o.addProperty("role", n.getPlaceRole());
+            npcs.add(o);
+            if (npcs.size() >= 64) break;
+        }
+        root.add("npcs", npcs);
+        return root.toString();
     }
 
     public static String candidatesJson(ScanResult result) {

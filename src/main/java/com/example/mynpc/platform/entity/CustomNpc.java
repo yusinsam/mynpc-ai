@@ -224,6 +224,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String placeId = "";
     private String archetypeId = "";
     private String dangerMode = "FLEE";
+    private String placeRole = ""; // 店主/店員/工匠/夜哨（PlaceModel.Role 名稱，舊存檔空）
     private boolean freeAiChat = true;
     private BlockPos workSpotPos;
     private BlockPos postPos;
@@ -412,6 +413,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         archetypeId = archetype == null ? "" : archetype;
         dangerMode = danger == null ? "FLEE" : danger;
         freeAiChat = freeAi;
+    }
+    public String getPlaceRole() { return placeRole; }
+    public void setPlaceRole(String role) { placeRole = role == null ? "" : role; }
+    /** 解綁場所：清場所指派與站位，NPC 本人/記憶/交易表保留。 */
+    public void clearPlaceAssignment() {
+        placeId = ""; archetypeId = ""; placeRole = "";
+        workSpotPos = null; postPos = null; clearStall();
     }
     public void setWorkSpot(BlockPos pos) { workSpotPos = pos == null ? null : pos.immutable(); }
     public void setPost(BlockPos pos) { postPos = pos == null ? null : pos.immutable(); }
@@ -3669,6 +3677,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             tag.putString("PlaceId", placeId);
             tag.putString("ArchetypeId", archetypeId);
             tag.putString("DangerMode", dangerMode);
+            tag.putString("PlaceRole", placeRole);
             tag.putBoolean("FreeAiChat", freeAiChat);
             if (workSpotPos != null) tag.putLong("WorkSpotPos", workSpotPos.asLong());
             if (postPos != null) tag.putLong("PostPos", postPos.asLong());
@@ -3957,6 +3966,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         placeId = tag.getString("PlaceId");
         archetypeId = tag.getString("ArchetypeId");
         dangerMode = tag.contains("DangerMode") ? tag.getString("DangerMode") : "FLEE";
+        placeRole = tag.getString("PlaceRole");
         freeAiChat = !tag.contains("FreeAiChat") || tag.getBoolean("FreeAiChat");
         workSpotPos = tag.contains("WorkSpotPos") ? BlockPos.of(tag.getLong("WorkSpotPos")) : null;
         postPos = tag.contains("PostPos") ? BlockPos.of(tag.getLong("PostPos")) : null;

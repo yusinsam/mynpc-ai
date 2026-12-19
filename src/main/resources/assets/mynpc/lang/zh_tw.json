@@ -1,1 +1,10 @@
-{"entity.mynpc.npc": "自訂 NPC", "item.mynpc.place_wand": "認領魔杖", "screen.mynpc.place.title": "認領建築", "screen.mynpc.place.scan": "掃描建築", "screen.mynpc.place.apply": "認領這棟建築", "screen.mynpc.place.spawn": "存藍圖並生成居民", "key.mynpc.menu": "MyNPC 選單", "key.categories.mynpc": "MyNPC"}
+{
+  "entity.mynpc.npc": "自訂 NPC",
+  "item.mynpc.place_wand": "認領魔杖（點兩角圈房子）",
+  "screen.mynpc.place.title": "存好這間店",
+  "screen.mynpc.place.scan": "掃描建築找家具",
+  "screen.mynpc.place.apply": "存好這間店（之後再派人）",
+  "screen.mynpc.place.spawn": "確認，讓他住進來",
+  "key.mynpc.menu": "MyNPC 選單",
+  "key.categories.mynpc": "MyNPC"
+}

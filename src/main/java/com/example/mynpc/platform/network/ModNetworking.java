@@ -159,6 +159,12 @@ public final class ModNetworking {
                         if (place == null) { sendPlaceError(player, "圈太大了（上限 32x16x32）"); return; }
                         com.example.mynpc.platform.place.PlaceData.get(level).put(place);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("selection",
+                                        "{\"mode\":\"applied\",\"minX\":" + place.min().x()
+                                        + ",\"minY\":" + place.min().y() + ",\"minZ\":" + place.min().z()
+                                        + ",\"maxX\":" + place.max().x() + ",\"maxY\":" + place.max().y()
+                                        + ",\"maxZ\":" + place.max().z() + "}"));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("place",
                                         com.example.mynpc.core.PlaceModel.toJson(place)));
                     }
@@ -171,10 +177,55 @@ public final class ModNetworking {
                         if (arch == null) { sendPlaceError(player, "藍圖不合法（不可含座標）"); return; }
                         String err = com.example.mynpc.platform.place.PlaceService.saveArchetype(arch);
                         if (err != null) { sendPlaceError(player, err); return; }
+                        // 一次性 token 去重（驗證都過才領，失敗可修正重送）：
+                        // 連點/重送封包第二次直接擋，不重複生成
+                        String token = o.has("token") ? o.get("token").getAsString() : "";
+                        if (!com.example.mynpc.core.SpawnTokenPolicy.claim(
+                                player.getUUID().toString(), token, System.currentTimeMillis())) {
+                            sendPlaceError(player, "已經生成過了，不要連點（重開精靈才能再做一位）");
+                            return;
+                        }
                         var npc = com.example.mynpc.platform.place.PlaceService
                                 .spawnResident(player, place, arch);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("spawned", npc.getNpcName()));
+                    }
+                    case "list_bindable" -> net.neoforged.neoforge.network.PacketDistributor
+                            .sendToPlayer(player, new PlacePayloads.Result("bindable",
+                                    com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    case "bind_npc" -> {
+                        var place = com.example.mynpc.platform.place.PlaceData.get(level)
+                                .place(o.has("placeId") ? o.get("placeId").getAsString() : "");
+                        if (place == null) { sendPlaceError(player, "找不到這個店面，先認領儲存"); return; }
+                        var ent = level.getEntity(java.util.UUID.fromString(
+                                o.has("npcUuid") ? o.get("npcUuid").getAsString() : ""));
+                        if (!(ent instanceof CustomNpc npc)) {
+                            sendPlaceError(player, "找不到這位 NPC（可能不在附近或未載入）"); return;
+                        }
+                        com.example.mynpc.core.PlaceModel.Role role;
+                        try { role = com.example.mynpc.core.PlaceModel.Role.valueOf(
+                                o.has("role") ? o.get("role").getAsString() : "CLERK"); }
+                        catch (Exception e) { role = com.example.mynpc.core.PlaceModel.Role.CLERK; }
+                        String msg = com.example.mynpc.platform.place.PlaceService
+                                .bindExisting(level, npc, place, role);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bound", msg));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bindable",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    }
+                    case "unbind_npc" -> {
+                        var ent = level.getEntity(java.util.UUID.fromString(
+                                o.has("npcUuid") ? o.get("npcUuid").getAsString() : ""));
+                        if (!(ent instanceof CustomNpc npc)) {
+                            sendPlaceError(player, "找不到這位 NPC（可能不在附近或未載入）"); return;
+                        }
+                        String msg = com.example.mynpc.platform.place.PlaceService.unbind(level, npc);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bound", msg));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bindable",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
                     }
                     case "diagnose" -> {
                         String line = diagnose(player, o);

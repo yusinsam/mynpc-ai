@@ -13,7 +13,7 @@ public final class PlaceData extends SavedData {
     public static final String DATA_NAME = "mynpc_places";
     public static final Factory<PlaceData> FACTORY = new Factory<>(PlaceData::new, PlaceData::load);
     private final Map<String, PlaceModel.Place> places = new LinkedHashMap<>();
-    /** npcUuid -> placeId|archetypeId */
+    /** npcUuid -> Binding.encode()（舊格式 placeId|archetypeId 相容讀） */
     private final Map<String, String> residents = new LinkedHashMap<>();
 
     public static PlaceData get(ServerLevel level) {
@@ -23,11 +23,29 @@ public final class PlaceData extends SavedData {
     public PlaceModel.Place place(String id) { return places.get(id); }
     public void put(PlaceModel.Place p) { places.put(p.id(), p); setDirty(); }
     public void assign(UUID npc, String placeId, String archetypeId) {
-        residents.put(npc.toString(), placeId + "|" + archetypeId); setDirty();
+        assign(npc, new PlaceModel.Binding(placeId, archetypeId, PlaceModel.Role.OWNER, ""));
+    }
+    public void assign(UUID npc, PlaceModel.Binding b) {
+        residents.put(npc.toString(), b.encode()); setDirty();
+    }
+    public void unassign(UUID npc) { residents.remove(npc.toString()); setDirty(); }
+    public PlaceModel.Binding binding(UUID npc) {
+        return PlaceModel.Binding.decode(residents.get(npc.toString()));
     }
     public String residentPlace(UUID npc) {
-        String v = residents.get(npc.toString());
-        return v == null ? null : v.split("\\|", 2)[0];
+        PlaceModel.Binding b = binding(npc);
+        return b == null ? null : b.placeId();
+    }
+    /** 同一場所全部綁定（多 NPC 共用一間店）。 */
+    public Map<UUID, PlaceModel.Binding> residentsOf(String placeId) {
+        Map<UUID, PlaceModel.Binding> out = new LinkedHashMap<>();
+        residents.forEach((k, v) -> {
+            PlaceModel.Binding b = PlaceModel.Binding.decode(v);
+            if (b != null && b.placeId().equals(placeId)) {
+                try { out.put(UUID.fromString(k), b); } catch (Exception ignored) {}
+            }
+        });
+        return out;
     }
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();

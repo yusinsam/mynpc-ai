@@ -20,7 +20,19 @@ public class PlaceWandItem extends Item {
             String msg = PlaceService.wandClick(player, ctx.getClickedPos(), player.isShiftKeyDown());
             player.sendSystemMessage(Component.literal("【認領魔杖】" + msg));
             PlaceService.Bounds b = PlaceService.pending(player.getUUID());
+            // 選區視覺化：第一角點金色標記＋準星預覽框；圈好後整框顯示
+            var cp = ctx.getClickedPos();
+            if (msg.startsWith("第一個角")) {
+                PacketDistributor.sendToPlayer(player, new PlacePayloads.Result("selection",
+                        "{\"mode\":\"corner\",\"x\":" + cp.getX() + ",\"y\":" + cp.getY()
+                        + ",\"z\":" + cp.getZ() + "}"));
+            }
             if (b != null && (msg.startsWith("圈好了") || msg.startsWith("已用中心"))) {
+                PacketDistributor.sendToPlayer(player, new PlacePayloads.Result("selection",
+                        "{\"mode\":\"applied\",\"minX\":" + b.min().getX()
+                        + ",\"minY\":" + b.min().getY() + ",\"minZ\":" + b.min().getZ()
+                        + ",\"maxX\":" + b.max().getX() + ",\"maxY\":" + b.max().getY()
+                        + ",\"maxZ\":" + b.max().getZ() + "}"));
                 PacketDistributor.sendToPlayer(player, new PlacePayloads.Open(
                         b.min().getX(), b.min().getY(), b.min().getZ(),
                         b.max().getX(), b.max().getY(), b.max().getZ()));

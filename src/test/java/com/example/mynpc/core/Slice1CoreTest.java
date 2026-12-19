@@ -123,6 +123,41 @@ class Slice1CoreTest {
                 && s.label().contains("手動")));
         assertTrue(merged.stream().anyMatch(s -> s.id().equals("bed_old"))); // 同type+pos保留舊id
     }
+    @Test void standCandidatesNeverOnFurniture() {
+        var slot = new PlaceModel.Pos(10, 64, 10);
+        var cands = PlaceModel.standCandidates(slot, false);
+        assertFalse(cands.contains(slot)); // 不站櫃台/鐵砧上
+        assertTrue(cands.stream().allMatch(c -> c.y() == 64));
+        assertTrue(cands.size() >= 8); // 多人同店有夠多旁邊站點
+        assertEquals(new PlaceModel.Pos(11, 64, 10), cands.get(0));
+        var manual = PlaceModel.standCandidates(slot, true);
+        assertEquals(slot, manual.get(0)); // 手動槽位本來就是地板站位
+    }
+    @Test void bindingLegacyAndRoles() {
+        var legacy = PlaceModel.Binding.decode("shop|arch1");
+        assertEquals("shop", legacy.placeId());
+        assertEquals(PlaceModel.Role.CLERK, legacy.role());
+        var b = new PlaceModel.Binding("shop", "", PlaceModel.Role.NIGHT_WATCH, "post1");
+        assertEquals(b, PlaceModel.Binding.decode(b.encode()));
+        assertEquals(PlaceModel.SlotType.COUNTER, PlaceModel.roleSlot(PlaceModel.Role.OWNER));
+        assertEquals(PlaceModel.SlotType.COUNTER, PlaceModel.roleSlot(PlaceModel.Role.CLERK));
+        assertEquals(PlaceModel.SlotType.WORK_SPOT, PlaceModel.roleSlot(PlaceModel.Role.WORKER));
+        assertEquals(PlaceModel.SlotType.POST, PlaceModel.roleSlot(PlaceModel.Role.NIGHT_WATCH));
+        for (var r : PlaceModel.Role.values())
+            assertFalse(PlaceModel.roleLabel(r).contains(r.name())); // 白話無裸 enum
+        for (var c : RoleArchetype.Card.values())
+            assertTrue(RoleArchetype.cardDescription(c).length() > 10);
+    }
+    @Test void spawnTokenOneTimeOnly() {
+        SpawnTokenPolicy.clearForTest();
+        assertTrue(SpawnTokenPolicy.claim("p1", "token-1234", 1000));
+        assertFalse(SpawnTokenPolicy.claim("p1", "token-1234", 1001)); // 連點重送擋
+        assertTrue(SpawnTokenPolicy.claim("p2", "token-1234", 1002)); // 不同玩家各自算
+        assertTrue(SpawnTokenPolicy.claim("p1", "token-5678", 1003)); // 新精靈新 token
+        assertFalse(SpawnTokenPolicy.claim("p1", "", 1004));
+        assertFalse(SpawnTokenPolicy.claim("p1", "bad token!", 1005));
+        assertFalse(SpawnTokenPolicy.claim("", "token-9999", 1006));
+    }
     @Test void diagnosisPriorityAndLength() {
         var s = new Diagnosis.State("阿明","小店",true,false,true,false,false,false,false,"睡覺");
         String line = Diagnosis.line(s);

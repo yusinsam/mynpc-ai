@@ -182,6 +182,33 @@ public final class ModCommands {
                             .spawnResident(level, 0, mergeV2, csvArch);
                     boolean currencyOk = csvNpc.tradeCount() == 2 && csvNpc.tradeDefs().stream()
                             .allMatch(d -> d.buy().item().equals("minecraft:gold_ingot"));
+                    // alpha1.2：不站櫃台上＋多 NPC 同店分工站位不重疊＋綁已有/解綁
+                    level.setBlock(base, net.minecraft.world.level.block.Blocks.OAK_FENCE.defaultBlockState(), 3);
+                    var placeNow = com.example.mynpc.platform.place.PlaceService.refreshStatus(level, place);
+                    var clerkArch = com.example.mynpc.core.RoleArchetype.fromJson(
+                            "{\"id\":\"slice1_clerk\",\"name\":\"測試店員\",\"cards\":[\"COUNTER\",\"NIGHT_REST\"],\"trades\":[{\"item\":\"minecraft:apple\",\"price\":1,\"count\":1}]}");
+                    var clerk = com.example.mynpc.platform.place.PlaceService
+                            .spawnResident(level, 0, placeNow, clerkArch);
+                    var worker = com.example.mynpc.platform.spawn.NpcSpawner.spawn(level,
+                            net.minecraft.world.phys.Vec3.atBottomCenterOf(base.offset(3, 0, 3)),
+                            0, "測試工匠", "我是工匠", 0);
+                    String bindMsg = com.example.mynpc.platform.place.PlaceService.bindExisting(
+                            level, worker, placeNow, com.example.mynpc.core.PlaceModel.Role.WORKER);
+                    boolean standOk = npc.getStallPos() != null && clerk.getStallPos() != null
+                            && !npc.getStallPos().equals(base) && !clerk.getStallPos().equals(base)
+                            && npc.getStallPos().getY() == base.getY()
+                            && clerk.getStallPos().getY() == base.getY()
+                            && !npc.getStallPos().equals(clerk.getStallPos());
+                    boolean workStandOk = worker.getWorkSpotPos() != null
+                            && !worker.getWorkSpotPos().equals(base.offset(2, 0, 0))
+                            && "WORKER".equals(worker.getPlaceRole())
+                            && "slice1_test_shop".equals(worker.getPlaceId());
+                    int residents = com.example.mynpc.platform.place.PlaceData.get(level)
+                            .residentsOf("slice1_test_shop").size();
+                    com.example.mynpc.platform.place.PlaceService.unbind(level, worker);
+                    boolean unbindOk = worker.getPlaceId().isBlank() && worker.getWorkSpotPos() == null
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .binding(worker.getUUID()) == null;
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -198,6 +225,9 @@ public final class ModCommands {
                             + " radius15=" + radiusOk + " mergeManual=" + mergeOk
                             + " csvEntries=" + csv.entries().size() + " csvRejected=" + csv.rejected().size()
                             + " currencyTrades=" + csvNpc.tradeCount() + " currencyOk=" + currencyOk
+                            + " standOk=" + standOk + " clerkStand=" + clerk.getStallPos()
+                            + " workStandOk=" + workStandOk + " residents=" + residents
+                            + " unbindOk=" + unbindOk + " bindMsg=" + bindMsg
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

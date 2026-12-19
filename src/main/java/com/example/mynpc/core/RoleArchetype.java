@@ -35,8 +35,24 @@ public final class RoleArchetype {
             case DANGER -> "遇險反應";
         };
     }
+    /** 積木卡白話說明：這是什麼、勾了會怎樣、例子。精靈畫面直接顯示。 */
+    public static String cardDescription(Card c) {
+        return switch (c) {
+            case COUNTER -> "白天站在櫃台旁邊賣東西，玩家右鍵就能買。例：麵包店老闆。";
+            case WORK_SPOT -> "白天站在工作台/鐵砧旁邊做事，看起來像在忙。例：鐵匠打鐵。";
+            case NIGHT_REST -> "晚上自己走回床上睡覺，安靜不講話。沒床就原地休息。";
+            case DANGER -> "遇到怪物或被打時怎麼辦，下面可以選逃跑、自衛或站著不動。";
+        };
+    }
+    public static String dangerDescription(DangerMode m) {
+        return switch (m) {
+            case FLEE -> "逃跑：有危險就跑開，適合膽小的店員。";
+            case DEFEND -> "自衛：被打會還手，適合脾氣硬的店主。";
+            case HOLD -> "站著不動：守在原地不跑，適合夜哨。";
+        };
+    }
     public static String dangerLabel(DangerMode m) {
-        return switch (m) { case FLEE -> "逃跑"; case DEFEND -> "自衛"; case HOLD -> "站樁"; };
+        return switch (m) { case FLEE -> "逃跑"; case DEFEND -> "自衛"; case HOLD -> "站著不動"; };
     }
     /** 一行白話預覽（無裸 enum）：精靈勾選即時顯示。 */
     public static String summary(Archetype a) {

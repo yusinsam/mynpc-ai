@@ -9,6 +9,50 @@ public final class PlaceModel {
     private PlaceModel() {}
     public enum SlotType { COUNTER, WORK_SPOT, BED, POST }
     public enum SlotStatus { OK, MISSING, BLOCKED }
+    /** 一個場所有多位 NPC 時的分工。白話：店主/店員站櫃台旁賣東西，
+     * 工匠站工位做事，夜哨站崗位守夜。 */
+    public enum Role { OWNER, CLERK, WORKER, NIGHT_WATCH }
+    public static String roleLabel(Role r) {
+        return switch (r == null ? Role.CLERK : r) {
+            case OWNER -> "店主（站櫃台旁賣東西）";
+            case CLERK -> "店員（站櫃台旁幫忙賣）";
+            case WORKER -> "工匠（站工位做事）";
+            case NIGHT_WATCH -> "夜哨（站崗位守夜）";
+        };
+    }
+    public static SlotType roleSlot(Role r) {
+        return switch (r == null ? Role.CLERK : r) {
+            case OWNER, CLERK -> SlotType.COUNTER;
+            case WORKER -> SlotType.WORK_SPOT;
+            case NIGHT_WATCH -> SlotType.POST;
+        };
+    }
+    /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員）。 */
+    public record Binding(String placeId, String archetypeId, Role role, String slotId) {
+        public String encode() {
+            return placeId + "|" + (archetypeId == null ? "" : archetypeId)
+                    + "|" + (role == null ? Role.CLERK : role).name()
+                    + "|" + (slotId == null ? "" : slotId);
+        }
+        public static Binding decode(String v) {
+            if (v == null || v.isBlank()) return null;
+            String[] t = v.split("\\|", -1);
+            Role r = Role.CLERK;
+            if (t.length > 2) try { r = Role.valueOf(t[2]); } catch (Exception ignored) {}
+            return new Binding(t[0], t.length > 1 ? t[1] : "", r, t.length > 3 ? t[3] : "");
+        }
+    }
+    /** 家具旁站位候選（純邏輯）：先四鄰、再斜角、再外圈，永遠不含家具本身那格，
+     * 所以 NPC 不會站在櫃台/鐵砧上面。platform 再逐格驗地板與頭頂空間。 */
+    public static List<Pos> standCandidates(Pos slot, boolean manual) {
+        List<Pos> out = new ArrayList<>();
+        if (manual) out.add(slot); // 手動槽位記的本來就是玩家站的地板格
+        int[][] ring = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1},
+                {2,0},{-2,0},{0,2},{0,-2},{2,1},{2,-1},{-2,1},{-2,-1},
+                {1,2},{1,-2},{-1,2},{-1,-2}};
+        for (int[] d : ring) out.add(new Pos(slot.x() + d[0], slot.y(), slot.z() + d[1]));
+        return out;
+    }
     public record Pos(int x, int y, int z) {}
     public record Slot(String id, SlotType type, Pos pos, String label, SlotStatus status) {
         public Slot withStatus(SlotStatus s) { return new Slot(id, type, pos, label, s); }

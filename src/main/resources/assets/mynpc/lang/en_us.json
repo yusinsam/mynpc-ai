@@ -1,1 +1,8 @@
-{"entity.mynpc.npc":"Custom NPC"}
+{
+  "entity.mynpc.npc": "Custom NPC",
+  "screen.mynpc.place.title": "Save this shop",
+  "screen.mynpc.place.scan": "Scan building",
+  "screen.mynpc.place.apply": "Save shop (assign people later)",
+  "screen.mynpc.place.spawn": "Confirm, move him in",
+  "item.mynpc.place_wand": "Claim Wand (click two corners)"
+}

@@ -65,6 +65,8 @@ public final class ClientPayloadHandlers {
         var mc = Minecraft.getInstance();
         if ("diagnosis".equals(payload.kind())) {
             ClientDiagnosis.apply(payload.json());
+        } else if ("selection".equals(payload.kind())) {
+            ClientPlaceSelection.apply(payload.json());
         } else if (mc.screen instanceof PlaceScreen screen) {
             screen.applyResult(payload);
         }
