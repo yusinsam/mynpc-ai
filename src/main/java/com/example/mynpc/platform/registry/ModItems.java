@@ -11,5 +11,5 @@ public class ModItems {
     public static final DeferredRegister<Item> ITEMS =
             DeferredRegister.create(BuiltInRegistries.ITEM, MyNpcMod.MOD_ID);
     public static final DeferredHolder<Item, PlaceWandItem> PLACE_WAND = ITEMS.register("place_wand",
-            () -> new PlaceWandItem(new Item.Properties().stacksTo(1)));
+            () -> new PlaceWandItem(new Item.Properties().stacksTo(1).rarity(net.minecraft.world.item.Rarity.EPIC)));
 }

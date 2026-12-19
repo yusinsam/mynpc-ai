@@ -172,6 +172,14 @@ class Slice1CoreTest {
         assertTrue(renamed.contains(new PlaceModel.Pos(1,64,1)));
         assertFalse(renamed.contains(new PlaceModel.Pos(99,64,1)));
     }
+    @Test void bindingSleepModeCompat() {
+        var old = PlaceModel.Binding.decode("shop|arch|CLERK|slot1");
+        assertEquals(PlaceModel.SleepMode.NONE, old.sleepMode()); // 舊存檔預設不睡商店
+        var b = new PlaceModel.Binding("shop","",PlaceModel.Role.OWNER,"c1","my_home",
+                PlaceModel.SleepMode.HOME);
+        assertEquals(b, PlaceModel.Binding.decode(b.encode()));
+        assertFalse(PlaceModel.sleepLabel(PlaceModel.SleepMode.HOME).contains("HOME"));
+    }
     @Test void diagnosisPriorityAndLength() {
         var s = new Diagnosis.State("阿明","小店",true,false,true,false,false,false,false,"睡覺");
         String line = Diagnosis.line(s);

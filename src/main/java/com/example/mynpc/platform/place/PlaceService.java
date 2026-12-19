@@ -30,6 +30,12 @@ public final class PlaceService {
     public record Bounds(BlockPos min, BlockPos max) {}
     private static final Map<UUID, BlockPos> CORNER1 = new HashMap<>();
     private static final Map<UUID, Bounds> PENDING = new HashMap<>();
+    /** 魔杖站位指定模式：player -> [placeId, role]，下一次點地面就設該分工站位。 */
+    private static final Map<UUID, String[]> STAND_MODE = new HashMap<>();
+    public static void setStandMode(UUID player, String placeId, PlaceModel.Role role) {
+        STAND_MODE.put(player, new String[]{placeId, role.name()});
+    }
+    public static boolean inStandMode(UUID player) { return STAND_MODE.containsKey(player); }
 
     /** 座標落在已儲存店面內回傳該店（同維度），魔杖提示不用重圈。 */
     public static PlaceModel.Place placeAt(ServerLevel level, BlockPos pos) {
@@ -41,13 +47,28 @@ public final class PlaceService {
     }
     public static String wandClick(ServerPlayer player, BlockPos pos, boolean radiusMode) {
         if (!player.hasPermissions(2)) return "認領建築需要管理員權限（單人請先開作弊）";
+        String[] standMode = STAND_MODE.get(player.getUUID());
+        if (standMode != null) {
+            PlaceModel.Place pl = PlaceData.get(player.serverLevel()).place(standMode[0]);
+            if (pl == null) { STAND_MODE.remove(player.getUUID()); return "店面不見了，站位指定取消"; }
+            // 點地面方塊=站它上面那格；點到半磚/家具頂不合格就講明不設
+            BlockPos feet = pos.above();
+            if (!isFlatStand(player.serverLevel(), feet) && isFlatStand(player.serverLevel(), pos))
+                feet = pos;
+            String err = setManualStand(player.serverLevel(), pl,
+                    PlaceModel.Role.valueOf(standMode[1]), feet);
+            if (err != null) return err + "（還在站位模式，換一格平坦地板點）";
+            STAND_MODE.remove(player.getUUID());
+            return "站位設好了：" + PlaceModel.roleLabel(PlaceModel.Role.valueOf(standMode[1]))
+                    + " 之後就站在 " + feet.toShortString() + "（粉紅標記）";
+        }
         PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
         String hint = saved == null ? ""
                 : "（這裡已存店面「" + saved.name() + "」，按 N 選「我的店面」直接管理，不用重圈）";
         if (radiusMode) {
             Bounds b = new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8));
             PENDING.put(player.getUUID(), b);
-            return "已用中心半徑 8 格圈好（藍色框就是範圍），介面打開後按掃描" + hint;
+            return "已用中心半徑 8 格圈好（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
         }
         BlockPos first = CORNER1.remove(player.getUUID());
         if (first == null) {
@@ -64,7 +85,7 @@ public final class PlaceService {
                 || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
             return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
         PENDING.put(player.getUUID(), b);
-        return "圈好了（藍色框就是範圍），介面打開後按掃描" + hint;
+        return "圈好了（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
     }
     public static Bounds pending(UUID player) { return PENDING.get(player); }
     public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
@@ -184,11 +205,17 @@ public final class PlaceService {
 
     /** 依藍圖＋場所生成 1 隻居民：櫃台->Stall、床->home、工位/崗位->站點，缺件降級 WARN。 */
     public static CustomNpc spawnResident(ServerPlayer player, PlaceModel.Place place,
-                                          RoleArchetype.Archetype arch) {
-        return spawnResident(player.serverLevel(), player.getYRot(), place, arch);
+                                          RoleArchetype.Archetype arch, boolean liveAtWork) {
+        return spawnResident(player.serverLevel(), player.getYRot(), place, arch, liveAtWork);
     }
     public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
                                           RoleArchetype.Archetype arch) {
+        return spawnResident(level, yaw, place, arch, false);
+    }
+    /** liveAtWork=false（預設）：只在這裡上班，晚上不睡商店；
+     * true 是玩家明確勾「住店裡」才睡商店的床。 */
+    public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
+                                          RoleArchetype.Archetype arch, boolean liveAtWork) {
         PlaceModel.Place fresh = refreshStatus(level, place);
         Set<BlockPos> occupied = new HashSet<>(occupiedStands(level, fresh.id(), null));
         BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
@@ -203,7 +230,8 @@ public final class PlaceService {
         npc.setPlaceRole(PlaceModel.Role.OWNER.name());
         // 積木落地：站家具旁邊地板格（不站櫃台上），多人同店站位不重疊
         String boundSlot = "";
-        var counter = fresh.firstSlot(PlaceModel.SlotType.COUNTER);
+        var counter = preferredSlot(fresh, PlaceModel.Role.OWNER)
+                .filter(sl -> sl.type() == PlaceModel.SlotType.COUNTER);
         if (counter.isPresent()) {
             BlockPos stallStand = standPos(level, fresh, counter.get(), occupied);
             occupied.add(stallStand);
@@ -215,10 +243,15 @@ public final class PlaceService {
                 slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setWorkSpot(w); });
         fresh.firstSlot(PlaceModel.SlotType.POST).ifPresent(
                 slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setPost(w); });
-        if (arch.cards().contains(RoleArchetype.Card.NIGHT_REST)) {
-            fresh.firstSlot(PlaceModel.SlotType.BED).ifPresentOrElse(
-                    s -> npc.setHomePos(new BlockPos(s.pos().x(), s.pos().y(), s.pos().z())),
-                    () -> LOGGER.warn("[MyNPC] resident no bed place={} npc={}", fresh.id(), arch.name()));
+        // 睡覺解耦：預設不睡商店；明確住店裡才綁商店床
+        if (liveAtWork) {
+            var bed = fresh.firstSlot(PlaceModel.SlotType.BED);
+            npc.setSleepAssignment("WORK", "",
+                    bed.map(sl -> new BlockPos(sl.pos().x(), sl.pos().y(), sl.pos().z())).orElse(null));
+            if (bed.isEmpty())
+                LOGGER.warn("[MyNPC] resident liveAtWork but no bed place={} npc={}", fresh.id(), arch.name());
+        } else {
+            npc.setSleepAssignment("NONE", "", null);
         }
         if (arch.cards().contains(RoleArchetype.Card.COUNTER)) {
             List<EconomyPreset.TradeDef> defs = new ArrayList<>();
@@ -257,7 +290,8 @@ public final class PlaceService {
         npc.setBehaviorModules(modules);
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
-                new PlaceModel.Binding(fresh.id(), arch.id(), PlaceModel.Role.OWNER, boundSlot));
+                new PlaceModel.Binding(fresh.id(), arch.id(), PlaceModel.Role.OWNER, boundSlot,
+                        "", liveAtWork ? PlaceModel.SleepMode.WORK : PlaceModel.SleepMode.NONE));
         LOGGER.info("[MyNPC] resident spawned npc={} place={} archetype={} cards={}",
                 arch.name(), fresh.id(), arch.id(), arch.cards());
         return npc;
@@ -269,6 +303,50 @@ public final class PlaceService {
      * 站它旁邊的地板格、面對家具；手動槽位記的是玩家站位，第一候選就是它。
      * 逐格驗：腳下有地板、腳與頭兩格沒被堵、沒被同店其他 NPC 佔走。
      * 全部候選都不行才退回家具旁第一格（寧可擠也不要站上櫃台）。 */
+    /** 手動指定分工站位：存成手動槽位（重啟保留），優先於自動站位；
+     * 已綁該分工的 NPC 立刻改站這格（多人分散）。回 null=成功，否則錯誤訊息。 */
+    public static String setManualStand(ServerLevel level, PlaceModel.Place place,
+                                        PlaceModel.Role role, BlockPos feet) {
+        if (!place.contains(new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ())))
+            return "這格不在「" + place.name() + "」範圍內";
+        if (!isFlatStand(level, feet))
+            return "這格不是平坦地板（半磚/樓梯/家具上不能站）";
+        String slotId = "manual_stand_" + role.name().toLowerCase(Locale.ROOT);
+        List<PlaceModel.Slot> slots = new ArrayList<>(place.slots());
+        slots.removeIf(sl -> sl.id().equals(slotId));
+        slots.add(0, new PlaceModel.Slot(slotId, PlaceModel.roleSlot(role),
+                new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ()),
+                "手動站位:" + role.name(), PlaceModel.SlotStatus.OK));
+        PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(),
+                place.dimension(), place.min(), place.max(), slots, place.noRandomEvents());
+        PlaceData.get(level).put(updated);
+        Set<BlockPos> occupied = new HashSet<>();
+        for (CustomNpc n : allNpcs(level)) {
+            if (!place.id().equals(n.getPlaceId())
+                    || !role.name().equals(n.getPlaceRole())) continue;
+            BlockPos stand = occupied.isEmpty() ? feet
+                    : standPos(level, updated, slots.get(0), occupied);
+            occupied.add(stand);
+            switch (role) {
+                case OWNER, CLERK -> n.setStall(stand, place.name(), Float.NaN);
+                case WORKER -> n.setWorkSpot(stand);
+                case NIGHT_WATCH -> n.setPost(stand);
+            }
+        }
+        LOGGER.info("[MyNPC] manual stand place={} role={} feet={}", place.id(), role, feet);
+        return null;
+    }
+    /** 分工槽位：手動站位優先於自動掃描槽位。 */
+    public static java.util.Optional<PlaceModel.Slot> preferredSlot(
+            PlaceModel.Place place, PlaceModel.Role role) {
+        var manual = place.slots().stream().filter(sl ->
+                ("手動站位:" + role.name()).equals(sl.label())
+                && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
+        if (manual.isPresent()) return manual;
+        return place.firstSlot(PlaceModel.roleSlot(role))
+                .or(() -> place.firstSlot(PlaceModel.SlotType.POST))
+                .or(() -> place.firstSlot(PlaceModel.SlotType.COUNTER));
+    }
     public static BlockPos standPos(ServerLevel level, PlaceModel.Slot s, Set<BlockPos> occupied) {
         return standPos(level, null, s, occupied);
     }
@@ -279,6 +357,11 @@ public final class PlaceService {
                                     PlaceModel.Slot s, Set<BlockPos> occupied) {
         boolean manual = s.label() != null && s.label().contains("手動");
         Set<BlockPos> occ = occupied == null ? Set.of() : occupied;
+        // 手動站位絕對優先：玩家點的那格就是那格，不被分散邏輯擠掉
+        if (s.label() != null && s.label().startsWith("手動站位:")) {
+            BlockPos exact = new BlockPos(s.pos().x(), s.pos().y(), s.pos().z());
+            if (!occ.contains(exact) && isFlatStand(level, exact)) return exact;
+        }
         // 第一輪同高+不貼已佔格，第二輪同高，第三輪上下一格
         for (int pass = 0; pass < 3; pass++) {
             for (PlaceModel.Pos c : PlaceModel.standCandidates(s.pos(), manual)) {
@@ -324,15 +407,17 @@ public final class PlaceService {
         if (fb instanceof SlabBlock || fb instanceof StairBlock || fb instanceof FenceBlock
                 || fb instanceof WallBlock || fb instanceof BedBlock || fb instanceof DoorBlock
                 || fb instanceof TrapDoorBlock || fb instanceof FenceGateBlock
-                || fb instanceof CarpetBlock || !floor.getFluidState().isEmpty()) return false;
+                || fb instanceof CampfireBlock || !floor.getFluidState().isEmpty()) return false;
         var shape = floor.getCollisionShape(level, floorPos);
         if (shape.isEmpty()) return false;
         var bounds = shape.bounds();
         // 完整方塊頂：碰撞箱滿格且頂面正好在腳下
         if (bounds.minX > 0.001 || bounds.maxX < 0.999 || bounds.minZ > 0.001
                 || bounds.maxZ < 0.999 || bounds.maxY < 0.999) return false;
-        return level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
-                && level.getBlockState(feet).getFluidState().isEmpty()
+        var feetState = level.getBlockState(feet);
+        boolean feetClear = feetState.getBlock() instanceof CarpetBlock
+                || feetState.getCollisionShape(level, feet).isEmpty();
+        return feetClear && feetState.getFluidState().isEmpty()
                 && level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty();
     }
     /** 同場所其他 NPC 已佔的站位（櫃台/工位/崗位），新綁定避開不重疊。 */
@@ -347,16 +432,22 @@ public final class PlaceService {
         }
         return out;
     }
-    /** 把已有 NPC 綁進已儲存的場所（不用重創）。回白話結果，null=成功訊息在回傳值。
-     * 多人同店：各自角色槽位、站位避開已佔格、交易表/作息保留各自的。 */
+    /** 把已有 NPC 綁進已儲存的場所上班（不用重創）。睡覺另外選：
+     * HOME=回自己家（homePlaceId 指定住家場所，空=沿用既有住家不覆蓋）、
+     * WORK=明確住店裡、NONE=不指定不睡商店。預設沿用既有住家，沒有就 NONE。 */
     public static String bindExisting(ServerLevel level, CustomNpc npc,
                                       PlaceModel.Place place, PlaceModel.Role role) {
+        PlaceModel.SleepMode def = "HOME".equals(npc.getSleepMode())
+                ? PlaceModel.SleepMode.HOME : PlaceModel.SleepMode.NONE;
+        return bindExisting(level, npc, place, role, def, "");
+    }
+    public static String bindExisting(ServerLevel level, CustomNpc npc,
+                                      PlaceModel.Place place, PlaceModel.Role role,
+                                      PlaceModel.SleepMode sleepMode, String homePlaceId) {
         PlaceModel.Place fresh = refreshStatus(level, place);
         PlaceModel.Role r = role == null ? PlaceModel.Role.CLERK : role;
         Set<BlockPos> occupied = occupiedStands(level, fresh.id(), npc.getUUID());
-        var slot = fresh.firstSlot(PlaceModel.roleSlot(r))
-                .or(() -> fresh.firstSlot(PlaceModel.SlotType.POST))
-                .or(() -> fresh.firstSlot(PlaceModel.SlotType.COUNTER));
+        var slot = preferredSlot(fresh, r);
         npc.setPlaceAssignment(fresh.id(), npc.getArchetypeId(), "FLEE", npc.isFreeAiChat());
         npc.setPlaceRole(r.name());
         String slotId = "";
@@ -369,27 +460,63 @@ public final class PlaceService {
                 case NIGHT_WATCH -> npc.setPost(stand);
             }
         }
-        // 床：一人一張優先（已被同店別人當 home 的床跳過），沒有就共用第一張
-        var beds = fresh.slots().stream()
-                .filter(sl -> sl.type() == PlaceModel.SlotType.BED
-                        && sl.status() == PlaceModel.SlotStatus.OK).toList();
-        if (!beds.isEmpty()) {
-            Set<BlockPos> usedHomes = new HashSet<>();
-            for (CustomNpc n : allNpcs(level))
-                if (!n.getUUID().equals(npc.getUUID()) && fresh.id().equals(n.getPlaceId())
-                        && n.getHomePos() != null) usedHomes.add(n.getHomePos());
-            var bed = beds.stream().filter(b -> !usedHomes.contains(
-                    new BlockPos(b.pos().x(), b.pos().y(), b.pos().z()))).findFirst()
-                    .orElse(beds.get(0));
-            npc.setHomePos(new BlockPos(bed.pos().x(), bed.pos().y(), bed.pos().z()));
+        // 睡覺地點（與上班解耦，綁商店不覆蓋既有住家）
+        PlaceModel.SleepMode sm = sleepMode == null ? PlaceModel.SleepMode.NONE : sleepMode;
+        String homeId = npc.getHomePlaceId();
+        String sleepNote;
+        switch (sm) {
+            case WORK -> {
+                var bed = pickBed(level, fresh, npc);
+                npc.setSleepAssignment("WORK", homeId, bed);
+                sleepNote = bed != null ? "，住店裡睡商店的床" : "，想住店裡但這裡沒床";
+            }
+            case HOME -> {
+                PlaceModel.Place home = homePlaceId != null && !homePlaceId.isBlank()
+                        ? PlaceData.get(level).place(homePlaceId) : null;
+                if (home != null) {
+                    homeId = home.id();
+                    BlockPos bed = pickBed(level, refreshStatus(level, home), npc);
+                    BlockPos anchor = bed != null ? bed : new BlockPos(
+                            (home.min().x() + home.max().x()) / 2, home.min().y() + 1,
+                            (home.min().z() + home.max().z()) / 2);
+                    npc.setSleepAssignment("HOME", homeId, anchor);
+                    sleepNote = "，晚上回「" + home.name() + "」睡、早上來上班";
+                } else if ("HOME".equals(npc.getSleepMode()) && npc.getSleepPos() != null) {
+                    sleepNote = "，晚上回自己家睡（住家不變）";
+                } else {
+                    sm = PlaceModel.SleepMode.NONE;
+                    npc.setSleepAssignment("NONE", homeId, null);
+                    sleepNote = "，還沒綁住家，先不睡商店";
+                }
+            }
+            default -> {
+                npc.setSleepAssignment("NONE", homeId, null);
+                sleepNote = "，睡覺不指定、不睡商店";
+            }
         }
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
-                new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId));
-        LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={}",
-                npc.getNpcName(), fresh.id(), r, slotId);
+                new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId, homeId, sm));
+        LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={} sleep={} home={}",
+                npc.getNpcName(), fresh.id(), r, slotId, sm, homeId);
         return npc.getNpcName() + " 已加入「" + fresh.name() + "」當"
-                + PlaceModel.roleLabel(r) + (slot.isEmpty() ? "（這裡還沒有對應位置，先在店裡待著）" : "");
+                + PlaceModel.roleLabel(r) + (slot.isEmpty() ? "（這裡還沒有對應位置，先在店裡待著）" : "")
+                + sleepNote;
+    }
+    /** 場所內挑一張床（一人一張優先，沒有就共用第一張；沒有床回 null）。 */
+    private static BlockPos pickBed(ServerLevel level, PlaceModel.Place place, CustomNpc npc) {
+        var beds = place.slots().stream()
+                .filter(sl -> sl.type() == PlaceModel.SlotType.BED
+                        && sl.status() == PlaceModel.SlotStatus.OK).toList();
+        if (beds.isEmpty()) return null;
+        Set<BlockPos> used = new HashSet<>();
+        for (CustomNpc n : allNpcs(level))
+            if (!n.getUUID().equals(npc.getUUID()) && n.getSleepPos() != null)
+                used.add(n.getSleepPos());
+        var bed = beds.stream().filter(b -> !used.contains(
+                new BlockPos(b.pos().x(), b.pos().y(), b.pos().z()))).findFirst()
+                .orElse(beds.get(0));
+        return new BlockPos(bed.pos().x(), bed.pos().y(), bed.pos().z());
     }
     /** 解綁：NPC 不再屬於場所，站位清除，本人/記憶/交易保留。 */
     public static String unbind(ServerLevel level, CustomNpc npc) {
@@ -452,6 +579,8 @@ public final class PlaceService {
             o.addProperty("name", n.getNpcName());
             o.addProperty("placeId", n.getPlaceId());
             o.addProperty("role", n.getPlaceRole());
+            o.addProperty("sleepMode", n.getSleepMode());
+            o.addProperty("homePlaceId", n.getHomePlaceId());
             npcs.add(o);
             if (npcs.size() >= 64) break;
         }

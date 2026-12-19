@@ -4,5 +4,5 @@
   "screen.mynpc.place.scan": "Scan building",
   "screen.mynpc.place.apply": "Save shop (assign people later)",
   "screen.mynpc.place.spawn": "Confirm, move him in",
-  "item.mynpc.place_wand": "Claim Wand (click two corners)"
+  "item.mynpc.place_wand": "✨ Claim Wand (claim buildings, set stands)"
 }

@@ -228,6 +228,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private boolean freeAiChat = true;
     private BlockPos workSpotPos;
     private BlockPos postPos;
+    // alpha1.3 睡覺地點與工作解耦：預設不睡商店
+    private String sleepMode = "NONE"; // HOME回自己家 / WORK住店裡 / NONE不指定
+    private String homePlaceId = "";
+    private BlockPos sleepPos; // 住家床或（明確住店裡時）商店床
     // 1.16 複雜地形卡死偵測：6 秒位移 <1 格判定
     private Vec3 stuckCheckPos;
     private BlockPos stuckTargetPos;
@@ -420,6 +424,24 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void clearPlaceAssignment() {
         placeId = ""; archetypeId = ""; placeRole = "";
         workSpotPos = null; postPos = null; clearStall();
+        // 離開商店只清工作；住家綁定保留，住店裡則改不指定
+        if ("WORK".equals(sleepMode)) { sleepMode = "NONE"; sleepPos = null; }
+    }
+    public String getSleepMode() { return sleepMode; }
+    public String getHomePlaceId() { return homePlaceId; }
+    public BlockPos getSleepPos() { return sleepPos; }
+    /** 設定睡覺地點。HOME=回自己家（pos=住家床/中心），WORK=明確住店裡，NONE=不指定不睡商店。 */
+    public void setSleepAssignment(String mode, String homePlace, BlockPos pos) {
+        sleepMode = mode == null ? "NONE" : mode;
+        if (homePlace != null) homePlaceId = homePlace;
+        sleepPos = pos == null ? null : pos.immutable();
+        if ("HOME".equals(sleepMode) && sleepPos != null) homePos = sleepPos;
+    }
+    /** 晚上實際回去的錨點：回自己家/住店裡用 sleepPos；不指定且有工作場所=不回商店；
+     * 沒綁場所的舊 NPC 沿用 homePos。 */
+    public BlockPos sleepAnchor() {
+        if ("HOME".equals(sleepMode) || "WORK".equals(sleepMode)) return sleepPos;
+        return placeId.isBlank() ? homePos : null;
     }
     public void setWorkSpot(BlockPos pos) { workSpotPos = pos == null ? null : pos.immutable(); }
     public void setPost(BlockPos pos) { postPos = pos == null ? null : pos.immutable(); }
@@ -3029,14 +3051,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             if (phase == Depth.Phase.REST) {
                 if (this.isSleeping()) this.stopSleeping();
-                if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 36.0D) {
+                BlockPos restAnchor = sleepAnchor();
+                if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor)) > 36.0D) {
                     if (scheduleTimeout(level, phase)) return;
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
-                            homePos.getZ() + 0.5D, 1.0D);
+                    this.getNavigation().moveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
+                            restAnchor.getZ() + 0.5D, 1.0D);
                     return;
                 }
                 scheduleMoveSinceTick = -1;
-                strollNear(homePos, 6);
+                strollNear(restAnchor != null ? restAnchor : this.blockPosition(), 6);
                 return;
             }
             if (this.isSleeping()) this.stopSleeping();
@@ -3110,7 +3133,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 回傳 true 表示本輪不用再下移動令。
      */
     private boolean scheduleTimeout(ServerLevel level, Depth.Phase phase) {
-        if (homePos == null || this.distanceToSqr(Vec3.atCenterOf(homePos)) <= 9.0D) {
+        BlockPos anchor = sleepAnchor();
+        if (anchor == null || this.distanceToSqr(Vec3.atCenterOf(anchor)) <= 9.0D) {
             scheduleMoveSinceTick = -1;
             scheduleGaveUpPhase = null;
             return false;
@@ -3127,7 +3151,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now - scheduleMoveSinceTick < 240) return false;
         scheduleMoveSinceTick = -1;
         if (level.getNearestPlayer(this, 32.0D) == null) {
-            this.teleportTo(homePos.getX() + 0.5D, homePos.getY(), homePos.getZ() + 0.5D);
+            this.teleportTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D);
             LOGGER.info("[MyNPC] schedule teleport home npc={} phase={}", data.name, phase);
         } else {
             scheduleGaveUpPhase = phase;
@@ -3166,9 +3190,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void sleepBehavior(ServerLevel level) {
         if (this.isSleeping()) return;
         releaseBedClaim();
-        if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 36.0D) {
-            this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
-                    homePos.getZ() + 0.5D, 1.0D);
+        BlockPos anchor = sleepAnchor();
+        if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 36.0D) {
+            this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+                    anchor.getZ() + 0.5D, 1.0D);
             return;
         }
         BlockPos bed = findBed(level);
@@ -3182,7 +3207,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             return;
         }
         // 無床：環形散開（角度由 UUID 決定，穩定不抖；半徑 1.75 格）
-        BlockPos anchor = homePos != null ? homePos : this.blockPosition();
+        anchor = anchor != null ? anchor : this.blockPosition();
         double angle = Math.floorMod(getUUID().hashCode(), 360) * Math.PI / 180.0D;
         double sx = anchor.getX() + 0.5D + Math.cos(angle) * 1.75D;
         double sz = anchor.getZ() + 0.5D + Math.sin(angle) * 1.75D;
@@ -3195,7 +3220,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     private BlockPos findBed(ServerLevel level) {
-        BlockPos center = homePos != null ? homePos : this.blockPosition();
+        // 有工作場所但睡覺不指定：不睡商店的床，原地休息
+        if ("NONE".equals(sleepMode) && !placeId.isBlank()) return null;
+        BlockPos center = sleepAnchor() != null ? sleepAnchor() : this.blockPosition();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
         for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, 2, 6))) {
@@ -3682,6 +3709,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (workSpotPos != null) tag.putLong("WorkSpotPos", workSpotPos.asLong());
             if (postPos != null) tag.putLong("PostPos", postPos.asLong());
         }
+        tag.putString("SleepMode", sleepMode);
+        tag.putString("HomePlaceId", homePlaceId);
+        if (sleepPos != null) tag.putLong("SleepPos", sleepPos.asLong());
         tag.putString("TemplateId", templateId);
         tag.putString("Traits", String.join(",", traits));
         if (behaviorModules != null) tag.putString("BehaviorModules", BehaviorModules.toCsv(behaviorModules));
@@ -3970,6 +4000,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         freeAiChat = !tag.contains("FreeAiChat") || tag.getBoolean("FreeAiChat");
         workSpotPos = tag.contains("WorkSpotPos") ? BlockPos.of(tag.getLong("WorkSpotPos")) : null;
         postPos = tag.contains("PostPos") ? BlockPos.of(tag.getLong("PostPos")) : null;
+        sleepMode = tag.contains("SleepMode") ? tag.getString("SleepMode") : "NONE";
+        homePlaceId = tag.getString("HomePlaceId");
+        sleepPos = tag.contains("SleepPos") ? BlockPos.of(tag.getLong("SleepPos")) : null;
         memorySummary = tag.getString("MemorySummary");
         memoryHistoryJson = tag.getString("MemoryHistory");
         if (!this.level().isClientSide && !data.name.isBlank()) {

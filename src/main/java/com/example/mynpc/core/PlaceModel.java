@@ -27,19 +27,38 @@ public final class PlaceModel {
             case NIGHT_WATCH -> SlotType.POST;
         };
     }
-    /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員）。 */
-    public record Binding(String placeId, String archetypeId, Role role, String slotId) {
+    /** 睡覺地點（與工作場所解耦）：回自己家／住店裡／不指定。
+     * 預設不睡商店，除非玩家明確選住店裡。 */
+    public enum SleepMode { HOME, WORK, NONE }
+    public static String sleepLabel(SleepMode m) {
+        return switch (m == null ? SleepMode.NONE : m) {
+            case HOME -> "回自己家睡（晚上回家、早上來上班）";
+            case WORK -> "住店裡（睡商店的床）";
+            case NONE -> "不指定（不睡商店，附近原地休息）";
+        };
+    }
+    /** NPC 綁定紀錄。舊存檔格式 placeId|archetypeId 也能讀（role 預設店員、睡覺不指定）。 */
+    public record Binding(String placeId, String archetypeId, Role role, String slotId,
+                          String homePlaceId, SleepMode sleepMode) {
+        public Binding(String placeId, String archetypeId, Role role, String slotId) {
+            this(placeId, archetypeId, role, slotId, "", SleepMode.NONE);
+        }
         public String encode() {
             return placeId + "|" + (archetypeId == null ? "" : archetypeId)
                     + "|" + (role == null ? Role.CLERK : role).name()
-                    + "|" + (slotId == null ? "" : slotId);
+                    + "|" + (slotId == null ? "" : slotId)
+                    + "|" + (homePlaceId == null ? "" : homePlaceId)
+                    + "|" + (sleepMode == null ? SleepMode.NONE : sleepMode).name();
         }
         public static Binding decode(String v) {
             if (v == null || v.isBlank()) return null;
             String[] t = v.split("\\|", -1);
             Role r = Role.CLERK;
             if (t.length > 2) try { r = Role.valueOf(t[2]); } catch (Exception ignored) {}
-            return new Binding(t[0], t.length > 1 ? t[1] : "", r, t.length > 3 ? t[3] : "");
+            SleepMode sm = SleepMode.NONE;
+            if (t.length > 5) try { sm = SleepMode.valueOf(t[5]); } catch (Exception ignored) {}
+            return new Binding(t[0], t.length > 1 ? t[1] : "", r, t.length > 3 ? t[3] : "",
+                    t.length > 4 ? t[4] : "", sm);
         }
     }
     /** 家具旁站位候選（純邏輯）：先四鄰、再斜角、再外圈，永遠不含家具本身那格，

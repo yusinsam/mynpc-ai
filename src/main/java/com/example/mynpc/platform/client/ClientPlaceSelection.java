@@ -21,6 +21,8 @@ public final class ClientPlaceSelection {
     private static BlockPos corner = null;
     private static BlockPos appliedMin = null, appliedMax = null;
     private static long appliedUntil = 0;
+    private static BlockPos standMark = null;
+    private static long standUntil = 0;
     private static long tick = 0;
     private ClientPlaceSelection() {}
 
@@ -35,6 +37,9 @@ public final class ClientPlaceSelection {
                 appliedMin = new BlockPos(o.get("minX").getAsInt(), o.get("minY").getAsInt(), o.get("minZ").getAsInt());
                 appliedMax = new BlockPos(o.get("maxX").getAsInt(), o.get("maxY").getAsInt(), o.get("maxZ").getAsInt());
                 appliedUntil = System.currentTimeMillis() + 6000;
+            } else if ("stand".equals(mode)) {
+                standMark = new BlockPos(o.get("x").getAsInt(), o.get("y").getAsInt(), o.get("z").getAsInt());
+                standUntil = System.currentTimeMillis() + 10000;
             } else if ("clear".equals(mode)) {
                 corner = null; appliedMin = appliedMax = null;
             }
@@ -51,6 +56,8 @@ public final class ClientPlaceSelection {
         // 已套用藍框
         if (appliedMin != null && System.currentTimeMillis() <= appliedUntil)
             box(mc, appliedMin, appliedMax, 0.2f, 0.6f, 1.0f);
+        if (standMark != null && System.currentTimeMillis() <= standUntil)
+            marker(mc, standMark, 1.0f, 0.3f, 0.9f); // 粉紅站位標記
         if (!wand) return;
         BlockPos hit = mc.hitResult instanceof BlockHitResult bhr ? bhr.getBlockPos() : null;
         if (corner != null) {

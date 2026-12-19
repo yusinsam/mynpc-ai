@@ -1,6 +1,6 @@
 {
   "entity.mynpc.npc": "自訂 NPC",
-  "item.mynpc.place_wand": "認領魔杖（點兩角圈房子）",
+  "item.mynpc.place_wand": "✨ 認領魔杖（圈房子・點站位）",
   "screen.mynpc.place.title": "存好這間店",
   "screen.mynpc.place.scan": "掃描建築找家具",
   "screen.mynpc.place.apply": "存好這間店（之後再派人）",

@@ -287,6 +287,87 @@ public final class ModCommands {
                             && slabPlace.contains(new com.example.mynpc.core.PlaceModel.Pos(
                                     pos.getX(), pos.getY(), pos.getZ())));
                     com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_slab_shop");
+                    // alpha1.3 睡覺解耦：綁商店上班、晚上回住家床、早上櫃台站位保留
+                    var hb = base.offset(-12, 0, 12);
+                    for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+                        level.setBlock(hb.offset(dx, -1, dz),
+                                net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                        level.setBlock(hb.offset(dx, 0, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                        level.setBlock(hb.offset(dx, 1, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    }
+                    level.setBlock(hb, net.minecraft.world.level.block.Blocks.BLUE_BED.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.HEAD)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    level.setBlock(hb.south(), net.minecraft.world.level.block.Blocks.BLUE_BED.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.FOOT)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    var homePlace = com.example.mynpc.core.PlaceModel.create(
+                            "slice1_home", "測試住家", level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(hb.getX() - 2, hb.getY() - 1, hb.getZ() - 2),
+                            new com.example.mynpc.core.PlaceModel.Pos(hb.getX() + 2, hb.getY() + 2, hb.getZ() + 3),
+                            java.util.List.of(new com.example.mynpc.core.PlaceModel.Slot("home_bed",
+                                    com.example.mynpc.core.PlaceModel.SlotType.BED,
+                                    new com.example.mynpc.core.PlaceModel.Pos(hb.getX(), hb.getY(), hb.getZ()),
+                                    "住家床", com.example.mynpc.core.PlaceModel.SlotStatus.OK)));
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(homePlace);
+                    var shopNow = com.example.mynpc.platform.place.PlaceService.refreshStatus(level, place);
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker, shopNow,
+                            com.example.mynpc.core.PlaceModel.Role.CLERK,
+                            com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
+                    boolean homeSleepOk = "HOME".equals(worker.getSleepMode())
+                            && hb.equals(worker.getSleepPos())
+                            && hb.equals(worker.sleepAnchor())
+                            && "slice1_test_shop".equals(worker.getPlaceId())
+                            && worker.getStallPos() != null;
+                    // 再派去別間店（預設）不覆蓋住家
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker, slabPlace,
+                            com.example.mynpc.core.PlaceModel.Role.CLERK);
+                    boolean homeKeptOk = "HOME".equals(worker.getSleepMode())
+                            && hb.equals(worker.getSleepPos());
+                    // 新居民預設不睡商店；明確住店裡才綁商店床
+                    var noLive = com.example.mynpc.platform.place.PlaceService
+                            .spawnResident(level, 0, shopNow, clerkArch, false);
+                    var liveIn = com.example.mynpc.platform.place.PlaceService
+                            .spawnResident(level, 0, shopNow, clerkArch, true);
+                    boolean liveOk = "NONE".equals(noLive.getSleepMode())
+                            && noLive.getSleepPos() == null && noLive.sleepAnchor() == null
+                            && "WORK".equals(liveIn.getSleepMode()) && liveIn.getSleepPos() != null;
+                    // alpha1.3 魔杖手動站位：優先於自動、存檔往返保留
+                    var manualFeet = base.offset(4, 0, 4);
+                    level.setBlock(manualFeet.below(),
+                            net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    level.setBlock(manualFeet,
+                            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    level.setBlock(manualFeet.above(),
+                            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    String manualErr = com.example.mynpc.platform.place.PlaceService.setManualStand(
+                            level, com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_test_shop"),
+                            com.example.mynpc.core.PlaceModel.Role.CLERK, manualFeet);
+                    boolean manualStandOk = manualErr == null;
+                    // worker 目前 CLERK 綁 slab 店，改綁回測試店應站手動格
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_test_shop"),
+                            com.example.mynpc.core.PlaceModel.Role.CLERK,
+                            com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
+                    manualStandOk = manualStandOk && (manualFeet.equals(worker.getStallPos())
+                            || level.getEntities(com.example.mynpc.platform.registry.ModEntities.NPC.get(),
+                                    e -> manualFeet.equals(e.getStallPos())).size() >= 1);
+                    var placeJson = com.example.mynpc.core.PlaceModel.toJson(
+                            com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_test_shop"));
+                    var reloaded = com.example.mynpc.core.PlaceModel.fromJson(placeJson);
+                    manualStandOk = manualStandOk && reloaded != null && reloaded.slots().stream()
+                            .anyMatch(sl -> "手動站位:CLERK".equals(sl.label())
+                                    && sl.pos().x() == manualFeet.getX()
+                                    && sl.pos().z() == manualFeet.getZ());
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -308,7 +389,10 @@ public final class ModCommands {
                             + " unbindOk=" + unbindOk + " bindMsg=" + bindMsg
                             + " listOk=" + listOk + " renameOk=" + renameOk + " deleteOk=" + deleteOk
                             + " wandHintOk=" + wandHintOk + " slabStandOk=" + slabStandOk
-                            + " slabStands=" + standSet
+                            + " slabStands=" + standSet + " homeSleepOk=" + homeSleepOk
+                            + " homeKeptOk=" + homeKeptOk + " liveOk=" + liveOk
+                            + " manualStandOk=" + manualStandOk + " manualErr=" + manualErr
+                            + " workerStall=" + worker.getStallPos()
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

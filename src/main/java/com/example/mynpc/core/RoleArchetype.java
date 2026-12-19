@@ -40,7 +40,7 @@ public final class RoleArchetype {
         return switch (c) {
             case COUNTER -> "白天站在櫃台旁邊賣東西，玩家右鍵就能買。例：麵包店老闆。";
             case WORK_SPOT -> "白天站在工作台/鐵砧旁邊做事，看起來像在忙。例：鐵匠打鐵。";
-            case NIGHT_REST -> "晚上自己走回床上睡覺，安靜不講話。沒床就原地休息。";
+            case NIGHT_REST -> "晚上回自己家睡（有綁住家才回家），不睡商店；想住店裡下面另外勾。";
             case DANGER -> "遇到怪物或被打時怎麼辦，下面可以選逃跑、自衛或站著不動。";
         };
     }
@@ -59,7 +59,7 @@ public final class RoleArchetype {
         List<String> parts = new ArrayList<>();
         if (a.cards().contains(Card.COUNTER)) parts.add("白天在櫃台賣東西");
         if (a.cards().contains(Card.WORK_SPOT)) parts.add("在工位做事");
-        if (a.cards().contains(Card.NIGHT_REST)) parts.add("晚上回床睡覺");
+        if (a.cards().contains(Card.NIGHT_REST)) parts.add("晚上回自己家睡");
         if (a.cards().contains(Card.DANGER)) parts.add("遇險" + dangerLabel(a.dangerMode()));
         if (parts.isEmpty()) return a.name() + "：還沒勾任何積木，先勾一張吧";
         return a.name() + "：" + String.join("、", parts);

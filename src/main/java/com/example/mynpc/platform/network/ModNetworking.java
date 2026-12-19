@@ -185,14 +185,35 @@ public final class ModNetworking {
                             sendPlaceError(player, "已經生成過了，不要連點（重開精靈才能再做一位）");
                             return;
                         }
+                        boolean liveAtWork = o.has("liveAtWork")
+                                && o.get("liveAtWork").getAsBoolean();
                         var npc = com.example.mynpc.platform.place.PlaceService
-                                .spawnResident(player, place, arch);
+                                .spawnResident(player, place, arch, liveAtWork);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("spawned", npc.getNpcName()));
                     }
                     case "list_bindable" -> net.neoforged.neoforge.network.PacketDistributor
                             .sendToPlayer(player, new PlacePayloads.Result("bindable",
                                     com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    case "stand_mode" -> {
+                        var pl = com.example.mynpc.platform.place.PlaceData.get(level)
+                                .place(o.has("placeId") ? o.get("placeId").getAsString() : "");
+                        if (pl == null) { sendPlaceError(player, "找不到這個店面"); return; }
+                        com.example.mynpc.core.PlaceModel.Role srole;
+                        try { srole = com.example.mynpc.core.PlaceModel.Role.valueOf(
+                                o.has("role") ? o.get("role").getAsString() : "OWNER"); }
+                        catch (Exception e) { srole = com.example.mynpc.core.PlaceModel.Role.OWNER; }
+                        com.example.mynpc.platform.place.PlaceService
+                                .setStandMode(player.getUUID(), pl.id(), srole);
+                        if (player.getInventory().items.stream().noneMatch(st -> st.is(
+                                com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get())))
+                            player.getInventory().add(new net.minecraft.world.item.ItemStack(
+                                    com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get()));
+                        player.sendSystemMessage(Component.literal("【站位指定】拿魔杖點「"
+                                + pl.name() + "」裡的平坦地板，"
+                                + com.example.mynpc.core.PlaceModel.roleLabel(srole)
+                                + " 之後就站在那格"));
+                    }
                     case "list_places" -> net.neoforged.neoforge.network.PacketDistributor
                             .sendToPlayer(player, new PlacePayloads.Result("my_places",
                                     com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
@@ -231,8 +252,13 @@ public final class ModNetworking {
                         try { role = com.example.mynpc.core.PlaceModel.Role.valueOf(
                                 o.has("role") ? o.get("role").getAsString() : "CLERK"); }
                         catch (Exception e) { role = com.example.mynpc.core.PlaceModel.Role.CLERK; }
+                        com.example.mynpc.core.PlaceModel.SleepMode sleepMode;
+                        try { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.valueOf(
+                                o.has("sleepMode") ? o.get("sleepMode").getAsString() : "NONE"); }
+                        catch (Exception e) { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.NONE; }
                         String msg = com.example.mynpc.platform.place.PlaceService
-                                .bindExisting(level, npc, place, role);
+                                .bindExisting(level, npc, place, role, sleepMode,
+                                        o.has("homePlaceId") ? o.get("homePlaceId").getAsString() : "");
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("bound", msg));
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
@@ -403,6 +429,21 @@ public final class ModNetworking {
                     if (!player.getInventory().add(wand)) player.drop(wand, false);
                     player.sendSystemMessage(Component.literal(
                             "【認領魔杖】點建築兩個對角圈起來（蹲下點=中心半徑8格）。手持魔杖看 NPC 有一行診斷。"));
+                }
+                case "open_pending_place" -> {
+                    if (!player.hasPermissions(2)) {
+                        player.sendSystemMessage(Component.literal("認領建築需要 OP 權限。單人模式請開作弊。"));
+                        return;
+                    }
+                    var b = com.example.mynpc.platform.place.PlaceService.pending(player.getUUID());
+                    if (b == null) {
+                        player.sendSystemMessage(Component.literal(
+                                "還沒圈建築：先拿魔杖點兩個對角，或蹲下點中心"));
+                        return;
+                    }
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                            new PlacePayloads.Open(b.min().getX(), b.min().getY(), b.min().getZ(),
+                                    b.max().getX(), b.max().getY(), b.max().getZ()));
                 }
                 case "my_places" -> {
                     if (!player.hasPermissions(2)) {
