@@ -36,6 +36,7 @@ import com.example.mynpc.MyNpcMod;
  * 第五步管理指令（GUI 管理介面之後再做，client 測不到先用指令版）：
  * - /mynpc summon <模板id>：用 config/mynpc/npcs/ 的模板生成（例 mercenary_kai）
  * - /mynpc list：列出這個世界裡的 NPC（名稱/職業/世界觀/座標）
+ * - /mynpc tp "<名字>" [x y z]：傳送 NPC，沒座標傳到自己身邊（OP 2）
  * - /mynpc remove <名稱>：移除指定名稱的 NPC
  * - /mynpc setworld <名稱> <世界id>：換 NPC 的世界觀（例 wasteland_afterfall；none=清除）
  * - /mynpc talkto <名稱> <訊息>：跟指定名稱的 NPC 說話
@@ -687,6 +688,20 @@ public final class ModCommands {
                                 .executes(ctx -> summonTemplate(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "templateId")))))
                 .then(Commands.literal("list").requires(src -> src.hasPermission(2)).executes(ctx -> listNpcs(ctx.getSource())))
+                .then(Commands.literal("tp").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> tpNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), null))
+                                .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                        .executes(ctx -> tpNpc(ctx.getSource(),
+                                                                StringArgumentType.getString(ctx, "name"),
+                                                                new net.minecraft.world.phys.Vec3(
+                                                                        DoubleArgumentType.getDouble(ctx, "x"),
+                                                                        DoubleArgumentType.getDouble(ctx, "y"),
+                                                                        DoubleArgumentType.getDouble(ctx, "z")))))))))
+
                 .then(Commands.literal("remove").requires(src -> src.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(ctx -> removeNpc(ctx.getSource(),
@@ -1300,6 +1315,24 @@ public final class ModCommands {
         String text = count == 0 ? "這個世界裡沒有 NPC" : "NPC 共 " + count + " 隻：" + sb;
         source.sendSuccess(() -> Component.literal(text), false);
         return count;
+    }
+
+    /** alpha1.12：/mynpc tp "<名字>" [x y z]，沒座標傳到下指令的人身邊。 */
+    private static int tpNpc(net.minecraft.commands.CommandSourceStack source, String name,
+            net.minecraft.world.phys.Vec3 dest) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) {
+            source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC，先打 /mynpc list 看（要在同一個維度）"));
+            return 0;
+        }
+        net.minecraft.world.phys.Vec3 to = dest == null ? source.getPosition() : dest;
+        npc.getNavigation().stop();
+        npc.setTarget(null);
+        npc.teleportTo(to.x, to.y, to.z);
+        npc.fallDistance = 0;
+        source.sendSuccess(() -> Component.literal("已把「" + npc.getNpcName() + "」傳送到 "
+                + (int) to.x + ", " + (int) to.y + ", " + (int) to.z), true);
+        return 1;
     }
 
     private static int removeNpc(net.minecraft.commands.CommandSourceStack source, String name) {
