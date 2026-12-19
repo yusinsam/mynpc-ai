@@ -28,6 +28,13 @@ public final class HireGuardPolicy {
                 && targetDistToEmployer > ABANDON_TARGET_RANGE;
     }
 
+    // ---- alpha1.11 跟隨傳送防摔死 ----
+    /** 僱主飛行/鞘翅/高空/水中時傭兵不傳送跟隨，等僱主落地再傳。 */
+    public static boolean canTeleportCatchUp(boolean employerOnGround, boolean employerFallFlying,
+                                             boolean employerInWater, boolean landingSafe) {
+        return employerOnGround && !employerFallFlying && !employerInWater && landingSafe;
+    }
+
     // ---- 僱主誤傷滑窗（1.16.4 方案一）----
     public static final long HIT_WINDOW_TICKS = 200; // 10 秒
     public static final int DISMISS_HITS = 5;

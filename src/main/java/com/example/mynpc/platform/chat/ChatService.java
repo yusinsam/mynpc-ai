@@ -515,7 +515,7 @@ public final class ChatService {
         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                 new com.example.mynpc.platform.network.ChatPayloads.Open(
                         npc.getUUID().toString(), npc.getNpcName(), npc.hasTrades(),
-                        npc.canHire(), npc.canRevive(), npc.hirePrice(player.getUUID()),
+                        npc.hireButtonVisible(), npc.canRevive(), npc.hirePrice(player.getUUID()),
                         npc.tradeClosedReason(), npc.hasQuests(),
                         npc.hasActiveQuest(player.getUUID()),
                         npc.isHiredBy(player.getUUID()), npc.hireRemainingMinutes()));

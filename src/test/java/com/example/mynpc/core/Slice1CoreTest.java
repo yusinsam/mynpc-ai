@@ -243,4 +243,22 @@ class Slice1CoreTest {
         assertTrue(PlaceModel.nightWatchAllowed(PlaceModel.Role.NIGHT_WATCH, true));
         assertTrue(PlaceModel.nightWatchAllowed(PlaceModel.Role.CLERK, false));
     }
+
+    @Test
+    void nightWatchAttacksAndPlaceBlocksHire() {
+        // alpha1.11 夜哨夜間站崗主動攻擊，白天休息/非戰鬥/已僱傭不啟動
+        assertTrue(PlaceModel.nightWatchDutyActive(true, true, true, false));
+        assertFalse(PlaceModel.nightWatchDutyActive(true, false, true, false));
+        assertFalse(PlaceModel.nightWatchDutyActive(true, true, false, false));
+        assertFalse(PlaceModel.nightWatchDutyActive(true, true, true, true));
+        assertFalse(PlaceModel.nightWatchDutyActive(false, true, true, false));
+        assertFalse(PlaceModel.nightWatchShouldAbandon(16));
+        assertTrue(PlaceModel.nightWatchShouldAbandon(25));
+        // 屬於店家期間不接個人僱傭，解綁（空 placeId）恢復
+        assertTrue(PlaceModel.hireBlockedByPlace("shop1"));
+        assertFalse(PlaceModel.hireBlockedByPlace(""));
+        assertFalse(PlaceModel.hireBlockedByPlace(null));
+        assertTrue(PlaceModel.hireBlockedMessage("夜哨").contains("夜哨"));
+        assertTrue(PlaceModel.hireBlockedMessage("夜哨").contains("解綁"));
+    }
 }

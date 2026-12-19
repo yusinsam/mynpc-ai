@@ -494,6 +494,23 @@ public final class ModCommands {
                             && worker.effectivePhaseAt(18000) == com.example.mynpc.core.Depth.Phase.WORK
                             && worker.effectivePhaseAt(6000) == com.example.mynpc.core.Depth.Phase.REST
                             && worker.getPostPos() != null;
+                    // alpha1.11 夜哨攻擊+店家期間不接僱傭：夜間WORK索敵判定、僱傭拒絕含店家、按鈕隱藏
+                    var zombie = net.minecraft.world.entity.EntityType.ZOMBIE.create(level);
+                    boolean nightAttackOk = false;
+                    if (zombie != null && worker.getPostPos() != null) {
+                        zombie.moveTo(worker.getPostPos().getX() + 3.5D, worker.getPostPos().getY(),
+                                worker.getPostPos().getZ() + 0.5D, 0, 0);
+                        level.addFreshEntity(zombie);
+                        nightAttackOk = worker.nightWatchWouldAttackAt(zombie, 18000)
+                                && !worker.nightWatchWouldAttackAt(zombie, 6000);
+                        zombie.discard();
+                    }
+                    boolean landingOk = com.example.mynpc.platform.entity.CustomNpc
+                            .safeLandingNear(level, worker.blockPosition()) != null;
+                    String hireBlockMsg = worker.hireRefusal(new java.util.UUID(0, 1), 0);
+                    boolean hireBlockedOk = worker.isPlaceBound() && !worker.hireButtonVisible()
+                            && hireBlockMsg != null && hireBlockMsg.contains("店家")
+                            && hireBlockMsg.contains("夜哨");
                     com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
                             stairNow, com.example.mynpc.core.PlaceModel.Role.CLERK,
                             com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
@@ -577,7 +594,7 @@ public final class ModCommands {
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " multiStandOk=" + multiStandOk + " trioStands=" + trio
-                            + " nightWatchOk=" + nightWatchOk + " noHomeOk=" + noHomeOk + " positionOk=" + positionOk
+                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " positionOk=" + positionOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
@@ -1783,6 +1800,7 @@ public final class ModCommands {
             }
             case "grant" -> {
                 if (!npc.canHire() || npc.getHireDef() == null) yield npc.getNpcName() + " 不可僱傭。";
+                if (npc.isPlaceBound()) yield npc.getNpcName() + " 屬於店家期間不接個人僱傭，先解綁。";
                 if (npc.isHired()) yield npc.getNpcName() + " 已有合約。";
                 java.util.UUID employer = player != null ? player.getUUID() : new java.util.UUID(0, 0);
                 yield npc.startContract(employer, (long) (minutes * 1200), 0) + "（grant 測試合約）";

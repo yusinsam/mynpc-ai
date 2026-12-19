@@ -719,6 +719,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (behavior == Behavior.FOLLOW) {
             return this.distanceToSqr(target) <= 12.0D * 12.0D;
         }
+        if (nightWatchDutyActive()) {
+            BlockPos post = postPos != null ? postPos : blockPosition();
+            return target.distanceToSqr(Vec3.atCenterOf(post))
+                    <= com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE
+                     * com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE;
+        }
         if (("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null) {
             return target.distanceToSqr(Vec3.atCenterOf(homePos)) <= 16.0D * 16.0D;
         }
@@ -955,6 +961,26 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 夜哨晚上站崗不睡、白天休息；其餘照作息表。 */
     public boolean isNightWatch() { return "NIGHT_WATCH".equals(placeRole); }
+    /** alpha1.11 是否綁在店家（場所）期間：不接個人僱傭。 */
+    public boolean isPlaceBound() {
+        return com.example.mynpc.core.PlaceModel.hireBlockedByPlace(placeId);
+    }
+    /** 面板僱傭鈕顯示用：綁店家期間隱藏（canHire 原始設定不動，解綁自動恢復）。 */
+    public boolean hireButtonVisible() { return canHire && !isPlaceBound(); }
+    /** alpha1.11 夜哨夜間站崗中：主動攻擊哨點周邊敵對怪。 */
+    /** 測試/診斷：指定時刻夜哨是否會主動攻擊該目標（夜間站崗+哨點16格內）。 */
+    public boolean nightWatchWouldAttackAt(LivingEntity target, long dayTime) {
+        if (!com.example.mynpc.core.PlaceModel.nightWatchDutyActive(isNightWatch(),
+                effectivePhaseAt(dayTime) == Depth.Phase.WORK, canFight(), isHired())) return false;
+        BlockPos post = postPos != null ? postPos : blockPosition();
+        return target.distanceToSqr(Vec3.atCenterOf(post))
+                <= com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE
+                 * com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE;
+    }
+    public boolean nightWatchDutyActive() {
+        return com.example.mynpc.core.PlaceModel.nightWatchDutyActive(
+                isNightWatch(), currentPhase() == Depth.Phase.WORK, canFight(), isHired());
+    }
     public Depth.Phase effectivePhaseAt(long dayTime) {
         return Depth.effectivePhase(schedule, dayTime, isNightWatch());
     }
@@ -2195,6 +2221,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
     /** allowRenew=false 時已僱傭一律拒絕不扣錢（防反覆按僱傭一直扣，真機回報）。 */
     public String hireRefusal(UUID playerId, int hiresOfPlayer, boolean allowRenew) {
+        // alpha1.11 屬於店家期間不接個人僱傭（夜哨/店員皆然），解綁後恢復；已成立合約續約不受影響
+        if (isPlaceBound() && !isHiredBy(playerId))
+            return com.example.mynpc.core.PlaceModel.hireBlockedMessage(roleDisplayName());
         if (!canHire || hireDef == null || !hireDef.valid()) return hireLine("refuse", "不接。");
         if (isHired() && !employerUuid.equals(playerId)) return hireLine("busy", "我已經有僱主了。");
         if (isHiredBy(playerId) && !allowRenew)
@@ -2900,6 +2929,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         chaseLeashTick(serverLevel);
+        nightWatchLeashTick(serverLevel);
         protectEmployerTick(serverLevel);
         behaviorModuleTick(serverLevel);
         stuckTick(serverLevel);
@@ -2969,6 +2999,22 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
 
+    /** alpha1.11 夜哨追擊牽繩：目標離哨點逾24格放棄，SCHEDULE行為帶回哨點；白天休息清目標不打。 */
+    private void nightWatchLeashTick(ServerLevel level) {
+        if (!isNightWatch() || isHired()) return;
+        LivingEntity target = getTarget();
+        if (target == null) return;
+        if (!nightWatchDutyActive()) { setTarget(null); return; }
+        BlockPos post = postPos != null ? postPos : blockPosition();
+        double d = Math.sqrt(target.distanceToSqr(Vec3.atCenterOf(post)));
+        if (com.example.mynpc.core.PlaceModel.nightWatchShouldAbandon(d)) {
+            LOGGER.info("[MyNPC] nightwatch leash npc={} target={} distFromPost={} abandon return post",
+                    data.name, target.getName().getString(), Math.round(d));
+            setTarget(null);
+            getNavigation().stop();
+        }
+    }
+
     private void protectEmployerTick(ServerLevel level) {
         if (!isHired() || hireDef == null || !hireDef.combat()) return;
         // 硬化：回主鎖定期不主動索敵，但僱主正在挨打不發呆——
@@ -3005,8 +3051,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 主動索敵：守衛掃崗哨 16 格、跟隨中掃自己 12 格內的敵對生物（原生 MeleeAttackGoal 負責追打）。 */
     private void acquireTarget(ServerLevel level) {
         boolean guard = ("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null;
-        if (!guard && behavior != Behavior.FOLLOW) return;
-        if (hasModule("monster_flee") && !guard) return; // 怕怪後退者不主動索敵
+        boolean nightWatch = nightWatchDutyActive();
+        if (!guard && !nightWatch && behavior != Behavior.FOLLOW) return;
+        if (hasModule("monster_flee") && !guard && !nightWatch) return; // 怕怪後退者不主動索敵（夜哨例外：站崗要打）
         if (isHired() && (hireDef == null || !hireDef.combat())) return;
         if (isHired() && level.getGameTime() < returnToEmployerLockUntilTick) return; // 回主鎖定期
         LivingEntity employer = isHired() && employerEntity() instanceof LivingEntity le ? le : null;
@@ -3046,6 +3093,24 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (CustomNpc.this.level() instanceof ServerLevel sl) runBehavior(sl);
             }
         }
+    }
+
+    /** 僱主旁安全落點：周圍2格內腳下實心、頭身2格空、無流體的地面格；找不到回null不傳。 */
+    public static BlockPos safeLandingNear(ServerLevel level, BlockPos center) {
+        for (int r = 1; r <= 2; r++)
+            for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                for (int dy = 1; dy >= -2; dy--) {
+                    BlockPos cell = center.offset(dx, dy, dz);
+                    if (level.getBlockState(cell.below()).isSolidRender(level, cell.below())
+                            && level.getBlockState(cell).getCollisionShape(level, cell).isEmpty()
+                            && level.getBlockState(cell.above()).getCollisionShape(level, cell.above()).isEmpty()
+                            && level.getFluidState(cell).isEmpty()
+                            && level.getFluidState(cell.below()).isEmpty())
+                        return cell;
+                }
+            }
+        return null;
     }
 
     private void runBehavior(ServerLevel level) {
@@ -3174,11 +3239,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 } else {
                     double dist = this.distanceTo(target);
                     int keep = isHired() && hireDef != null ? hireDef.followDistance() : 3;
-                    // 距離傳送照狼：>16 格傳送到僱主身邊（不傳進水裡，保人設）
-                    if (isHired() && hireDef != null && hireDef.teleportCatchUp() && dist > 16.0D
-                            && !target.isInWater()) {
-                        this.teleportTo(target.getX() + 1.0D, target.getY(), target.getZ() + 1.0D);
-                        LOGGER.info("[MyNPC] hire teleport catchup npc={} dist={}", data.name, (int) dist);
+                    // 距離傳送照狼：>16 格傳送到僱主身邊。alpha1.11 防摔死：
+                    // 僱主飛行/鞘翅/高空不傳（等落地），落點找僱主旁安全地面格，傳送後緩降+清摔落距離。
+                    BlockPos landing = isHired() && hireDef != null && hireDef.teleportCatchUp()
+                            && dist > 16.0D ? safeLandingNear(level, target.blockPosition()) : null;
+                    boolean employerFallFlying = target instanceof LivingEntity le && le.isFallFlying();
+                    if (landing != null && com.example.mynpc.core.HireGuardPolicy.canTeleportCatchUp(
+                            target.onGround(), employerFallFlying, target.isInWater(), true)) {
+                        this.teleportTo(landing.getX() + 0.5D, landing.getY(), landing.getZ() + 0.5D);
+                        this.fallDistance = 0;
+                        this.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                                net.minecraft.world.effect.MobEffects.SLOW_FALLING, 60, 0, false, false));
+                        LOGGER.info("[MyNPC] hire teleport catchup npc={} dist={} landing={}",
+                                data.name, (int) dist, landing.toShortString());
                     } else if (dist > keep) {
                         this.getNavigation().moveTo(target, dist > 10 ? 1.3D : 1.0D);
                     } else {

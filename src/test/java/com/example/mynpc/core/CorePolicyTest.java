@@ -143,4 +143,13 @@ class CorePolicyTest {
         assertEquals(Depth.Phase.WORK, Depth.phaseAt(s, 1000));
         assertEquals(Depth.Phase.SLEEP, Depth.phaseAt(s, 20000));
     }
+
+    // ---- alpha1.11 跟隨傳送防摔死 ----
+    @Test void teleportCatchUpOnlyWhenEmployerLanded() {
+        assertTrue(HireGuardPolicy.canTeleportCatchUp(true, false, false, true));
+        assertFalse(HireGuardPolicy.canTeleportCatchUp(false, false, false, true)); // 高空
+        assertFalse(HireGuardPolicy.canTeleportCatchUp(true, true, false, true));   // 鞘翅
+        assertFalse(HireGuardPolicy.canTeleportCatchUp(true, false, true, true));   // 水中
+        assertFalse(HireGuardPolicy.canTeleportCatchUp(true, false, false, false)); // 落點不安全
+    }
 }
