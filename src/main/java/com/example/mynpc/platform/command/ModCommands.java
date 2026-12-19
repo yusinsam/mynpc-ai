@@ -195,6 +195,13 @@ public final class ModCommands {
                         ctx.getSource().sendSuccess(() -> Component.literal(msg), true);
                         return 1;
                     })))
+                .then(Commands.literal("daytest").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    var r = com.example.mynpc.core.NpcStateMachine.simulateDay();
+                    String msg = "[MyNPC] daytest ok=" + r.ok() + " illegal=" + r.illegal()
+                            + " timeline=" + r.timeline();
+                    ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
+                    return r.ok() ? 1 : 0;
+                }))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null
                             ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();

@@ -8,7 +8,7 @@ package com.example.mynpc.core;
 public enum WandMode {
 INSPECT("看狀態", "左鍵選人、右鍵開編輯"),
 PLACE("圈房子", "左鍵點第一角、右鍵點對角（Shift+左鍵半徑8）"),
-SPOT("設站位", "左鍵點地面設站位、右鍵移除"),
+SPOT("設站位", "左鍵點地面設站位、Shift+左鍵加巡邏點、右鍵移除"),
 ROUTE("巡邏路線", "左鍵加巡邏點、右鍵移除巡邏點"),
 BIND("派人上班", "左鍵點店選店再點人入店、右鍵點人離店");
 
@@ -22,8 +22,11 @@ return INSPECT;
 }
 /** Ctrl+滾輪切換：dir>0 下一個、dir<0 上一個，循環。 */
 public WandMode cycle(int dir) {
-int n = values().length;
-return values()[Math.floorMod(ordinal() + (dir >= 0? 1: -1), n)];
+// alpha1.16 魔杖瘦身：只循環 看狀態/圈房子/設站位；路線併入設站位 Shift+左鍵，
+// 派人上班併入場所成員表。ROUTE/BIND 保留 enum 相容舊存檔，不再進循環。
+WandMode[] slim = {INSPECT, PLACE, SPOT};
+int i = this == ROUTE || this == BIND ? 2 : ordinal();
+return slim[Math.floorMod(i + (dir >= 0 ? 1 : -1), slim.length)];
 }
 public enum Target { BLOCK, NPC, AIR}
 /** 點擊分流：左=主要/設定、右=次要/移除（回傳動作代號）。 */
@@ -50,7 +53,7 @@ default -> "none";
 // BLOCK
 if (leftClick) return switch (this) {
 case PLACE -> shift? "radius": "corner1";
-case SPOT -> "set_spot";
+case SPOT -> shift ? "route_add" : "set_spot";
 case ROUTE -> "route_add";
 case BIND -> "pick_place";
 case INSPECT -> "none";

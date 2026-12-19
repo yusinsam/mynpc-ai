@@ -15,7 +15,7 @@ public final class OrgData extends SavedData{
  public void putOrg(OrgModel.Org o){orgs.put(o.id(),o);setDirty();}
  public void putSquad(OrgModel.Squad q){squads.put(q.id(),q);setDirty();}
  @Override public CompoundTag save(CompoundTag t,HolderLookup.Provider p){
-  ListTag a=new ListTag();orgs.values().forEach(o->a.add(StringTag.valueOf(OrgModel.encodeOrg(o))));t.put("orgs",a);
+  t.putInt("SchemaVersion",com.example.mynpc.core.SchemaMigration.CURRENT);ListTag a=new ListTag();orgs.values().forEach(o->a.add(StringTag.valueOf(OrgModel.encodeOrg(o))));t.put("orgs",a);
   ListTag b=new ListTag();squads.values().forEach(q->b.add(StringTag.valueOf(OrgModel.encodeSquad(q))));t.put("squads",b);return t;}
  public static OrgData load(CompoundTag t,HolderLookup.Provider p){OrgData d=new OrgData();
   if(t.contains("orgs",Tag.TAG_LIST))for(Tag x:t.getList("orgs",Tag.TAG_STRING)){var o=OrgModel.decodeOrg(x.getAsString());if(o!=null)d.orgs.put(o.id(),o);}

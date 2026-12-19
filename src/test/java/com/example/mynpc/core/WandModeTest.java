@@ -9,8 +9,8 @@ class WandModeTest {
         assertEquals(WandMode.INSPECT, WandMode.fromName(null));
         assertEquals(WandMode.INSPECT, WandMode.fromName("亂寫"));
         assertEquals(WandMode.PLACE, WandMode.INSPECT.cycle(1));
-        assertEquals(WandMode.BIND, WandMode.INSPECT.cycle(-1));
-        assertEquals(WandMode.INSPECT, WandMode.BIND.cycle(1));
+        assertEquals(WandMode.SPOT, WandMode.INSPECT.cycle(-1)); // alpha1.16 瘦身三模式
+        assertEquals(WandMode.INSPECT, WandMode.SPOT.cycle(1));
     }
     /** 統一極性：左=主要/設定、右=次要/移除。 */
     @Test void leftPrimaryRightSecondary() {
@@ -75,9 +75,10 @@ class WandModeTest {
         org.junit.jupiter.api.Assertions.assertFalse(WandMode.BIND.hudLine("林好・店員", "aa").contains("林好"));
         // alpha1.15 選取跨模式保留（HUD 不顯示≠清除）：看狀態選人後
         // Ctrl+滾輪經圈房子到巡邏路線，對象還在，不再永遠沒對象
+        // alpha1.16 瘦身：看狀態->圈房子->設站位（路線併入 Shift+左鍵），選取全程保留
         WandMode m = WandMode.INSPECT;
-        for (int i = 0; i < 3; i++) { m = m.cycle(1); org.junit.jupiter.api.Assertions.assertTrue(m.keepsSelection(), m.name()); }
-        org.junit.jupiter.api.Assertions.assertEquals(WandMode.ROUTE, m);
-        org.junit.jupiter.api.Assertions.assertTrue(WandMode.ROUTE.hudLine("林好・店員", "").startsWith("對象：林好"));
+        for (int i = 0; i < 2; i++) { m = m.cycle(1); org.junit.jupiter.api.Assertions.assertTrue(m.keepsSelection(), m.name()); }
+        org.junit.jupiter.api.Assertions.assertEquals(WandMode.SPOT, m);
+        org.junit.jupiter.api.Assertions.assertEquals("route_add", WandMode.SPOT.actionFor(Target.BLOCK, true, true));
     }
 }

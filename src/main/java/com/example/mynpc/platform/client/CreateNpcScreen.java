@@ -361,13 +361,13 @@ public class CreateNpcScreen extends Screen {
     private void initBasic() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "① 名字"; label1Y = y; y += 11;
+        label1 = "① 他是誰：名字"; label1Y = y; y += 11;
         nameBox = new EditBox(font, x, y, w, h, Component.literal("名字"));
         nameBox.setMaxLength(NpcSpawner.MAX_NAME_LENGTH);
         nameBox.setHint(Component.literal("例如：阿珍"));
         nameBox.setValue(name);
         addRenderableWidget(nameBox); y += h + g;
-        label2 = "② 他是怎樣的人（一句話也行，之後可改）"; label2Y = y; y += 11;
+        label2 = "② 他是怎樣的人（一句話也行）・③ 他做什麼在下面選"; label2Y = y; y += 11;
         personaBox = new EditBox(font, x, y, w, h, Component.literal("人設"));
         personaBox.setMaxLength(NpcSpawner.MAX_PERSONA_LENGTH);
         personaBox.setHint(Component.literal("一句話也行：怕水的雇傭兵，講話很直"));
@@ -426,12 +426,12 @@ public class CreateNpcScreen extends Screen {
                 }).bounds(x, y, w, h).build());
         y += h + g;
         if (editUuid != null) {
-            addRenderableWidget(Button.builder(Component.literal("🛡 裝備分頁（範本複製穿上，不耗背包）→"), b -> {
+            addRenderableWidget(Button.builder(Component.literal("🛡 穿裝備（複製範本，不耗背包）→"), b -> {
                         saveBoxes(); equipmentPage = true; rebuildWidgets();
                     }).bounds(x, y, w, h).build());
             y += h + g;
         }
-        addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("進階（特質/耐心/秘密/勢力，平常不用開）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         setInitialFocus(nameBox);
@@ -468,7 +468,7 @@ public class CreateNpcScreen extends Screen {
             statusLine = "已送出清除裝備";
         }).bounds(x, y, w, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
             equipmentPage = false; rebuildWidgets();
         }).bounds(x, y, w, h).build());
     }
@@ -492,7 +492,7 @@ public class CreateNpcScreen extends Screen {
                     }).bounds(bx, by, colW, h).build());
         }
         y += Math.max(1, (professions.size() + 2) / 3) * (h + g) - g + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改職業）"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡（不改職業）"), b -> {
                     professionPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -524,7 +524,7 @@ public class CreateNpcScreen extends Screen {
                     rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定（不改外觀）"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡（不改外觀）"), b -> {
                     skinPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -582,7 +582,7 @@ public class CreateNpcScreen extends Screen {
                 }).bounds(x, y, halfB, h).build();
         autoBtn.active = modulesTouched;
         addRenderableWidget(autoBtn);
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
                     behaviorPage = false; rebuildWidgets();
                 }).bounds(x + halfB + 6, y, w - halfB - 6, h).build());
     }
@@ -605,7 +605,7 @@ public class CreateNpcScreen extends Screen {
         String shown = modulesTouched
                 ? BehaviorModules.names(selectedModules)
                 : "自動（" + BehaviorModules.names(autoModules()) + "）";
-        return Component.literal("行為模塊：" + shown + " ▼");
+        return Component.literal("他平常會做什麼（自動推導，可改）：" + shown + " ▼");
     }
 
     private Component scheduleLabel() {
@@ -614,7 +614,7 @@ public class CreateNpcScreen extends Screen {
             case "custom" -> workStartHour + "點上班 " + workEndHour + "點下班 " + sleepStartHour + "點睡";
             default -> "依職業";
         };
-        return Component.literal("作息：" + shown + " ▼");
+        return Component.literal("班表：" + shown + " ▼");
     }
     private Component tradeLabel() {
         String shown = switch (tradePreset) {
@@ -624,7 +624,7 @@ public class CreateNpcScreen extends Screen {
                     : "自訂 " + selectedTradeItems.size() + " 種";
             default -> "依職業";
         };
-        return Component.literal("交易：" + shown + " ▼");
+        return Component.literal("賣什麼：" + shown + " ▼");
     }
 
     /** 互動預設（依職業）：與 Server 職業套餐一致，沒碰過選單就照這個。 */
@@ -652,7 +652,7 @@ public class CreateNpcScreen extends Screen {
         if (e[1]) on.add("僱傭");
         if (e[2]) on.add("任務");
         if (e[3]) on.add("復活");
-        return Component.literal("互動（可多選）：" + (on.isEmpty() ? "只有聊天" : String.join("＋", on))
+        return Component.literal("能找他做什麼（可多選）：" + (on.isEmpty() ? "只有聊天" : String.join("＋", on))
                 + "｜血量 " + maxHealth + " ▼");
     }
 
@@ -715,7 +715,7 @@ public class CreateNpcScreen extends Screen {
             }
         });
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
                     interactionPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -753,7 +753,7 @@ public class CreateNpcScreen extends Screen {
         y += g;
         y = hourSlider(x, y, w, h, "睡覺", sleepStartHour, v -> sleepStartHour = v);
         y += g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
                     schedulePage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -855,7 +855,7 @@ public class CreateNpcScreen extends Screen {
             }
         });
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
                     tradePage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -984,7 +984,7 @@ public class CreateNpcScreen extends Screen {
         addRenderableWidget(Button.builder(factionLabel(), b -> {
                     saveBoxes(); factionPage = true; rebuildWidgets();
                 }).bounds(x, y, half, h).build());
-        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
                     saveBoxes(); advancedPage = false; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
     }
@@ -994,7 +994,7 @@ public class CreateNpcScreen extends Screen {
     }
 
     private Component professionLabel() {
-        return Component.literal("職業：" + professions.get(professionIdx)[1] + " ▼");
+        return Component.literal("工作範本：" + professions.get(professionIdx)[1] + " ▼");
     }
 
     private Component factionLabel() {

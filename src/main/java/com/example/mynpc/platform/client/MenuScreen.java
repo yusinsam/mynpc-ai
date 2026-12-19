@@ -18,7 +18,7 @@ import java.util.List;
  * 更矮視窗用滾輪/拖捲軸/方向鍵捲動，所有按鈕都到得了。 */
 public class MenuScreen extends Screen {
     private boolean advancedOpen = false;
-    private int rows() { return advancedOpen ? 12 : 7; }
+    private int rows() { return advancedOpen ? 12 : 5; } // alpha1.16 三個門
     private final List<Button> rowButtons = new ArrayList<>();
     private int scrollOffset = 0;
     private boolean draggingScrollbar = false;
@@ -46,24 +46,25 @@ public class MenuScreen extends Screen {
         int bw = buttonW(l);
         int x = this.width / 2 - bw / 2 - (l.scrollable() ? 5 : 0);
         // alpha1.8：頂部只放我的場所/角色名冊/領魔杖，進階折疊到底部
+        // alpha1.16 三個門：場所 / 我的人 / 魔杖；其餘全進進階摺疊，不再五個入口搶第一眼
         List<String> labelList = new ArrayList<>(List.of(
-                "🏪 我的場所（已儲存，不用重圈）",
-                "📋 我的角色名冊（看全部 NPC）",
+                "🏪 我的場所（圈建築・派人上班）",
+                "👤 我的人（看全部・做新人）",
                 "✨ 領取城鎮魔杖（圈建築・點站位）",
-                "➕ 創建新 NPC",
-                "⚔ 組織兵團（批次造兵）",
                 advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
                 "關閉（Esc）"));
         List<String> actionList = new ArrayList<>(List.of(
-                "my_places", "god", "place_wand", "create", "org_ui", "", ""));
+                "my_places", "god", "place_wand", "", ""));
         if (advancedOpen) {
-            labelList.addAll(6, List.of(
+            labelList.addAll(4, List.of(
+                    "➕ 創建新 NPC",
+                    "⚔ 組織兵團（批次造兵）",
                     "👁 上帝視角（關係與世界法則）",
                     "🕯 復活死亡的 NPC（找牧師）",
                     "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
                     "📐 繼續認領剛圈的建築",
                     "❓ 怎麼玩（新手說明）"));
-            actionList.addAll(6, List.of("god", "revive_list", "squad", "open_pending_place", ""));
+            actionList.addAll(4, List.of("create", "org_ui", "god", "revive_list", "squad", "open_pending_place", ""));
         }
         String[] labels = labelList.toArray(String[]::new);
         String[] actions = actionList.toArray(String[]::new);

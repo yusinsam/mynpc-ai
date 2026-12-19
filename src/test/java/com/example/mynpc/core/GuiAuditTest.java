@@ -55,7 +55,7 @@ class GuiAuditTest {
     @Test void menuCollapsedAndExpandedNoOverlapAnyScale() {
         // Scale2 540 / Scale3 360 / Scale4 270 / 矮視窗 220,180；收合6列、展開11列
         for (int h : new int[]{540, 360, 270, 220, 180}) {
-            for (int rows : new int[]{7, 12}) {
+            for (int rows : new int[]{5, 12}) {
                 var l = MenuLayout.compute(h, rows);
                 assertTrue(l.panelTop() >= 4, "h=" + h + " rows=" + rows);
                 assertTrue(l.panelTop() + l.panelH() <= h - 4, "h=" + h + " rows=" + rows);

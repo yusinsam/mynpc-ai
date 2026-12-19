@@ -109,6 +109,7 @@ public final class PlaceData extends SavedData {
     @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();
         places.values().forEach(p -> list.add(StringTag.valueOf(PlaceModel.toJson(p))));
+        tag.putInt("SchemaVersion", com.example.mynpc.core.SchemaMigration.CURRENT);
         tag.put("places", list);
         CompoundTag res = new CompoundTag();
         residents.forEach(res::putString);

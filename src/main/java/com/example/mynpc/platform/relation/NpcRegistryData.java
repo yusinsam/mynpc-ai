@@ -280,6 +280,7 @@ public final class NpcRegistryData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
+        tag.putInt("SchemaVersion", com.example.mynpc.core.SchemaMigration.CURRENT);
         ListTag entryList = new ListTag();
         for (Entry e : entries.values()) {
             CompoundTag t = new CompoundTag();

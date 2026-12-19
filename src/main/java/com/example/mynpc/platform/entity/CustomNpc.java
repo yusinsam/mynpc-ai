@@ -1049,6 +1049,28 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean isSleepPhase() {
         return currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW && !isHired(); // 1.16.4 合約中不睡
     }
+    // alpha1.16 單一權威狀態：所有「該做/不該做」查這裡，不再各存布林
+    private final com.example.mynpc.core.NpcStateMachine.Tracker stateTracker =
+            new com.example.mynpc.core.NpcStateMachine.Tracker();
+    public com.example.mynpc.core.NpcStateMachine.PrimaryState primaryState() {
+        var ph = switch (currentPhase()) {
+            case WORK -> com.example.mynpc.core.NpcStateMachine.DutyPhase.WORK;
+            case REST -> com.example.mynpc.core.NpcStateMachine.DutyPhase.REST;
+            case SLEEP -> com.example.mynpc.core.NpcStateMachine.DutyPhase.SLEEP; };
+        boolean crisis = getTarget() != null && getTarget().isAlive()
+                || (level() instanceof ServerLevel sl && sl.getGameTime() < fleeUntilTick);
+        var next = com.example.mynpc.core.NpcStateMachine.decide(
+            new com.example.mynpc.core.NpcStateMachine.Inputs(isAlive(), crisis, isHired(),
+                isConversing() || tradingPlayer != null, isNightWatch(), routePoints.size() >= 2,
+                ph, sleepPos != null || homePos != null, isSleeping()));
+        if (level() instanceof ServerLevel sl) stateTracker.transition(next, sl.getGameTime(), false);
+        return stateTracker.current() == com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
+                && next != com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
+                ? next : stateTracker.current();
+    }
+    public boolean canDoNow(com.example.mynpc.core.NpcStateMachine.Action a) {
+        return com.example.mynpc.core.NpcStateMachine.canDo(primaryState(), a);
+    }
 
     /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
     public int drainPatience(int amount, String reason) {
@@ -3890,7 +3912,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String sayLine(ServerLevel level, String line) {
         // 2.0.0-alpha0.1：睡著/作息睡眠時段不主動講話（閒置/社交/怕火怕水台詞全擋）；
         // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
-        if (this.isSleeping() || isSleepPhase()) {
+        if (!canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
             nextIdleTick = level.getGameTime() + 1200;
             return "";
         }
@@ -3914,6 +3936,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putInt("FormatVersion", data.formatVersion);
+        tag.putInt("SchemaVersion", com.example.mynpc.core.SchemaMigration.CURRENT);
         tag.putString("NpcName", data.name);
         tag.putString("Profession", data.profession);
         tag.putString("Persona", data.personaPrompt);
@@ -4135,6 +4158,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     tag.getString("NpcName"), normalizeReport.total(), normalizeReport);
         }
         super.readAdditionalSaveData(tag);
+        if (!tag.contains("SchemaVersion") && !this.level().isClientSide)
+            LOGGER.info("[MyNPC] migration npc={} schema 1->2 dutyMode/homePlaceId/priority/maxHealth 補預設",
+                    tag.getString("NpcName"));
         int formatVersion = tag.contains("FormatVersion")
                 ? tag.getInt("FormatVersion") : NpcData.CURRENT_FORMAT_VERSION;
         String id = tag.contains("NpcId") ? tag.getString("NpcId") : data.id;
