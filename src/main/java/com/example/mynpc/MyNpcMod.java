@@ -42,6 +42,7 @@ public class MyNpcMod {
             RelationService.clearStaticState();
             com.example.mynpc.platform.god.GodService.clearStaticState();
             com.example.mynpc.platform.encounter.EncounterDirector.clearStaticState();
+            com.example.mynpc.platform.mount.MountService.clearStaticState();
         });
         // 1.5 八卦每日結算掛 LevelTick（換日傳播一層，不依賴實體是否載入）
         NeoForge.EVENT_BUS.addListener((LevelTickEvent.Post event) -> {
@@ -49,6 +50,8 @@ public class MyNpcMod {
                 RelationService.onLevelTick(sl);
                 // Slice3 隨機事件導演（內部節流：推進每秒、評估每 3 秒）
                 com.example.mynpc.platform.encounter.EncounterDirector.tick(sl);
+                // 騎馬 spike：馬跟隨/自動下馬/孤兒掃除（內部節流 0.5 秒/10 秒）
+                com.example.mynpc.platform.mount.MountService.tick(sl);
             }
         });
         // 1.7 新手引導：玩家進世界提示按 N（每次登入一句，不洗版）
@@ -73,6 +76,10 @@ public class MyNpcMod {
                 });
         // 1.5 NPC 載入（區塊回來/重啟）：綁 pending 邊＋套卸載期間待結算
         NeoForge.EVENT_BUS.addListener((EntityJoinLevelEvent event) -> {
+            // 騎馬 spike：召喚馬載入重建登記/掃重複與孤兒（tag 判定在服務內）
+            if (event.getLevel() instanceof ServerLevel sl) {
+                com.example.mynpc.platform.mount.MountService.onJoin(sl, event.getEntity());
+            }
             if (event.getLevel() instanceof ServerLevel sl
                     && event.getEntity() instanceof CustomNpc npc) {
                 // Slice3 鬼魂掃除：不在進行中事件的 ephemeral（重啟/區塊載入殘留）直接丟棄

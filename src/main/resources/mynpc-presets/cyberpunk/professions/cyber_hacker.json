@@ -1,0 +1,90 @@
+{
+  "activityRadius": 24,
+  "canFight": false,
+  "canHire": false,
+  "canTrade": true,
+  "defaultBehavior": "WANDER",
+  "depth": {
+    "growthRate": 2,
+    "grudgeSensitivity": 3,
+    "patienceMax": 55,
+    "skills": {
+      "intel": 3,
+      "trade": 2
+    },
+    "temperament": 2
+  },
+  "formatVersion": 2,
+  "hire": null,
+  "hireLines": null,
+  "id": "cyber_hacker",
+  "idleLines": [
+    "噓——保全的巡邏路線我都摸透了，情報要買嗎？",
+    "加密晶片（紫水晶碎片）現貨，櫃台買不到的那種。",
+    "訊號不斷，人就不算死。這是我們這行的話。"
+  ],
+  "name": "街頭駭客",
+  "questPool": [
+    {
+      "affinity": 5,
+      "cooldownDays": 3,
+      "id": "cyber_hacker_redstone",
+      "need": {
+        "count": 32,
+        "item": "minecraft:redstone"
+      },
+      "reward": {
+        "count": 4,
+        "item": "minecraft:emerald"
+      },
+      "title": "駭客缺晶片原料"
+    }
+  ],
+  "schedule": {
+    "homePos": "spawn",
+    "restEnd": 4000,
+    "restStart": 2000,
+    "sleepEnd": 12000,
+    "sleepStart": 4000,
+    "workEnd": 2000,
+    "workStart": 12000
+  },
+  "trades": [
+    {
+      "buy": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 8,
+      "restock": "daily",
+      "sell": {
+        "count": 1,
+        "item": "minecraft:amethyst_shard"
+      }
+    },
+    {
+      "buy": {
+        "count": 1,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 12,
+      "restock": "daily",
+      "sell": {
+        "count": 8,
+        "item": "minecraft:redstone"
+      }
+    },
+    {
+      "buy": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 4,
+      "restock": "daily",
+      "sell": {
+        "count": 1,
+        "item": "minecraft:ender_pearl"
+      }
+    }
+  ]
+}

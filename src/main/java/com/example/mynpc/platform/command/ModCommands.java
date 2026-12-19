@@ -102,6 +102,28 @@ public final class ModCommands {
                     ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
                     return 1;
                 }))
+                .then(Commands.literal("slice4test").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    ServerLevel level = ctx.getSource().getLevel() != null
+                            ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                    var from = ctx.getSource().getEntity() != null
+                            ? ctx.getSource().getPosition()
+                            : net.minecraft.world.phys.Vec3.atCenterOf(level.getSharedSpawnPos());
+                    float yaw = ctx.getSource().getEntity() != null
+                            ? ctx.getSource().getEntity().getYRot() : 0f;
+                    String msg = com.example.mynpc.platform.mount.MountService
+                            .selfTest(level, from, yaw);
+                    ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
+                    return 1;
+                }))
+                // 騎馬 spike：/mynpc ride "<名字>" 上馬跟隨（僱主優先，否則下令玩家；console 無跟隨目標）
+                .then(Commands.literal("ride").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> rideNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), true))))
+                .then(Commands.literal("unride").requires(src -> src.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .executes(ctx -> rideNpc(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "name"), false))))
                 .then(Commands.literal("encounter")
                     .then(Commands.literal("status").executes(ctx -> {
                         ServerLevel level = ctx.getSource().getLevel() != null
@@ -157,6 +179,22 @@ public final class ModCommands {
                     .then(Commands.literal("rule").requires(src -> src.hasPermission(2))
                         .then(Commands.literal("on").executes(ctx -> encounterRule(ctx, true)))
                         .then(Commands.literal("off").executes(ctx -> encounterRule(ctx, false)))))
+                .then(Commands.literal("pack").requires(src -> src.hasPermission(2))
+                    .executes(ctx -> {
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                com.example.mynpc.platform.config.PackService.list()), false);
+                        return 1;
+                    })
+                    .then(Commands.argument("packId", StringArgumentType.word()).executes(ctx -> {
+                        String id = StringArgumentType.getString(ctx, "packId");
+                        String msg = switch (id) {
+                            case "list" -> com.example.mynpc.platform.config.PackService.list();
+                            case "status" -> com.example.mynpc.platform.config.PackService.status();
+                            default -> com.example.mynpc.platform.config.PackService.install(id);
+                        };
+                        ctx.getSource().sendSuccess(() -> Component.literal(msg), true);
+                        return 1;
+                    })))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null
                             ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
@@ -938,6 +976,7 @@ public final class ModCommands {
                 .then(Commands.literal("reload").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     int[] counts = PresetStore.reload();
                     ChatService.reloadConfig();
+                    com.example.mynpc.platform.encounter.EncounterDirector.reloadLines();
                     ctx.getSource().sendSuccess(() -> Component.literal(
                             "已重新讀取 config：世界觀 " + counts[0] + " 個 " + PresetStore.worldIds()
                                     + "，NPC 模板 " + counts[1] + " 個 " + PresetStore.templateIds()), true);
@@ -1443,6 +1482,27 @@ public final class ModCommands {
     }
 
     /** alpha1.12：/mynpc tp "<名字>" [x y z]，沒座標傳到下指令的人身邊。 */
+    /** 騎馬 spike：ride 上馬跟隨下令玩家（僱傭中跟僱主）、unride 下馬馬消失。 */
+    private static int rideNpc(net.minecraft.commands.CommandSourceStack source, String name,
+            boolean ride) {
+        CustomNpc npc = findNpcByName(source.getLevel(), name);
+        if (npc == null) {
+            source.sendFailure(Component.literal("找不到名稱「" + name + "」的 NPC，先打 /mynpc list 看（要在同一個維度）"));
+            return 0;
+        }
+        var player = source.getPlayer();
+        var result = ride
+                ? com.example.mynpc.platform.mount.MountService.ride(
+                        source.getLevel(), npc, player == null ? null : player.getUUID())
+                : com.example.mynpc.platform.mount.MountService.unride(source.getLevel(), npc);
+        if (!result.ok()) {
+            source.sendFailure(Component.literal(result.msg()));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal(result.msg()), true);
+        return 1;
+    }
+
     private static int tpNpc(net.minecraft.commands.CommandSourceStack source, String name,
             net.minecraft.world.phys.Vec3 dest) {
         CustomNpc npc = findNpcByName(source.getLevel(), name);
@@ -1451,6 +1511,10 @@ public final class ModCommands {
             return 0;
         }
         net.minecraft.world.phys.Vec3 to = dest == null ? source.getPosition() : dest;
+        // 騎乘中先下馬（馬消失）再傳，不把人從馬上單獨傳走
+        if (npc.isPassenger()) {
+            com.example.mynpc.platform.mount.MountService.unride(source.getLevel(), npc);
+        }
         npc.getNavigation().stop();
         npc.setTarget(null);
         npc.teleportTo(to.x, to.y, to.z);

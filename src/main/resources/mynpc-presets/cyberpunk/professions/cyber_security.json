@@ -1,0 +1,78 @@
+{
+  "activityRadius": 32,
+  "canFight": true,
+  "canHire": true,
+  "canTrade": false,
+  "defaultBehavior": "PATROL",
+  "depth": {
+    "growthRate": 2,
+    "grudgeSensitivity": 2,
+    "patienceMax": 45,
+    "skills": {
+      "combat": 3,
+      "guard": 3
+    },
+    "temperament": 2
+  },
+  "equipment": {
+    "chest": "minecraft:chainmail_chestplate",
+    "mainhand": "minecraft:iron_sword"
+  },
+  "formatVersion": 2,
+  "hire": {
+    "combat": true,
+    "durationMinutes": 20,
+    "followDistance": 3,
+    "maxRenewals": 6,
+    "minAffinity": -49,
+    "price": {
+      "count": 6,
+      "item": "minecraft:emerald"
+    },
+    "refuseAtPatiencePercent": 20,
+    "renewable": true,
+    "teleportCatchUp": true
+  },
+  "hireLines": {
+    "accept": "合約生效。跟緊我，別離開監視範圍。",
+    "busy": "我已經有合約在身了。",
+    "dismiss": "提前解約可以，信用點不退，條款寫得很清楚。",
+    "expire": "合約到期，結清了。",
+    "expiring": "合約快到期了，要續約現在講。",
+    "offer": "護衛合約 {price}，{minutes} 分鐘。信用點先付，合約期間你的安全歸我。",
+    "refuse": "不接。你的信用評級不夠。"
+  },
+  "id": "cyber_security",
+  "idleLines": [
+    "霓虹街區巡邏中。沒事別在櫃台前逗留太久。",
+    "護衛合約明碼標價，信用點（綠寶石）先付。",
+    "監視器都看著呢，街頭幫派最好安分點。"
+  ],
+  "name": "賽博保全",
+  "questPool": [
+    {
+      "affinity": 4,
+      "cooldownDays": 3,
+      "id": "cyber_security_arrows",
+      "need": {
+        "count": 32,
+        "item": "minecraft:arrow"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "title": "保全彈藥補給"
+    }
+  ],
+  "schedule": {
+    "homePos": "spawn",
+    "restEnd": 16000,
+    "restStart": 14000,
+    "sleepEnd": 0,
+    "sleepStart": 16000,
+    "workEnd": 14000,
+    "workStart": 0
+  },
+  "trades": []
+}

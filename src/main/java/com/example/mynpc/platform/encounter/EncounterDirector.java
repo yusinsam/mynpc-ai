@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.encounter;
 
+import com.example.mynpc.core.EncounterLines;
 import com.example.mynpc.core.EncounterPolicy;
 import com.example.mynpc.core.PlaceModel;
 import com.example.mynpc.platform.entity.CustomNpc;
@@ -22,7 +23,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.fml.loading.FMLPaths;
 import org.slf4j.Logger;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -75,11 +81,40 @@ private static final Map<UUID, Long> RESPAWN_TICK = new HashMap<>();
 private static final Map<UUID, Vec3> LAST_POS = new HashMap<>();
 private static final Map<UUID, Long> LAST_MOVE = new HashMap<>();
 private static long lastEvalTick = -1;
+// Slice4 台詞覆寫：config/mynpc/encounters/cyberpunk.json（pack 安裝寫入，reload 生效；
+// 壞檔/缺檔 fallback 內建預設）。只換台詞與名字，冷卻/零方塊/不存檔規則不變。
+private static EncounterLines lines = EncounterLines.DEFAULT;
+private static boolean linesLoaded = false;
+
+/** 重讀台詞覆寫檔；缺檔/壞檔用預設不崩。/mynpc reload 與 pack 安裝後呼叫。 */
+public static void reloadLines() {
+linesLoaded = true;
+Path file = FMLPaths.CONFIGDIR.get().resolve("mynpc").resolve("encounters").resolve("cyberpunk.json");
+try {
+if (!Files.exists(file)) { lines = EncounterLines.DEFAULT; return; }
+lines = EncounterLines.parse(Files.readString(file, StandardCharsets.UTF_8));
+LOGGER.info("[MyNPC] encounter lines pack={}", lines.isOverride() ? lines.packId() : "default");
+} catch (Exception e) {
+lines = EncounterLines.DEFAULT;
+LOGGER.warn("[MyNPC] encounter lines load failed, fallback default: {}", e.toString());
+}
+}
+
+private static EncounterLines lines() {
+if (!linesLoaded) reloadLines();
+return lines;
+}
+
+/** 目前台詞覆寫包 id（空字串=內建預設），pack status 用。 */
+public static String linesPackId() { return lines().packId(); }
+
+private static String L(String key, String fallback) { return lines().line(key, fallback); }
 
 public static void clearStaticState() {
 EVENTS.clear(); ACTOR_EVENT.clear(); LAST_EVENT.clear(); LAST_TYPE.clear();
 RECENT.clear(); RESPAWN_TICK.clear(); LAST_POS.clear(); LAST_MOVE.clear();
 lastEvalTick = -1;
+lines = EncounterLines.DEFAULT; linesLoaded = false;
 }
 
 public static void noteRespawn(UUID player, long gameTime) {
@@ -276,29 +311,29 @@ private record ActorSpec(String name, String profession, String persona, String 
 int dx, int dz, boolean invitable, boolean hostile) {}
 
 private static List<ActorSpec> cast(EncounterPolicy.Skeleton skeleton, ServerLevel level) {
-String[] travelerNames = {"阿拓", "小葵", "老陳", "阿寧", "小石"};
-String[] victimNames = {"阿梅", "小帆", "阿哲", "小霧"};
-String t = travelerNames[level.random.nextInt(travelerNames.length)];
-String v = victimNames[level.random.nextInt(victimNames.length)];
+EncounterLines ln = lines();
+int roll = level.random.nextInt(64);
 return switch (skeleton) {
 case AMBUSH_RESCUE -> List.of(
-new ActorSpec(v, "旅人", "趕路的旅人，身上帶著一點盤纏，被劫匪堵住很害怕。", "victim", 0, 0, true, false),
-new ActorSpec("劫匪甲", "劫匪", "攔路搶劫的劫匪，欺軟怕硬。", "robber", 2, 1, false, true),
-new ActorSpec("劫匪乙", "劫匪", "攔路搶劫的劫匪，跟著同夥壯膽。", "robber", -2, 1, false, true));
+new ActorSpec(ln.name(skeleton, "victim", roll), ln.profession(skeleton, "victim"),
+ln.persona(skeleton, "victim"), "victim", 0, 0, true, false),
+new ActorSpec(ln.name(skeleton, "robber", 0), ln.profession(skeleton, "robber"),
+ln.persona(skeleton, "robber"), "robber", 2, 1, false, true),
+new ActorSpec(ln.name(skeleton, "robber", 1), ln.profession(skeleton, "robber"),
+ln.persona(skeleton, "robber"), "robber", -2, 1, false, true));
 case ASK_OR_TRADE -> List.of(
-new ActorSpec(t, "旅人", "路過的旅人，迷了路，也帶著一點乾糧想換盤纏。", "traveler", 0, 0, true, false));
+new ActorSpec(ln.name(skeleton, "traveler", roll), ln.profession(skeleton, "traveler"),
+ln.persona(skeleton, "traveler"), "traveler", 0, 0, true, false));
 case DISPUTE -> List.of(
-new ActorSpec("攤販阿福", "商人", "在街邊擺攤的攤販，覺得客人賴帳。", "vendor", 0, 0, true, false),
-new ActorSpec("顧客小蘭", "村民", "買東西的顧客，覺得攤販多收錢。", "customer", 2, 0, false, false));
+new ActorSpec(ln.name(skeleton, "vendor", roll), ln.profession(skeleton, "vendor"),
+ln.persona(skeleton, "vendor"), "vendor", 0, 0, true, false),
+new ActorSpec(ln.name(skeleton, "customer", roll), ln.profession(skeleton, "customer"),
+ln.persona(skeleton, "customer"), "customer", 2, 0, false, false));
 };
 }
 
 private static String openingLine(EncounterPolicy.Skeleton skeleton) {
-return switch (skeleton) {
-case AMBUSH_RESCUE -> "救命啊！有人攔路搶劫！";
-case ASK_OR_TRADE -> "不好意思，請問往最近的城鎮怎麼走？我這裡也有點乾糧可以賣……";
-case DISPUTE -> "你明明多收我錢！／我哪有！你自己算錯了！（兩個人吵起來了）";
-};
+return lines().opening(skeleton);
 }
 
 /**
@@ -405,8 +440,8 @@ boolean victimAlive = ev.victim!= null
 && level.getEntity(ev.victim) instanceof CustomNpc vn && vn.isAlive();
 boolean anyHostileAlive = ev.hostiles.stream().anyMatch(h ->
 level.getEntity(h) instanceof CustomNpc hn && hn.isAlive() &&!hn.isRemoved());
-if (!victimAlive) resolve(level, ev, false, "受害者倒下了……劫匪搶了東西跑了。", 0, owner);
-else if (!anyHostileAlive) resolve(level, ev, true, "劫匪被打跑了！受害者連聲道謝。", 4, owner);
+if (!victimAlive) resolve(level, ev, false, L("ambush_victim_down", "受害者倒下了……劫匪搶了東西跑了。"), 0, owner);
+else if (!anyHostileAlive) resolve(level, ev, true, L("ambush_robbers_gone", "劫匪被打跑了！受害者連聲道謝。"), 4, owner);
 else stageAmbush(level, ev, now);
 }
 boolean effectiveResolved = ev.resolved && now >= ev.departAtTick;
@@ -496,27 +531,27 @@ List<Option> out = new ArrayList<>();
 if (!ev.resolved) {
 switch (ev.skeleton) {
 case AMBUSH_RESCUE -> {
-out.add(new Option("help", "拔刀相助"));
-out.add(new Option("pay", "給 3 綠寶石打發劫匪"));
-out.add(new Option("rob", "反搶劫匪"));
-out.add(new Option("ignore", "漠視離開"));
+out.add(new Option("help", lines().option("help", "拔刀相助")));
+out.add(new Option("pay", lines().option("pay", "給 3 綠寶石打發劫匪")));
+out.add(new Option("rob", lines().option("rob", "反搶劫匪")));
+out.add(new Option("ignore", lines().option("ignore", "漠視離開")));
 }
 case ASK_OR_TRADE -> {
-out.add(new Option("guide", "指路給他"));
-out.add(new Option("buy", "花 2 綠寶石買乾糧"));
-out.add(new Option("refuse", "拒絕，繼續趕路"));
+out.add(new Option("guide", lines().option("guide", "指路給他")));
+out.add(new Option("buy", lines().option("buy", "花 2 綠寶石買乾糧")));
+out.add(new Option("refuse", lines().option("refuse", "拒絕，繼續趕路")));
 }
 case DISPUTE -> {
-out.add(new Option("mediate", "出面調停"));
-out.add(new Option("side_vendor", "幫攤販說話"));
-out.add(new Option("side_customer", "幫顧客說話"));
-out.add(new Option("ignore", "漠視離開"));
+out.add(new Option("mediate", lines().option("mediate", "出面調停")));
+out.add(new Option("side_vendor", lines().option("side_vendor", "幫攤販說話")));
+out.add(new Option("side_customer", lines().option("side_customer", "幫顧客說話")));
+out.add(new Option("ignore", lines().option("ignore", "漠視離開")));
 }
 }
 } else if (ev.success && ev.invitable!= null
 && ACTOR_EVENT.containsKey(ev.invitable)) {
-out.add(new Option("invite", "邀請他留下來成為具名居民（需 OP）"));
-out.add(new Option("farewell", "道別，讓他離開"));
+out.add(new Option("invite", lines().option("invite", "邀請他留下來成為具名居民（需 OP）")));
+out.add(new Option("farewell", lines().option("farewell", "道別，讓他離開")));
 }
 return out;
 }
@@ -583,9 +618,9 @@ if (give > 0) {
 giveItem(player, new ItemStack(Items.EMERALD, give));
 NpcRegistryData.get(level).addEncounterReward(player.getUUID(), day, give);
 ev.rewarded = true;
-player.sendSystemMessage(Component.literal("獲得謝禮 " + give + " 綠寶石。"));
+player.sendSystemMessage(Component.literal(L("reward_given", "獲得謝禮 {count} 綠寶石。").replace("{count}", String.valueOf(give))));
 } else {
-player.sendSystemMessage(Component.literal("今日謝禮已達上限，對方改以道謝代替。"));
+player.sendSystemMessage(Component.literal(L("reward_capped", "今日謝禮已達上限，對方改以道謝代替。")));
 }
 }
 if (player!= null && success) sendOptions(player, ev);
@@ -620,20 +655,20 @@ if (player!= null)
 for (UUID h: ev.hostiles)
 if (level.getEntity(h) instanceof CustomNpc robber)
 robber.setTarget(player);
-say(level, ev, "劫匪轉向你：「想多管閒事？」打跑他們！");
+say(level, ev, L("ambush_help", "劫匪轉向你：「想多管閒事？」打跑他們！"));
 if ("rob".equals(option)) ev.rewarded = false;
-return "劫匪盯上你了——打跑或打倒他們即可解決。";
+return L("ambush_help_return", "劫匪盯上你了——打跑或打倒他們即可解決。");
 }
 case "pay" -> {
 if (player!= null &&!takeEmeralds(player, 3))
-return "你身上沒有 3 顆綠寶石。";
-resolve(level, ev, true, "劫匪拿了錢罵罵咧咧地走了，受害者鬆了一口氣。", 0, player);
-return "已給 3 綠寶石打發劫匪。";
+return L("ambush_pay_no_money", "你身上沒有 3 顆綠寶石。");
+resolve(level, ev, true, L("ambush_pay_done", "劫匪拿了錢罵罵咧咧地走了，受害者鬆了一口氣。"), 0, player);
+return L("ambush_pay_return", "已給 3 綠寶石打發劫匪。");
 }
 case "ignore" -> {
-resolve(level, ev, false, "你裝作沒看見，繼續趕路。", 0, player);
+resolve(level, ev, false, L("ambush_ignore", "你裝作沒看見，繼續趕路。"), 0, player);
 ev.departAtTick = level.getGameTime() + 5L * 20;
-return "你漠視離開。";
+return L("ambush_ignore_return", "你漠視離開。");
 }
 default -> { return "這個選項不屬於這場事件。";}
 }
@@ -641,20 +676,20 @@ default -> { return "這個選項不屬於這場事件。";}
 case ASK_OR_TRADE -> {
 switch (option) {
 case "guide" -> {
-resolve(level, ev, true, "旅人聽懂了方向，塞給你一點謝禮。", 2, player);
-return "你指了路。";
+resolve(level, ev, true, L("ask_guide", "旅人聽懂了方向，塞給你一點謝禮。"), 2, player);
+return L("ask_guide_return", "你指了路。");
 }
 case "buy" -> {
 if (player!= null &&!takeEmeralds(player, 2))
-return "你身上沒有 2 顆綠寶石。";
+return L("ask_buy_no_money", "你身上沒有 2 顆綠寶石。");
 if (player!= null) giveItem(player, new ItemStack(Items.BREAD, 3));
-resolve(level, ev, true, "你買下乾糧，旅人有盤纏繼續趕路了。", 0, player);
-return "買到 3 個麵包。";
+resolve(level, ev, true, L("ask_buy_done", "你買下乾糧，旅人有盤纏繼續趕路了。"), 0, player);
+return L("ask_buy_return", "買到 3 個麵包。");
 }
 case "refuse" -> {
-resolve(level, ev, false, "旅人嘆了口氣，繼續找路。", 0, player);
+resolve(level, ev, false, L("ask_refuse", "旅人嘆了口氣，繼續找路。"), 0, player);
 ev.departAtTick = level.getGameTime() + 5L * 20;
-return "你拒絕了。";
+return L("ask_refuse_return", "你拒絕了。");
 }
 default -> { return "這個選項不屬於這場事件。";}
 }
@@ -662,21 +697,21 @@ default -> { return "這個選項不屬於這場事件。";}
 case DISPUTE -> {
 switch (option) {
 case "mediate" -> {
-resolve(level, ev, true, "你把帳算清楚，雙方都服氣，還謝謝你調停。", 2, player);
-return "調停成功。";
+resolve(level, ev, true, L("dispute_mediate", "你把帳算清楚，雙方都服氣，還謝謝你調停。"), 2, player);
+return L("dispute_mediate_return", "調停成功。");
 }
 case "side_vendor" -> {
-resolve(level, ev, true, "攤販佔了上風，顧客悻悻離開。攤販道了謝。", 1, player);
-return "你幫了攤販。";
+resolve(level, ev, true, L("dispute_side_vendor", "攤販佔了上風，顧客悻悻離開。攤販道了謝。"), 1, player);
+return L("dispute_side_vendor_return", "你幫了攤販。");
 }
 case "side_customer" -> {
-resolve(level, ev, true, "攤販認賠退錢，顧客謝謝你仗義執言。", 1, player);
-return "你幫了顧客。";
+resolve(level, ev, true, L("dispute_side_customer", "攤販認賠退錢，顧客謝謝你仗義執言。"), 1, player);
+return L("dispute_side_customer_return", "你幫了顧客。");
 }
 case "ignore" -> {
-resolve(level, ev, false, "吵架聲在你身後漸漸遠去。", 0, player);
+resolve(level, ev, false, L("dispute_ignore", "吵架聲在你身後漸漸遠去。"), 0, player);
 ev.departAtTick = level.getGameTime() + 5L * 20;
-return "你漠視離開。";
+return L("dispute_ignore_return", "你漠視離開。");
 }
 default -> { return "這個選項不屬於這場事件。";}
 }
@@ -716,6 +751,7 @@ return npc.getNpcName() + " 答應留下來了！他現在是具名居民，會�
 public static String status(ServerLevel level, ServerPlayer player) {
 StringBuilder sb = new StringBuilder("[MyNPC] 隨機事件：世界開關=")
 .append(NpcRegistryData.get(level).ruleRandomEvents? "開": "關")
+.append(" 台詞包=").append(linesPackId().isBlank() ? "預設" : linesPackId())
 .append(" 進行中=").append(EVENTS.size()).append("/").append(EncounterPolicy.MAX_ACTIVE_SERVER);
 if (player!= null) {
 long now = level.getGameTime();

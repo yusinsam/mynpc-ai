@@ -1,0 +1,109 @@
+{
+  "formatVersion": 1,
+  "id": "cyberpunk",
+  "lines": {
+    "ambush_help": "幫派打手轉向你：「想多管閒事？這條街的規矩你懂不懂？」打跑他們！",
+    "ambush_help_return": "幫派盯上你了——打跑或打倒他們即可解決。",
+    "ambush_ignore": "你裝作訊號不好，繼續趕路。",
+    "ambush_ignore_return": "你漠視離開。",
+    "ambush_pay_done": "幫派拿了信用點罵罵咧咧地走了，居民鬆了一口氣。",
+    "ambush_pay_no_money": "你身上沒有 3 顆綠寶石（信用點）。",
+    "ambush_pay_return": "已給 3 信用點（綠寶石）打發幫派。",
+    "ambush_robbers_gone": "幫派被打跑了！居民連聲道謝，說要請你喝合成咖啡。",
+    "ambush_victim_down": "居民倒下了……幫派搶了東西鑽進暗巷。",
+    "ask_buy_done": "你買下零件，旅客有信用點繼續趕路了。",
+    "ask_buy_no_money": "你身上沒有 2 顆綠寶石（信用點）。",
+    "ask_buy_return": "買到 3 個麵包（合成乾糧）。",
+    "ask_guide": "旅客的導航恢復了，塞給你一點信用點當謝禮。",
+    "ask_guide_return": "你指了路。",
+    "ask_refuse": "旅客嘆了口氣，繼續找訊號。",
+    "ask_refuse_return": "你拒絕了。",
+    "dispute_ignore": "吵架聲在霓虹廣告聲裡漸漸遠去。",
+    "dispute_ignore_return": "你漠視離開。",
+    "dispute_mediate": "你查了晶片序號把帳算清楚，雙方都服氣，還謝謝你調停。",
+    "dispute_mediate_return": "調停成功。",
+    "dispute_side_customer": "櫃台認賠退信用點，顧客謝謝你仗義執言。",
+    "dispute_side_customer_return": "你幫了顧客。",
+    "dispute_side_vendor": "櫃台佔了上風，顧客悻悻離開。櫃台道了謝。",
+    "dispute_side_vendor_return": "你幫了櫃台。",
+    "reward_capped": "今日謝禮已達上限，對方改以道謝代替。",
+    "reward_given": "獲得謝禮 {count} 信用點（綠寶石）。"
+  },
+  "note": "街道事件賽博台詞覆寫：改完打 /mynpc reload 生效；刪掉這個檔或改壞了會自動用回預設台詞，不會崩。金額仍是綠寶石（信用點）。",
+  "options": {
+    "buy": "花 2 信用點（綠寶石）買零件",
+    "farewell": "道別，讓他離開",
+    "guide": "指路給他",
+    "help": "拔刀相助（保全會記你一功）",
+    "ignore": "漠視離開",
+    "invite": "邀請他留下來成為具名居民（需 OP）",
+    "mediate": "出面調停（查晶片序號）",
+    "pay": "給 3 信用點（綠寶石）打發幫派",
+    "refuse": "拒絕，繼續趕路",
+    "rob": "反搶幫派",
+    "side_customer": "幫顧客說話",
+    "side_vendor": "幫櫃台說話"
+  },
+  "skeletons": {
+    "ambush": {
+      "names": {
+        "robber": [
+          "幫派打手甲",
+          "幫派打手乙"
+        ],
+        "victim": [
+          "小霓",
+          "阿訊",
+          "老碼",
+          "小頻"
+        ]
+      },
+      "opening": "救命！街頭幫派在暗巷堵我，說我欠他們信用點！",
+      "personas": {
+        "robber": "街頭幫派打手，攔路討信用點，欺軟怕硬。",
+        "victim": "霓虹街區的普通居民，被街頭幫派堵在暗巷討債，很害怕。"
+      },
+      "professions": {
+        "robber": "街頭幫派",
+        "victim": "街區居民"
+      }
+    },
+    "ask": {
+      "names": {
+        "traveler": [
+          "阿拓訊",
+          "小葵頻",
+          "老陳碼",
+          "阿寧波",
+          "小石晶"
+        ]
+      },
+      "opening": "不好意思，霓虹櫃台往哪走？我的導航訊號被干擾了……我這裡有點零件可以賣。",
+      "personas": {
+        "traveler": "從外區來的旅客，導航訊號被干擾迷了路，帶著一點零件想換信用點。"
+      },
+      "professions": {
+        "traveler": "外區旅客"
+      }
+    },
+    "dispute": {
+      "names": {
+        "customer": [
+          "顧客小蘭訊"
+        ],
+        "vendor": [
+          "櫃台阿福"
+        ]
+      },
+      "opening": "你這晶片是假的！／櫃台的貨都有企業保固，你自己買到山寨的！（兩個人在櫃台前吵起來了）",
+      "personas": {
+        "customer": "買晶片的顧客，覺得櫃台賣假貨多收信用點。",
+        "vendor": "霓虹櫃台店員，覺得客人拿山寨晶片來賴帳。"
+      },
+      "professions": {
+        "customer": "街區居民",
+        "vendor": "賽博櫃台店員"
+      }
+    }
+  }
+}

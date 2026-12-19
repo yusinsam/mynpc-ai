@@ -1,0 +1,35 @@
+{
+  "cards": [
+    "COUNTER",
+    "NIGHT_REST",
+    "DANGER"
+  ],
+  "dangerMode": "FLEE",
+  "formatVersion": 1,
+  "freeAiChat": true,
+  "id": "cyber_counter_clerk",
+  "name": "霓虹櫃台店員",
+  "persona": "你是霓虹街區櫃台店員，賣晶片（紅石）與霓虹燈管（螢光石），收信用點（綠寶石），講話快、帶廣告腔，不賣假貨。",
+  "skinId": 5,
+  "trades": [
+    {
+      "count": 4,
+      "currency": "minecraft:emerald",
+      "item": "minecraft:redstone",
+      "price": 1
+    },
+    {
+      "count": 2,
+      "currency": "minecraft:emerald",
+      "item": "minecraft:glowstone",
+      "price": 1
+    },
+    {
+      "count": 2,
+      "currency": "minecraft:emerald",
+      "item": "minecraft:iron_ingot",
+      "price": 1
+    }
+  ],
+  "workLabel": "櫃台營業"
+}

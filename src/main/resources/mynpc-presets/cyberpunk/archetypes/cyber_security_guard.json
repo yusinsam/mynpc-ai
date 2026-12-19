@@ -1,0 +1,15 @@
+{
+  "cards": [
+    "DANGER",
+    "NIGHT_REST"
+  ],
+  "dangerMode": "HOLD",
+  "formatVersion": 1,
+  "freeAiChat": true,
+  "id": "cyber_security_guard",
+  "name": "霓虹保全",
+  "persona": "你是霓虹街區保全，守崗巡邏，講話像合約條款，收信用點（綠寶石）護衛僱主，不接暗殺。",
+  "skinId": 7,
+  "trades": [],
+  "workLabel": "街道守崗"
+}

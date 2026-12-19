@@ -1,0 +1,114 @@
+{
+  "activityRadius": 16,
+  "canFight": false,
+  "canHire": false,
+  "canTrade": true,
+  "defaultBehavior": "HOME",
+  "depth": {
+    "growthRate": 1,
+    "grudgeSensitivity": 1,
+    "patienceMax": 70,
+    "skills": {
+      "intel": 2,
+      "trade": 3
+    },
+    "temperament": 1
+  },
+  "formatVersion": 2,
+  "hire": null,
+  "hireLines": null,
+  "id": "cyber_vendor",
+  "idleLines": [
+    "歡迎光臨霓虹櫃台，晶片、燈管、合金零件都有，信用點（綠寶石）結帳。",
+    "櫃台前請勿亮武器，保全在看監視器。",
+    "今天紅石晶片特價，買多不打折，企業定的價。"
+  ],
+  "name": "賽博櫃台店員",
+  "questPool": [
+    {
+      "affinity": 3,
+      "cooldownDays": 2,
+      "id": "cyber_vendor_copper",
+      "need": {
+        "count": 16,
+        "item": "minecraft:copper_ingot"
+      },
+      "reward": {
+        "count": 3,
+        "item": "minecraft:emerald"
+      },
+      "title": "櫃台缺銅線"
+    }
+  ],
+  "schedule": {
+    "homePos": "spawn",
+    "restEnd": 14000,
+    "restStart": 12000,
+    "sleepEnd": 0,
+    "sleepStart": 14000,
+    "workEnd": 12000,
+    "workStart": 0
+  },
+  "trades": [
+    {
+      "buy": {
+        "count": 1,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 12,
+      "restock": "daily",
+      "sell": {
+        "count": 4,
+        "item": "minecraft:redstone"
+      }
+    },
+    {
+      "buy": {
+        "count": 1,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 12,
+      "restock": "daily",
+      "sell": {
+        "count": 2,
+        "item": "minecraft:glowstone"
+      }
+    },
+    {
+      "buy": {
+        "count": 1,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 12,
+      "restock": "daily",
+      "sell": {
+        "count": 2,
+        "item": "minecraft:iron_ingot"
+      }
+    },
+    {
+      "buy": {
+        "count": 2,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 8,
+      "restock": "daily",
+      "sell": {
+        "count": 1,
+        "item": "minecraft:sea_lantern"
+      }
+    },
+    {
+      "buy": {
+        "count": 1,
+        "item": "minecraft:emerald"
+      },
+      "maxUses": 12,
+      "restock": "daily",
+      "sell": {
+        "count": 4,
+        "item": "minecraft:copper_ingot"
+      }
+    }
+  ]
+}

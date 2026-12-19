@@ -620,6 +620,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 非路線且沒玩家在 32 格內看著就貼回目標（有人看就停下不瞬移）。
      */
     private void stuckTick(ServerLevel level) {
+        if (this.isPassenger()) return; // 騎乘中導航是馬的，卡死傳送會把人甩下馬
         long now = level.getGameTime();
         if (now % 20 != Math.floorMod(this.getUUID().hashCode(), 20)) return;
         BlockPos target = this.getNavigation().getTargetPos();
@@ -2980,6 +2981,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 審查第 4 項：死亡關交易介面清鎖
         if (tradingPlayer instanceof ServerPlayer sp) sp.closeContainer();
         setTradingPlayer(null);
+        // 騎馬 spike：NPC 死亡召喚馬跟著消失，不留無主馴服馬
+        com.example.mynpc.platform.mount.MountService.cleanupFor(this, "death");
         super.die(cause);
     }
 
@@ -2987,8 +2990,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override
     public void remove(RemovalReason reason) {
         // 死亡/丟棄清僱傭登記；UNLOADED/CHANGED_DIMENSION 保留（卸載/跨維度仍佔上限）
-        if (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)
+        if (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED) {
             HIRE_REGISTRY.remove(getUUID());
+            // 騎馬 spike：NPC 被移除（/kill、discard）召喚馬跟著清理；卸載不算
+            com.example.mynpc.platform.mount.MountService.cleanupFor(this, "removed:" + reason);
+        }
         if (!ephemeral && !this.level().isClientSide && this.level() instanceof ServerLevel sl
                 && (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)) {
             RelationService.onNpcGone(sl, this);
@@ -3236,7 +3242,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setFlags(java.util.EnumSet.of(Goal.Flag.MOVE));
         }
         @Override public boolean canUse() {
+            // 騎乘中移動歸 MountService 驅動馬：行為 Goal（含跟隨傳送）停用，
+            // 不然 NPC 會被自己的跟隨傳送甩下馬（馬不跟著傳，位置被騎乘拉回/摔落）。
             return !CustomNpc.this.level().isClientSide
+                    && !CustomNpc.this.isPassenger()
                     && CustomNpc.this.getTarget() == null
                     && !CustomNpc.this.isConversing()
                     && CustomNpc.this.tradingPlayer == null
