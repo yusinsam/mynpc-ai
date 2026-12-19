@@ -524,6 +524,11 @@ public final class ModNetworking {
                                     com.example.mynpc.platform.place.PlaceService
                                             .bindableJson(player.serverLevel())));
                 }
+                case "org" -> {
+                    if (!player.hasPermissions(2)) { player.sendSystemMessage(Component.literal("組織兵團需要 OP 權限。")); return; }
+                    player.sendSystemMessage(Component.literal(
+                        com.example.mynpc.platform.org.OrgService.handle(player, payload.value())));
+                }
                 case "help" -> player.sendSystemMessage(Component.literal(
                         "MyNPC 快速上手：按 N 開選單。右鍵 NPC 聊天（交易/僱傭/復活都在對話畫面按鈕）。Shift+右鍵編輯。創建後他會照人設生活。"));
                 default -> { }

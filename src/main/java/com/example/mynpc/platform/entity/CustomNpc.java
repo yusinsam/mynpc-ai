@@ -84,6 +84,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<String> SKIN_MODEL =
             SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Integer> POSE =
+            SynchedEntityData.defineId(CustomNpc.class, EntityDataSerializers.INT);
 
     /** 行為白名單。STOP 是 LLM 用的說法，進來轉成 STAY；SCHEDULE 是村民作息（內部用）。 */
     public enum Behavior {NONE, FOLLOW, STAY, PATROL, WANDER, HOME, SCHEDULE}
@@ -233,6 +235,20 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     // alpha1.3 睡覺地點與工作解耦：預設不睡商店
     private String sleepMode = "NONE"; // HOME回自己家 / WORK住店裡 / NONE不指定
     private String homePlaceId = "";
+    // Slice2 Org/Squad/Rank/Tier
+    private String orgId=""; private String squadId=""; private int rankValue=0;
+    private String rankTitle=""; private String tier="HERO"; private long nextMagicTick=-1;
+    private long poseUntilTick=-1;
+    public String getOrgId(){return orgId;} public String getSquadId(){return squadId;}
+    public int getRankValue(){return rankValue;} public String getRankTitle(){return rankTitle;}
+    public boolean isUnit(){return "UNIT".equals(tier);}
+    public int getNpcPose(){return this.entityData.get(POSE);}
+    public void setOrgAssignment(String org,String squad,int rank,String title,boolean unit){
+      orgId=com.example.mynpc.core.OrgModel.id(org); if(org==null||org.isBlank())orgId="";
+      squadId=squad==null||squad.isBlank()?"":com.example.mynpc.core.OrgModel.id(squad);
+      var r=new com.example.mynpc.core.OrgModel.Rank(rank,title).clamped();
+      rankValue=r.value(); rankTitle=r.title(); tier=unit?"UNIT":"HERO";}
+    public boolean isMage(){return com.example.mynpc.core.OrgModel.isMage(professionId,data.profession);}
     private BlockPos sleepPos; // 住家床或（明確住店裡時）商店床
     // 1.16 複雜地形卡死偵測：6 秒位移 <1 格判定
     private Vec3 stuckCheckPos;
@@ -738,6 +754,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         builder.define(NPC_NAME, "");
         builder.define(SKIN_ID, 0);
         builder.define(SKIN_MODEL, "classic");
+        builder.define(POSE, 0);
     }
 
     public NpcData getData() { return data; }
@@ -1374,6 +1391,51 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 1.14 粒子技能發射：server 端、每條依 intervalTicks 限頻、睡覺不發（hurt 除外）、
      *  附近 32 格沒玩家不發（省封包）。粒子只做特效，不造成傷害/狀態。 */
+    private void slice2Tick(ServerLevel level){
+      long now=level.getGameTime();
+      // pose: casting/shield/work/nod
+      int pose=0;
+      if(now<poseUntilTick) pose=com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
+      else if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) pose=2;
+      else if(currentPhase()==Depth.Phase.WORK && !placeId.isBlank()) pose=3;
+      else if(conversingWith!=null && (now/20)%4==0) pose=4;
+      if(this.entityData.get(POSE)!=pose) this.entityData.set(POSE,pose);
+      // captain aura every second
+      double ar=com.example.mynpc.core.OrgModel.auraRadius(rankValue);
+      if(ar>0 && now%20==Math.floorMod(getUUID().hashCode(),20) && isAlive() && !isSleepPhase()){
+        for(CustomNpc ally: level.getEntitiesOfClass(CustomNpc.class,getBoundingBox().inflate(ar),
+            a->a!=this&&a.isAlive()&&com.example.mynpc.core.OrgModel.friendly(orgId,a.orgId,squadId,a.squadId))){
+          ally.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+            net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE,60,
+            com.example.mynpc.core.OrgModel.auraAmp(rankValue),true,false));
+          ally.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+            net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED,60,0,true,false));
+        }
+        level.sendParticles(net.minecraft.core.particles.ParticleTypes.ENCHANT,
+          getX(),getY()+1.2,getZ(),8,1.2,0.5,1.2,0.02);
+      }
+      // mage real magic: beam instant + bolt projectile-like particles, no terrain damage, friendly exempt
+      LivingEntity t=getTarget();
+      if(isMage()&&t!=null&&t.isAlive()&&now>=nextMagicTick&&!isSleepPhase()
+          &&distanceToSqr(t)<=24*24&&hasLineOfSight(t)){
+        boolean friendlyTarget=t instanceof CustomNpc cn
+          &&com.example.mynpc.core.OrgModel.magicFriendlyExempt(orgId,cn.orgId,squadId,cn.squadId);
+        if(!friendlyTarget){
+          boolean beam=(now/40)%2==0;
+          nextMagicTick=now+com.example.mynpc.core.OrgModel.magicCooldown(beam?"beam":"bolt");
+          poseUntilTick=now+15;
+          getLookControl().setLookAt(t,30f,30f);
+          Vec3 from=position().add(0,1.4,0), to=t.position().add(0,t.getBbHeight()*0.6,0);
+          int steps=beam?24:12;
+          for(int i=0;i<=steps;i++){Vec3 v=from.lerp(to,i/(double)steps);
+            level.sendParticles(beam?net.minecraft.core.particles.ParticleTypes.END_ROD
+              :net.minecraft.core.particles.ParticleTypes.WITCH,v.x,v.y,v.z,beam?2:3,0.05,0.05,0.05,0.01);}
+          t.hurt(level.damageSources().magic(),com.example.mynpc.core.OrgModel.magicDamage(beam?"beam":"bolt"));
+          playSound(net.minecraft.sounds.SoundEvents.EVOKER_CAST_SPELL,0.8f,1.2f);
+          LOGGER.info("[MyNPC] magic npc={} kind={} target={}",data.name,beam?"beam":"bolt",t.getName().getString());
+        }
+      }
+    }
     private void particleSkillTick(ServerLevel level) {
         if (particleSkills.isEmpty() || !this.isAlive()) return;
         long now = level.getGameTime();
@@ -2939,15 +3001,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             acquireTarget(serverLevel);
         }
         particleSkillTick(serverLevel);
+        slice2Tick(serverLevel);
         waterFearTick(serverLevel);
         fireFearTick(serverLevel);
-        maybeIdleLine(serverLevel);
+        if(!isUnit()) maybeIdleLine(serverLevel);
         depthTick(serverLevel);
         // 1.5 總名冊同步（每 5 秒錯開）＋社交互動檢查（每秒錯開，零 API）
         long gt = serverLevel.getGameTime();
         int offset = Math.floorMod(this.getUUID().hashCode(), 100);
         if (gt % 100 == offset) RelationService.syncRegistry(serverLevel, this);
-        if (gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
+        if (!isUnit() && gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
         if (serverLevel.getGameTime() % 20 == 0) contractTick(serverLevel);
         // alpha1.7：同店站位同格自癒（舊存檔擠櫃台），10秒節流+UUID錯峰
         if (serverLevel.getGameTime() % 200 == Math.floorMod(getUUID().hashCode(), 200))
@@ -3828,6 +3891,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         tag.putBoolean("InteractionsCustomized", interactionsCustomized);
         tag.putInt("BaseMaxHealth", baseMaxHealth);
         tag.putString("FactionId", factionId);
+        tag.putString("OrgId",orgId);tag.putString("SquadId",squadId);
+        tag.putInt("RankValue",rankValue);tag.putString("RankTitle",rankTitle);tag.putString("Tier",tier);
         tag.putBoolean("CanRevive", canRevive);
         tag.putInt("ReviveCostTier", reviveCostTier);
         tag.putBoolean("PermanentDeath", permanentDeath);
@@ -4189,6 +4254,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             stallYaw = tag.contains("StallYaw") ? tag.getFloat("StallYaw") : Float.NaN;
         }
         // Slice 1：舊存檔缺欄位=空字串，相容不崩
+        orgId=tag.getString("OrgId");squadId=tag.getString("SquadId");
+        rankValue=Math.max(0,Math.min(100,tag.getInt("RankValue")));rankTitle=tag.getString("RankTitle");
+        tier="UNIT".equals(tag.getString("Tier"))?"UNIT":"HERO";
         placeId = tag.getString("PlaceId");
         archetypeId = tag.getString("ArchetypeId");
         dangerMode = tag.contains("DangerMode") ? tag.getString("DangerMode") : "FLEE";

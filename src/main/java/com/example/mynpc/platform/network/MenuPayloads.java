@@ -20,7 +20,7 @@ public final class MenuPayloads {
                 ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "menu_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Action> STREAM_CODEC =
                 StreamCodec.composite(ByteBufCodecs.stringUtf8(24), Action::action,
-                        ByteBufCodecs.stringUtf8(64), Action::value, Action::new);
+                        ByteBufCodecs.stringUtf8(512), Action::value, Action::new);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 

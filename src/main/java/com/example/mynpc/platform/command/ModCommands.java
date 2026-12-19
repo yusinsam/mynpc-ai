@@ -64,6 +64,27 @@ public final class ModCommands {
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("mynpc")
+                .then(Commands.literal("slice2test").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    ServerLevel level = ctx.getSource().getLevel();
+                    var player = ctx.getSource().getPlayer();
+                    String msg;
+                    if (player == null) msg = "[MyNPC] slice2test needPlayer=true";
+                    else {
+                        String r = com.example.mynpc.platform.org.OrgService.handle(player,
+                          "{\"op\":\"batch\",\"org\":\"測試兵團\",\"squad\":\"測試隊\",\"count\":10}");
+                        long members=0,units=0,mages=0,captains=0;
+                        for (var e : level.getAllEntities()) if (e instanceof com.example.mynpc.platform.entity.CustomNpc n
+                                && !n.getSquadId().isBlank()) { members++; if(n.isUnit())units++;
+                            if(n.isMage())mages++; if(n.getRankValue()>=60)captains++; }
+                        msg = "[MyNPC] slice2test batchOk=" + r.contains("10")
+                          + " members=" + members + " units=" + units + " mages=" + mages
+                          + " captains=" + captains + " auraOk=" + (com.example.mynpc.core.OrgModel.auraRadius(70)>0)
+                          + " magicOk=" + com.example.mynpc.core.OrgModel.isMage("mage","")
+                          + " friendlyExempt=" + com.example.mynpc.core.OrgModel.magicFriendlyExempt("a","a","","");
+                    }
+                    ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
+                    return 1;
+                }))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null
                             ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();

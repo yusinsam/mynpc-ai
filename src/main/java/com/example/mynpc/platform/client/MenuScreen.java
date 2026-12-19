@@ -18,7 +18,7 @@ import java.util.List;
  * 更矮視窗用滾輪/拖捲軸/方向鍵捲動，所有按鈕都到得了。 */
 public class MenuScreen extends Screen {
     private boolean advancedOpen = false;
-    private int rows() { return advancedOpen ? 11 : 6; }
+    private int rows() { return advancedOpen ? 12 : 7; }
     private final List<Button> rowButtons = new ArrayList<>();
     private int scrollOffset = 0;
     private boolean draggingScrollbar = false;
@@ -51,18 +51,19 @@ public class MenuScreen extends Screen {
                 "📋 我的角色名冊（看全部 NPC）",
                 "✨ 領取城鎮魔杖（圈建築・點站位）",
                 "➕ 創建新 NPC",
+                "⚔ 組織兵團（批次造兵）",
                 advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
                 "關閉（Esc）"));
         List<String> actionList = new ArrayList<>(List.of(
-                "my_places", "god", "place_wand", "create", "", ""));
+                "my_places", "god", "place_wand", "create", "org_ui", "", ""));
         if (advancedOpen) {
-            labelList.addAll(5, List.of(
+            labelList.addAll(6, List.of(
                     "👁 上帝視角（關係與世界法則）",
                     "🕯 復活死亡的 NPC（找牧師）",
                     "⭐ 一鍵體驗小隊（商人/雇傭兵/村民/牧師）",
                     "📐 繼續認領剛圈的建築",
                     "❓ 怎麼玩（新手說明）"));
-            actionList.addAll(5, List.of("god", "revive_list", "squad", "open_pending_place", ""));
+            actionList.addAll(6, List.of("god", "revive_list", "squad", "open_pending_place", ""));
         }
         String[] labels = labelList.toArray(String[]::new);
         String[] actions = actionList.toArray(String[]::new);
@@ -74,6 +75,7 @@ public class MenuScreen extends Screen {
                 }
                 if (labels[idx].startsWith("❓")) { MinecraftHelp.open(this); return; }
                 if (labels[idx].startsWith("關閉")) { onClose(); return; }
+                if ("org_ui".equals(actions[idx])) { net.minecraft.client.Minecraft.getInstance().setScreen(new OrgScreen()); return; }
                 PacketDistributor.sendToServer(new MenuPayloads.Action(actions[idx], ""));
                 onClose();
             }).bounds(x, l.rowY(i, scrollOffset), bw, l.rowH()).build();

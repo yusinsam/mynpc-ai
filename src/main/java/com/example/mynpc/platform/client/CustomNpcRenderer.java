@@ -26,9 +26,9 @@ public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerMode
     private final PlayerModel<CustomNpc> slimModel;
 
     public CustomNpcRenderer(EntityRendererProvider.Context context) {
-        super(context, new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
+        super(context, new PoseModel(context.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
         this.classicModel = this.model;
-        this.slimModel = new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER_SLIM), true);
+        this.slimModel = new PoseModel(context.bakeLayer(ModelLayers.PLAYER_SLIM), true);
         // 盔甲層各一份：classic 用 PLAYER 盔甲、slim 用 PLAYER_SLIM 盔甲，只渲染符合的那份
         this.addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR)),
@@ -63,5 +63,21 @@ public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerMode
         // 缺圖/越界 fallback 第 0 張，不出紫黑塊
         int id = entity.getSkinId();
         return TEXTURES[id < 0 || id >= TEXTURES.length ? 0 : id];
+    }
+
+    /** Slice2 4組姿態：雙手施法/舉盾/工作擺臂/點頭。 */
+    static class PoseModel extends PlayerModel<CustomNpc> {
+        PoseModel(net.minecraft.client.model.geom.ModelPart root, boolean slim) { super(root, slim); }
+        @Override public void setupAnim(CustomNpc e, float limbSwing, float limbSwingAmount,
+                float ageInTicks, float netHeadYaw, float headPitch) {
+            super.setupAnim(e, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+            switch (e.getNpcPose()) {
+                case 1 -> { rightArm.xRot = -2.4F; leftArm.xRot = -2.4F; rightArm.zRot = -0.3F; leftArm.zRot = 0.3F; }
+                case 2 -> { leftArm.xRot = -1.2F; leftArm.yRot = 0.4F; }
+                case 3 -> { rightArm.xRot = -1.0F + (float)Math.sin(ageInTicks * 0.35F) * 0.7F; }
+                case 4 -> { head.xRot += (float)Math.sin(ageInTicks * 0.25F) * 0.18F; }
+                default -> { }
+            }
+        }
     }
 }
