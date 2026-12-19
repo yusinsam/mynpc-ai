@@ -37,6 +37,9 @@ public class MenuScreen extends Screen {
 
     @Override
     protected void init() {
+        // alpha1.9 根因修復：直接呼叫 init() 不會自動清舊 widget，
+        // 進階工具展開時舊 6 顆按鈕留著與新 11 顆重疊。先清再建。
+        clearWidgets();
         rowButtons.clear();
         MenuLayout.Layout l = layout();
         scrollOffset = l.clampOffset(scrollOffset);
@@ -241,6 +244,7 @@ public class MenuScreen extends Screen {
 
         @Override
         protected void init() {
+            clearWidgets();
             int cx = this.width / 2;
             addRenderableWidget(Button.builder(Component.literal("← 回選單"),
                     b -> net.minecraft.client.Minecraft.getInstance().setScreen(parent))

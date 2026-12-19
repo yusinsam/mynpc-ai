@@ -148,6 +148,7 @@ public class GodScreen extends Screen {
     @Override
     protected void init() {
         if (font == null) return;
+        clearWidgets();
         widgetsReady = true;
         int lw = leftW();
         searchBox = new EditBox(font, 6, 30, lw - 12, 18, Component.literal("搜尋"));

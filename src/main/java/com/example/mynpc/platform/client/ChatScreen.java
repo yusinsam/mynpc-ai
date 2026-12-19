@@ -89,6 +89,7 @@ public class ChatScreen extends Screen {
 
     @Override
     protected void init() {
+        clearWidgets();
         if (this.input != null) inputDraft = this.input.getValue();
         int w = panelW();
         int x = panelX();

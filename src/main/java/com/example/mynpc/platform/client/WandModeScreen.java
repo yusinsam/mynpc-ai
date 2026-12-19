@@ -16,20 +16,22 @@ public class WandModeScreen extends Screen {
         this.current = WandMode.fromName(currentMode);
     }
     @Override protected void init() {
-        int cx = width / 2, y = height / 2 - 80;
+        clearWidgets();
+        int bw = Math.min(340, width - 16);
+        int cx = width / 2, y = Math.max(24, height / 2 - 80);
         for (WandMode m : WandMode.values()) {
             String label = (m == current ? "✔ " : "") + m.label + "（" + m.hint + "）";
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                 PacketDistributor.sendToServer(new PlacePayloads.Action("wand_mode",
                         "{\"mode\":\"" + m.name() + "\"}"));
                 onClose();
-            }).bounds(cx - 170, y, 340, 20).build());
+            }).bounds(cx - bw / 2, y, bw, 20).build());
             y += 24;
         }
         addRenderableWidget(Button.builder(Component.literal("↩ 復原上一步（Undo）"), b -> {
             PacketDistributor.sendToServer(new PlacePayloads.Action("wand_undo", "{}"));
             onClose();
-        }).bounds(cx - 170, y + 4, 165, 20).build());
+        }).bounds(cx - bw / 2, y + 4, bw / 2 - 5, 20).build());
         addRenderableWidget(Button.builder(Component.literal("取消（Esc）"), b -> onClose())
                 .bounds(cx + 5, y + 4, 165, 20).build());
     }

@@ -29,6 +29,12 @@ public final class MenuLayout {
     public static Layout compute(int screenHeight, int rows) {
         int rowH = screenHeight >= 340 ? 22 : screenHeight >= 240 ? 20 : 17;
         int gap = screenHeight >= 340 ? 5 : screenHeight >= 240 ? 4 : 3;
+        // alpha1.9：展開 11 列在 Scale4(270) 先縮列高/間距全放得下，不必捲；
+        // 縮到下限(16/2)仍放不下（更矮視窗）才捲動。
+        while (rows > 0 && HEADER_H + rows * rowH + (rows - 1) * gap + FOOTER_H
+                > screenHeight - 2 * MARGIN && (rowH > 16 || gap > 2)) {
+            if (gap > 2) gap--; else rowH--;
+        }
         int contentH = rows <= 0 ? 0 : rows * rowH + (rows - 1) * gap;
         int panelH = Math.min(Math.max(HEADER_H + FOOTER_H, screenHeight - 2 * MARGIN),
                 HEADER_H + contentH + FOOTER_H);

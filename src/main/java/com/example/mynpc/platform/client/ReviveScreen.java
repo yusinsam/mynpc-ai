@@ -43,6 +43,7 @@ public class ReviveScreen extends Screen {
 
     @Override
     protected void init() {
+        clearWidgets();
         int cx = this.width / 2;
         int bw = panelW() - 40;
         page = Math.max(0, Math.min(pages() - 1, page));

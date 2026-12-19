@@ -320,6 +320,7 @@ public class CreateNpcScreen extends Screen {
     @Override
     protected void init() {
         saveBoxes();
+        clearWidgets();
         if (!pageKey().equals(lastPageKey)) { lastPageKey = pageKey(); scrollOffset = 0; }
         computeLayout();
         contentBaseY.clear();
