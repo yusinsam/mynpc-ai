@@ -37,6 +37,21 @@ class GuiAuditTest {
         assertTrue(violations.isEmpty(), String.join("; ", violations));
     }
 
+    @Test void memberRowTextNotClippedAnyScale() throws Exception {
+        // Scale2/3/4 面板寬430，小視窗304；左列+三鈕不超出內容寬
+        for (int pw : new int[]{430, 380, 304}) {
+            int w = pw - 20;
+            var l = MemberRowLayout.compute(w);
+            assertTrue(l.textW() >= 100, "pw=" + pw + " textW=" + l.textW());
+            assertTrue(l.leaveX() + MemberRowLayout.LEAVE_W <= w, "pw=" + pw);
+            assertTrue(l.standX() >= l.textW());
+        }
+        String src = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/PlaceScreen.java"));
+        assertFalse(src.contains("line + \"\\n\" + line2"), "成員列不可再用Button塞換行");
+        assertTrue(src.contains("plainSubstrByWidth(r.l1()"));
+    }
+
     @Test void menuCollapsedAndExpandedNoOverlapAnyScale() {
         // Scale2 540 / Scale3 360 / Scale4 270 / 矮視窗 220,180；收合6列、展開11列
         for (int h : new int[]{540, 360, 270, 220, 180}) {

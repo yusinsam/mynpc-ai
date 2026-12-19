@@ -1,5 +1,6 @@
 package com.example.mynpc.platform.client;
 
+import com.example.mynpc.core.MemberRowLayout;
 import com.example.mynpc.core.PlaceModel;
 import com.example.mynpc.core.RoleArchetype;
 import com.example.mynpc.core.TradeCsvPolicy;
@@ -24,6 +25,9 @@ public class PlaceScreen extends Screen {
     // alpha1.8 共用下拉/捲動元件（全不透明、向上翻轉、Esc 先關、點外吃掉）
     private final UiComponents.Dropdown dropdown = new UiComponents.Dropdown();
     private final UiComponents.ScrollList memberScroll = new UiComponents.ScrollList();
+    // alpha1.15.1 成員列左側自繪三行（Button 不換行，長字置中會被切掉）
+    private record MemberRow(int x, int y, int w, int h, String l1, String l2, String l3) {}
+    private final List<MemberRow> memberRows = new ArrayList<>();
     private int step = 0; // 0認領 1身分 2積木 3細項 4生成
     private String status = "先按「掃描建築」，我會找出床、櫃台、工作台在哪";
     private String placeId = "", placeName = "我的建築";
@@ -126,6 +130,7 @@ public class PlaceScreen extends Screen {
 
     @Override protected void init() {
         clearWidgets();
+        memberRows.clear();
         int cx = width / 2, x = cx - pw() / 2 + 10, w = pw() - 20, y = 34;
         if (step == 0) {
             nameBox = new EditBox(font, x, y, w - 110, rowH(), Component.literal("場所名字"));
@@ -328,15 +333,13 @@ public class PlaceScreen extends Screen {
                 String title = m.has("jobTitle") ? m.get("jobTitle").getAsString() : "";
                 String line = m.get("name").getAsString()
                         + (title.isBlank() ? "" : "・" + title)
-                        + "｜優先" + (m.has("priority") ? m.get("priority").getAsInt() : 0)
-                        + "｜站 " + (m.has("stand") ? m.get("stand").getAsString() : "未指定");
+                        + "｜優先" + (m.has("priority") ? m.get("priority").getAsInt() : 0);
                 String line2 = (m.has("dutyLabel") ? m.get("dutyLabel").getAsString() : "")
-                        + "｜" + (m.has("schedule") ? m.get("schedule").getAsString() : "")
+                        + "｜" + (m.has("schedule") ? m.get("schedule").getAsString() : "");
+                String line3 = "站 " + (m.has("stand") ? m.get("stand").getAsString() : "未指定")
                         + "｜" + (m.has("homeLabel") ? m.get("homeLabel").getAsString() : "住家：無");
-                var row = Button.builder(Component.literal(line + "\n" + line2), b -> { })
-                        .bounds(x, y, w - 218, rowH() * 2).build();
-                row.active = false;
-                addRenderableWidget(row);
+                var ml = MemberRowLayout.compute(w);
+                memberRows.add(new MemberRow(x, y, ml.textW(), rowH() * 2, line, line2, line3));
                 final JsonObject fm = m;
                 addRenderableWidget(Button.builder(Component.literal("📍 點站位"), b -> {
                     JsonObject o = new JsonObject();
@@ -348,7 +351,7 @@ public class PlaceScreen extends Screen {
                     o.addProperty("npcUuid", fm.get("uuid").getAsString());
                     send("stand_mode", o);
                     onClose(); // 選單暫隱，點完 Server 自動彈回本頁
-                }).bounds(x + w - 212, y, 68, rowH() * 2).build());
+                }).bounds(x + ml.standX(), y, MemberRowLayout.STAND_W, rowH() * 2).build());
                 addRenderableWidget(Button.builder(Component.literal("改派"), b -> {
                     step = 6; bindPlaceLocked = true;
                     for (int j = 0; j < bindNpcs.size(); j++)
@@ -356,12 +359,12 @@ public class PlaceScreen extends Screen {
                                 .equals(fm.get("uuid").getAsString())) bindNpcIdx = j;
                     status = "改派「" + fm.get("name").getAsString() + "」：職位、勤務、住家在這裡改";
                     init();
-                }).bounds(x + w - 140, y, 68, rowH() * 2).build());
+                }).bounds(x + ml.reassignX(), y, MemberRowLayout.REASSIGN_W, rowH() * 2).build());
                 addRenderableWidget(Button.builder(Component.literal("離店"), b -> {
                     JsonObject o = new JsonObject();
                     o.addProperty("npcUuid", fm.get("uuid").getAsString());
                     send("unbind_npc", o); status = "解綁中…";
-                }).bounds(x + w - 68, y, 68, rowH() * 2).build());
+                }).bounds(x + ml.leaveX(), y, MemberRowLayout.LEAVE_W, rowH() * 2).build());
                 y += rowH() * 2 + 4;
             }
             if (members.size() > memberVis)
@@ -910,6 +913,14 @@ public class PlaceScreen extends Screen {
         int cx = width / 2, x = cx - pw() / 2;
         g.fill(x, 8, x + pw(), height - 8, 0xC0000000);
         super.render(g, mouseX, mouseY, pt);
+        for (MemberRow r : memberRows) {
+            g.fill(r.x(), r.y(), r.x() + r.w(), r.y() + r.h(), 0xE0202020);
+            g.renderOutline(r.x(), r.y(), r.w(), r.h(), 0xFF808080);
+            int tw = r.w() - 8, sp = r.h() >= 36 ? 10 : 9, ty = r.y() + Math.max(0, (r.h() - sp * 2 - 9) / 2);
+            g.drawString(font, font.plainSubstrByWidth(r.l1(), tw), r.x() + 4, ty, 0xFFFFFF);
+            g.drawString(font, font.plainSubstrByWidth(r.l2(), tw), r.x() + 4, ty + sp, 0xD0D0D0);
+            g.drawString(font, font.plainSubstrByWidth(r.l3(), tw), r.x() + 4, ty + sp * 2, 0xA0A0A0);
+        }
         dropdown.render(g, font, mouseX, mouseY, rowH());
         String title = switch (step) {
             case 0 -> "第1步：存好這間店（先不用派人）";
