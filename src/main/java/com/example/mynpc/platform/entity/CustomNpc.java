@@ -220,6 +220,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private BlockPos stallPos;
     private String stallName = "";
     private float stallYaw = Float.NaN;
+    // Slice 1 Place 居民指派（世界實例座標在這裡，藍圖零座標）
+    private String placeId = "";
+    private String archetypeId = "";
+    private String dangerMode = "FLEE";
+    private boolean freeAiChat = true;
+    private BlockPos workSpotPos;
+    private BlockPos postPos;
     // 1.16 複雜地形卡死偵測：6 秒位移 <1 格判定
     private Vec3 stuckCheckPos;
     private BlockPos stuckTargetPos;
@@ -395,6 +402,21 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
     }
     public void clearStall() { stallPos = null; stallName = ""; stallYaw = Float.NaN; }
+    public String getPlaceId() { return placeId; }
+    public String getArchetypeId() { return archetypeId; }
+    public boolean isFreeAiChat() { return freeAiChat; }
+    public BlockPos getWorkSpotPos() { return workSpotPos; }
+    public BlockPos getPostPos() { return postPos; }
+    public void setPlaceAssignment(String place, String archetype, String danger, boolean freeAi) {
+        placeId = place == null ? "" : place;
+        archetypeId = archetype == null ? "" : archetype;
+        dangerMode = danger == null ? "FLEE" : danger;
+        freeAiChat = freeAi;
+    }
+    public void setWorkSpot(BlockPos pos) { workSpotPos = pos == null ? null : pos.immutable(); }
+    public void setPost(BlockPos pos) { postPos = pos == null ? null : pos.immutable(); }
+    public void setHomePos(BlockPos pos) { if (pos != null) homePos = pos.immutable(); }
+    public boolean isTradingNow() { return tradingPlayer != null; }
     public String stallInfo() {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
@@ -2937,6 +2959,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 }
                 return;
             }
+            // Slice 1：工位/崗位站點（工作時間；櫃台攤位優先序在後面 stall 判斷）
+            if (currentPhase() == Depth.Phase.WORK && stallPos == null) {
+                BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
+                if (spot != null) {
+                    if (this.distanceToSqr(Vec3.atCenterOf(spot)) > 2.25D) {
+                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                                spot.getZ() + 0.5D, 1.0D);
+                    } else {
+                        this.getNavigation().stop();
+                    }
+                    return;
+                }
+            }
             // 1.16 商店：工作時間先回指定攤位站好（打烊/休息交給作息層）
             if (stallPos != null && currentPhase() == Depth.Phase.WORK
                     && b != Behavior.PATROL && stallBehavior(level)) {
@@ -3630,6 +3665,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             tag.putString("StallName", stallName);
             if (!Float.isNaN(stallYaw)) tag.putFloat("StallYaw", stallYaw);
         }
+        if (!placeId.isBlank()) {
+            tag.putString("PlaceId", placeId);
+            tag.putString("ArchetypeId", archetypeId);
+            tag.putString("DangerMode", dangerMode);
+            tag.putBoolean("FreeAiChat", freeAiChat);
+            if (workSpotPos != null) tag.putLong("WorkSpotPos", workSpotPos.asLong());
+            if (postPos != null) tag.putLong("PostPos", postPos.asLong());
+        }
         tag.putString("TemplateId", templateId);
         tag.putString("Traits", String.join(",", traits));
         if (behaviorModules != null) tag.putString("BehaviorModules", BehaviorModules.toCsv(behaviorModules));
@@ -3909,9 +3952,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             stallPos = new BlockPos(tag.getInt("StallX"), tag.getInt("StallY"), tag.getInt("StallZ"));
             stallName = tag.getString("StallName");
             stallYaw = tag.contains("StallYaw") ? tag.getFloat("StallYaw") : Float.NaN;
-        } else {
-            stallPos = null; stallName = ""; stallYaw = Float.NaN;
         }
+        // Slice 1：舊存檔缺欄位=空字串，相容不崩
+        placeId = tag.getString("PlaceId");
+        archetypeId = tag.getString("ArchetypeId");
+        dangerMode = tag.contains("DangerMode") ? tag.getString("DangerMode") : "FLEE";
+        freeAiChat = !tag.contains("FreeAiChat") || tag.getBoolean("FreeAiChat");
+        workSpotPos = tag.contains("WorkSpotPos") ? BlockPos.of(tag.getLong("WorkSpotPos")) : null;
+        postPos = tag.contains("PostPos") ? BlockPos.of(tag.getLong("PostPos")) : null;
         memorySummary = tag.getString("MemorySummary");
         memoryHistoryJson = tag.getString("MemoryHistory");
         if (!this.level().isClientSide && !data.name.isBlank()) {

@@ -84,6 +84,150 @@ public final class ModNetworking {
         registrar.playToClient(MenuPayloads.ReviveList.TYPE, MenuPayloads.ReviveList.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(
                         () -> ClientPayloadHandlers.openReviveList(payload.json())));
+        // Slice 1 Place/精靈/診斷
+        registrar.playToClient(PlacePayloads.Open.TYPE, PlacePayloads.Open.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(
+                        () -> ClientPayloadHandlers.openPlace(payload)));
+        registrar.playToServer(PlacePayloads.Action.TYPE, PlacePayloads.Action.STREAM_CODEC,
+                ModNetworking::handlePlaceAction);
+        registrar.playToClient(PlacePayloads.Result.TYPE, PlacePayloads.Result.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(
+                        () -> ClientPayloadHandlers.placeResult(payload)));
+    }
+
+
+    /** Slice 1：scan/apply_place/spawn_resident/diagnose，全部 OP2 重驗。 */
+    private static void handlePlaceAction(PlacePayloads.Action payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer player)) return;
+            if (!player.hasPermissions(2)) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                        new PlacePayloads.Result("error", "需要 OP 權限（單人請開作弊）"));
+                return;
+            }
+            try {
+                var level = player.serverLevel();
+                com.google.gson.JsonObject o = payload.json() == null || payload.json().isBlank()
+                        ? new com.google.gson.JsonObject()
+                        : com.google.gson.JsonParser.parseString(payload.json()).getAsJsonObject();
+                switch (payload.action() == null ? "" : payload.action()) {
+                    case "scan" -> {
+                        var b = boundsOf(o, player);
+                        if (b == null) { sendPlaceError(player, "先用魔杖圈建築"); return; }
+                        var list = com.example.mynpc.platform.place.PlaceService.scan(level, b);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("scan",
+                                        com.example.mynpc.platform.place.PlaceService.candidatesJson(list)));
+                    }
+                    case "apply_place" -> {
+                        var b = boundsOf(o, player);
+                        if (b == null) { sendPlaceError(player, "先用魔杖圈建築"); return; }
+                        java.util.List<com.example.mynpc.core.PlaceModel.Slot> slots = new java.util.ArrayList<>();
+                        if (o.has("slots") && o.get("slots").isJsonArray()) {
+                            int i = 0;
+                            for (var e : o.getAsJsonArray("slots")) {
+                                var so = e.getAsJsonObject();
+                                slots.add(new com.example.mynpc.core.PlaceModel.Slot(
+                                        "slot" + (i++),
+                                        com.example.mynpc.core.PlaceModel.SlotType.valueOf(
+                                                so.get("type").getAsString()),
+                                        new com.example.mynpc.core.PlaceModel.Pos(
+                                                so.get("x").getAsInt(), so.get("y").getAsInt(),
+                                                so.get("z").getAsInt()),
+                                        so.has("label") ? so.get("label").getAsString() : "",
+                                        com.example.mynpc.core.PlaceModel.SlotStatus.OK));
+                            }
+                        }
+                        String name = o.has("name") ? o.get("name").getAsString() : "我的建築";
+                        String id = com.example.mynpc.core.PlaceModel.sanitizeId(
+                                o.has("id") ? o.get("id").getAsString() : name);
+                        if (id.isBlank()) id = "place_" + (level.getGameTime() % 100000);
+                        var place = com.example.mynpc.core.PlaceModel.create(id, name,
+                                level.dimension().location().toString(),
+                                new com.example.mynpc.core.PlaceModel.Pos(b.min().getX(), b.min().getY(), b.min().getZ()),
+                                new com.example.mynpc.core.PlaceModel.Pos(b.max().getX(), b.max().getY(), b.max().getZ()),
+                                slots);
+                        if (place == null) { sendPlaceError(player, "圈太大了（上限 32x16x32）"); return; }
+                        com.example.mynpc.platform.place.PlaceData.get(level).put(place);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("place",
+                                        com.example.mynpc.core.PlaceModel.toJson(place)));
+                    }
+                    case "spawn_resident" -> {
+                        String placeId = o.has("placeId") ? o.get("placeId").getAsString() : "";
+                        var place = com.example.mynpc.platform.place.PlaceData.get(level).place(placeId);
+                        if (place == null) { sendPlaceError(player, "找不到這個場所，先認領建築"); return; }
+                        var arch = com.example.mynpc.core.RoleArchetype.fromJson(
+                                o.has("archetype") ? o.get("archetype").toString() : "");
+                        if (arch == null) { sendPlaceError(player, "藍圖不合法（不可含座標）"); return; }
+                        String err = com.example.mynpc.platform.place.PlaceService.saveArchetype(arch);
+                        if (err != null) { sendPlaceError(player, err); return; }
+                        var npc = com.example.mynpc.platform.place.PlaceService
+                                .spawnResident(player, place, arch);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("spawned", npc.getNpcName()));
+                    }
+                    case "diagnose" -> {
+                        String line = diagnose(player, o);
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("diagnosis", line));
+                    }
+                    default -> { }
+                }
+            } catch (Exception e) {
+                sendPlaceError(player, "操作失敗：" + e.getMessage());
+            }
+        });
+    }
+    private static void sendPlaceError(ServerPlayer player, String msg) {
+        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                new PlacePayloads.Result("error", msg));
+    }
+    private static com.example.mynpc.platform.place.PlaceService.Bounds boundsOf(
+            com.google.gson.JsonObject o, ServerPlayer player) {
+        if (o.has("minX")) {
+            var b = new com.example.mynpc.platform.place.PlaceService.Bounds(
+                    new net.minecraft.core.BlockPos(o.get("minX").getAsInt(), o.get("minY").getAsInt(), o.get("minZ").getAsInt()),
+                    new net.minecraft.core.BlockPos(o.get("maxX").getAsInt(), o.get("maxY").getAsInt(), o.get("maxZ").getAsInt()));
+            com.example.mynpc.platform.place.PlaceService.setPending(player.getUUID(), b);
+            return b;
+        }
+        return com.example.mynpc.platform.place.PlaceService.pending(player.getUUID());
+    }
+    private static String diagnose(ServerPlayer player, com.google.gson.JsonObject o) {
+        var level = player.serverLevel();
+        String uuid = o.has("npcUuid") ? o.get("npcUuid").getAsString() : "";
+        try {
+            if (level.getEntity(java.util.UUID.fromString(uuid)) instanceof CustomNpc npc) {
+                if (player.distanceTo(npc) > 16.0D) return "";
+                var place = npc.getPlaceId().isBlank() ? null
+                        : com.example.mynpc.platform.place.PlaceData.get(level).place(npc.getPlaceId());
+                boolean counterMissing = false, bedMissing = false, workMissing = false, blocked = false;
+                String placeName = "";
+                if (place != null) {
+                    var fresh = com.example.mynpc.platform.place.PlaceService.refreshStatus(level, place);
+                    placeName = fresh.name();
+                    for (var s : fresh.slots()) {
+                        if (s.status() == com.example.mynpc.core.PlaceModel.SlotStatus.MISSING) {
+                            switch (s.type()) {
+                                case COUNTER -> counterMissing = true;
+                                case BED -> bedMissing = true;
+                                case WORK_SPOT -> workMissing = true;
+                                default -> { }
+                            }
+                        }
+                        if (s.status() == com.example.mynpc.core.PlaceModel.SlotStatus.BLOCKED) blocked = true;
+                    }
+                }
+                String phase = switch (npc.currentPhase()) {
+                    case WORK -> "工作中"; case REST -> "休息中"; case SLEEP -> "睡覺時間";
+                };
+                return com.example.mynpc.core.Diagnosis.line(new com.example.mynpc.core.Diagnosis.State(
+                        npc.getNpcName(), placeName, npc.isSleeping(), npc.isTradingNow(),
+                        counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase));
+            }
+        } catch (Exception ignored) { }
+        return "";
     }
 
     /** 1.7 免指令選單：create/god/revive_list/revive_pick/help，Server 驗權限與距離。 */
@@ -156,6 +300,18 @@ public final class ModNetworking {
                         msg.append("右鍵他們聊天試試。");
                     }
                     player.sendSystemMessage(Component.literal(msg.toString()));
+                }
+                case "place_wand" -> {
+                    if (!player.hasPermissions(2)) {
+                        player.sendSystemMessage(Component.literal(
+                                "認領建築需要 OP 權限。單人模式請開作弊。"));
+                        return;
+                    }
+                    var wand = new net.minecraft.world.item.ItemStack(
+                            com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get());
+                    if (!player.getInventory().add(wand)) player.drop(wand, false);
+                    player.sendSystemMessage(Component.literal(
+                            "【認領魔杖】點建築兩個對角圈起來（蹲下點=中心半徑8格）。手持魔杖看 NPC 有一行診斷。"));
                 }
                 case "help" -> player.sendSystemMessage(Component.literal(
                         "MyNPC 快速上手：按 N 開選單。右鍵 NPC 聊天（交易/僱傭/復活都在對話畫面按鈕）。Shift+右鍵編輯。創建後他會照人設生活。"));

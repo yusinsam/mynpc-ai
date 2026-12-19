@@ -30,6 +30,7 @@ public class MyNpcMod {
         }
         LOGGER.info("[MyNPC] MyNPC v{} beta loading", VERSION);
         ModEntities.ENTITIES.register(modEventBus);
+        com.example.mynpc.platform.registry.ModItems.ITEMS.register(modEventBus);
         ChatService.ensureConfigFile(); // 1.6.1 首次啟動自動產生 mynpc.properties
         modEventBus.addListener(this::onEntityAttributeCreation);
         // 第五步：開服載入 config/mynpc/worlds + npcs（第一次自動釋出範例）。
