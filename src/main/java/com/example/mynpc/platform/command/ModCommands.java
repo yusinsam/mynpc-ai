@@ -278,9 +278,10 @@ public final class ModCommands {
                             level, 0, slabPlace, clerkArch);
                     var slabClerk = com.example.mynpc.platform.place.PlaceService.spawnResident(
                             level, 0, slabPlace, clerkArch);
+                    worker.setProfession("雇傭兵"); // alpha1.10 夜哨只派戰鬥職業，自檢先給戰鬥標籤
                     com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
                             slabPlace, com.example.mynpc.core.PlaceModel.Role.NIGHT_WATCH);
-                    var standSet = new java.util.HashSet<>(java.util.List.of(
+                    var standSet = new java.util.HashSet<>(java.util.Arrays.asList(
                             slabOwner.getStallPos(), slabClerk.getStallPos(), worker.getPostPos()));
                     boolean slabStandOk = standSet.size() == 3 && standSet.stream().allMatch(pos ->
                             pos.getY() == sb.getY()
@@ -477,6 +478,7 @@ public final class ModCommands {
                             && !mate1.getStallPos().equals(mate2.getStallPos());
                     boolean multiStandOk = trioOk && dupHealOk && releaseOk;
                     // alpha1.10 夜哨只派戰鬥標籤：非戰鬥被擋不改狀態，雇傭兵放行
+                    worker.setProfession("工匠"); worker.setCustomRoleName("");
                     String roleBeforeNight = worker.getPlaceRole();
                     String rejectMsg = com.example.mynpc.platform.place.PlaceService.bindExisting(
                             level, worker, stairNow,
@@ -625,7 +627,7 @@ public final class ModCommands {
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " multiStandOk=" + multiStandOk + " trioStands=" + trio
-                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " nearbyBedOk=" + nearbyBedOk + " positionOk=" + positionOk + " restStableOk=" + restStableOk + " wandSelectKeepOk=" + wandSelectKeepOk
+                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " nearbyBedOk=" + nearbyBedOk + " positionOk=" + positionOk  + " restStableOk=" + restStableOk + " wandSelectKeepOk=" + wandSelectKeepOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
