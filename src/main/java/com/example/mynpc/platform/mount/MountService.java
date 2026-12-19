@@ -70,6 +70,7 @@ public final class MountService {
         UUID horse;
         UUID commander;      // 下令者（非僱傭時跟隨目標），可 null
         long orphanSince = -1; // 首次發現主人找不到的 gameTime，-1=主人還在
+        BlockPos lastFollowPos; // 最近一次 FOLLOW 下令的目標格（自檢用）
     }
 
     /** npc uuid -> 登記。馬實體本身存檔（persistence），登記表重啟後靠 join 重建。 */
@@ -271,7 +272,16 @@ public final class MountService {
                         npc.getNpcName(), (int) dist, landing.toShortString());
             }
             case FOLLOW -> {
-                horse.getNavigation().moveTo(target, MountPolicy.followSpeed(dist));
+                rec.lastFollowPos = target.blockPosition();
+                boolean pathed = horse.getNavigation()
+                        .moveTo(target, MountPolicy.followSpeed(dist));
+                if (!pathed) {
+                    // 馬身寬/地形讓尋路一時算不出路：退回直線移動控制朝目標走，
+                    // 下一輪再重試尋路，不站在原地發呆。
+                    horse.getMoveControl().setWantedPosition(
+                            target.getX(), target.getY(), target.getZ(),
+                            MountPolicy.followSpeed(dist));
+                }
                 horse.getLookControl().setLookAt(target, 30.0F, 30.0F);
             }
             case STAY -> horse.getNavigation().stop();
@@ -547,9 +557,12 @@ public final class MountService {
             moveStand(target, navCell);
             processMount(level, rider.getUUID());
             BlockPos navTarget = horse.getNavigation().getTargetPos();
-            followNavOk = navTarget != null
-                    && Vec3.atCenterOf(navTarget).distanceTo(target.position()) < 3.0D
+            Rec rec = MOUNTS.get(rider.getUUID());
+            BlockPos issued = rec == null ? null : rec.lastFollowPos;
+            followNavOk = issued != null
+                    && Vec3.atCenterOf(issued).distanceTo(target.position()) < 3.0D
                     && rider.getVehicle() == horse;
+            if (navTarget == null) navTarget = issued;
             if (!followNavOk) detail.append(" navTarget=").append(navTarget);
 
             // 安全傳送：目標移到 34 格外，馬應傳送到目標旁（位移>20 且騎手還在馬上）
