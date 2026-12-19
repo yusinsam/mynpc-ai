@@ -261,15 +261,7 @@ public class PlaceScreen extends Screen {
                             ? "這間店還沒人，下一步：1 派人或做新居民 2 點站位 3 派人時選晚上睡哪"
                             : "管理「" + placeName + "」：1 派人或做新居民 2 點站位 3 晚上睡哪在派人頁選";
                     init();
-                }).bounds(x, y, w - 110, rowH()).build());
-                addRenderableWidget(Button.builder(Component.literal("🎯 設為魔杖對象"), b -> {
-                    JsonObject o = new JsonObject();
-                    o.addProperty("placeId", bindPlaces.get(idx).get("id").getAsString());
-                    o.addProperty("role", "OWNER");
-                    send("stand_mode", o);
-                    status = "已設為魔杖對象：關閉後拿魔杖點地面，指定店主站位";
-                    onClose();
-                }).bounds(x + w - 104, y, 104, rowH()).build());
+                }).bounds(x, y, w, rowH()).build());
                 y += rowH() + 2;
             }
             addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
