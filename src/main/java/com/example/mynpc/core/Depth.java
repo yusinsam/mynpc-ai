@@ -42,6 +42,12 @@ public final class Depth {
         return phaseAt(s, dayTime) == Phase.SLEEP ? Phase.WORK : Phase.REST;
     }
 
+    /** alpha1.15 休息穩定：夜哨白天只在休息錨點 2 格內小晃，其餘 6 格。
+     *  回錨門檻 10 格必須大於漫步方形對角（6,6)=8.5 格，否則走到邊界
+     *  就被拉回錨點、再漫步出去，白天在店門口來回跑循環。 */
+    public static int restStrollRadius(boolean nightWatch) { return nightWatch ? 2 : 6; }
+    public static double restReturnDistSq() { return 100.0D; }
+
     /** 有效作息時段：夜哨反轉，其餘照作息表。 */
     public static Phase effectivePhase(Schedule s, long dayTime, boolean nightWatch) {
         return nightWatch ? nightWatchPhase(s, dayTime) : phaseAt(s, dayTime);

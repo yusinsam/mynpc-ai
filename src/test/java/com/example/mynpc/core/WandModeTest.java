@@ -27,11 +27,12 @@ class WandModeTest {
         assertEquals("unbind", WandMode.BIND.actionFor(Target.NPC, false, false));
         assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, true, false));
         assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, false, false));
-        // alpha1.12：建築/點位/路線點 NPC 不誤選，左右鍵都是 none
-        for (WandMode m : new WandMode[]{WandMode.PLACE, WandMode.SPOT, WandMode.ROUTE}) {
-            assertEquals("none", m.actionFor(Target.NPC, true, false));
+        // alpha1.15：設站位/巡邏路線左鍵點 NPC 直接選對象，不再死路；圈房子不誤選
+        assertEquals("select", WandMode.SPOT.actionFor(Target.NPC, true, false));
+        assertEquals("select", WandMode.ROUTE.actionFor(Target.NPC, true, false));
+        assertEquals("none", WandMode.PLACE.actionFor(Target.NPC, true, false));
+        for (WandMode m : new WandMode[]{WandMode.PLACE, WandMode.SPOT, WandMode.ROUTE})
             assertEquals("none", m.actionFor(Target.NPC, false, false));
-        }
     }
     @Test void panelAndUndo() {
         assertEquals("panel", WandMode.PLACE.actionFor(Target.AIR, false, true));
@@ -72,7 +73,11 @@ class WandModeTest {
         org.junit.jupiter.api.Assertions.assertFalse(spot.contains("店面：aa"), spot);
         org.junit.jupiter.api.Assertions.assertFalse(WandMode.PLACE.hudLine("林好・店員", "aa").contains("林好"));
         org.junit.jupiter.api.Assertions.assertFalse(WandMode.BIND.hudLine("林好・店員", "aa").contains("林好"));
-        org.junit.jupiter.api.Assertions.assertFalse(WandMode.PLACE.keepsSelection());
-        org.junit.jupiter.api.Assertions.assertTrue(WandMode.SPOT.keepsSelection());
+        // alpha1.15 選取跨模式保留（HUD 不顯示≠清除）：看狀態選人後
+        // Ctrl+滾輪經圈房子到巡邏路線，對象還在，不再永遠沒對象
+        WandMode m = WandMode.INSPECT;
+        for (int i = 0; i < 3; i++) { m = m.cycle(1); org.junit.jupiter.api.Assertions.assertTrue(m.keepsSelection(), m.name()); }
+        org.junit.jupiter.api.Assertions.assertEquals(WandMode.ROUTE, m);
+        org.junit.jupiter.api.Assertions.assertTrue(WandMode.ROUTE.hudLine("林好・店員", "").startsWith("對象：林好"));
     }
 }

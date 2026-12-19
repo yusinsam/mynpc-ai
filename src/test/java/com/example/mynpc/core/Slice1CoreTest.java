@@ -195,6 +195,10 @@ class Slice1CoreTest {
         for (long t = 0; t < 24000; t += 500)
             assertNotEquals(Depth.Phase.SLEEP, Depth.effectivePhase(s, t, true));
         assertEquals(Depth.Phase.SLEEP, Depth.effectivePhase(s, 18000, false));
+        // alpha1.15 白天休息穩定：漫步對角必須小於回錨門檻，不來回跑
+        assertEquals(2, Depth.restStrollRadius(true));
+        int r = Depth.restStrollRadius(false);
+        assertTrue(2.0 * r * r < Depth.restReturnDistSq());
         assertFalse(PlaceModel.needsSleepMenu(PlaceModel.Role.NIGHT_WATCH));
         assertTrue(PlaceModel.needsSleepMenu(PlaceModel.Role.OWNER));
         assertTrue(PlaceModel.sleepLabel(PlaceModel.SleepMode.NONE).contains("無"));

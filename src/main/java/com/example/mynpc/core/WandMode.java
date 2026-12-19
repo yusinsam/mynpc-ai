@@ -34,9 +34,10 @@ if (shift) return "panel";
 return "state";
 }
 if (target == Target.NPC) {
-// alpha1.12：只有診斷模式選 NPC；建築/點位/路線點到 NPC 不誤選，綁定模式只綁/解綁
+// alpha1.15：看狀態/設站位/巡邏路線左鍵點 NPC 直接選為對象（路線不再死路）；
+// 圈房子不誤選，派人上班只綁/解綁
 if (leftClick) return switch (this) {
-case INSPECT -> "select";
+case INSPECT, SPOT, ROUTE -> "select";
 case BIND -> "bind";
 default -> "none";
 };
@@ -75,6 +76,8 @@ sb.append("店面：").append(activePlace).append(" ");
 sb.append(label).append("：").append(hint).append("（Ctrl+滾輪切模式）");
 return sb.toString();
 }
-/** 切到圈房子/派人上班清舊選取，避免殘留選錯人；設站位/路線保留對象。 */
-public boolean keepsSelection() { return this == INSPECT || this == SPOT || this == ROUTE; }
+/** alpha1.15 選取跨模式保留：看狀態選人後 Ctrl+滾輪必經圈房子才到巡邏路線，
+ *  以前經過圈房子就清選取，巡邏永遠沒對象。殘留混淆由 hudLine 不顯示解決，
+ *  內部對象保留到路線/站位直接可用。 */
+public boolean keepsSelection() { return true; }
 }

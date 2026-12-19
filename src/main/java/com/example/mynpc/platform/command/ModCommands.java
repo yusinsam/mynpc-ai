@@ -581,6 +581,20 @@ public final class ModCommands {
                                     net.minecraft.core.Direction.SOUTH), 3);
                     boolean nearbyBedOk = worker.isPlaceBound()
                             && nearBed.equals(worker.findSleepBed(level));
+                    // alpha1.15：夜哨白天休息不來回（漫步對角<回錨門檻）＋
+                    // 魔杖選取跨模式保留（看狀態→圈房子→設站位→巡邏路線對象還在）
+                    boolean restStableOk = com.example.mynpc.core.Depth.restStrollRadius(true) == 2
+                            && 2.0 * com.example.mynpc.core.Depth.restStrollRadius(false) * Depth.restStrollRadius(false)
+                                    < com.example.mynpc.core.Depth.restReturnDistSq();
+                    var wm = com.example.mynpc.core.WandMode.INSPECT;
+                    boolean wandSelectKeepOk = true;
+                    for (int wi = 0; wi < 3; wi++) { wm = wm.cycle(1); wandSelectKeepOk &= wm.keepsSelection(); }
+                    wandSelectKeepOk &= com.example.mynpc.core.WandMode.SPOT.keepsSelection()
+                            && com.example.mynpc.core.WandMode.SPOT.actionFor(
+                                    com.example.mynpc.core.WandMode.Target.NPC, true, false).equals("select")
+                            && wm == com.example.mynpc.core.WandMode.ROUTE
+                            && com.example.mynpc.core.WandMode.ROUTE.actionFor(
+                                    com.example.mynpc.core.WandMode.Target.NPC, true, false).equals("select");
                     com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_stair_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
@@ -611,7 +625,7 @@ public final class ModCommands {
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
                             + " multiStandOk=" + multiStandOk + " trioStands=" + trio
-                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " nearbyBedOk=" + nearbyBedOk + " positionOk=" + positionOk
+                            + " nightWatchOk=" + nightWatchOk + " nightAttackOk=" + nightAttackOk + " hireBlockedOk=" + hireBlockedOk + " landingOk=" + landingOk + " noHomeOk=" + noHomeOk + " nearbyBedOk=" + nearbyBedOk + " positionOk=" + positionOk + " restStableOk=" + restStableOk + " wandSelectKeepOk=" + wandSelectKeepOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

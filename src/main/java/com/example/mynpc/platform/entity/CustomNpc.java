@@ -136,6 +136,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 組長調整 4：作息尋路逾時保底計時。 */
     private long scheduleMoveSinceTick = -1;
     private Depth.Phase scheduleGaveUpPhase = null;
+    private BlockPos dayRestAnchor = null; // alpha1.15 夜哨白天休息錨點鎖定，不以自己為中心漂移
     /** 組長調整 5：記憶第三層程式事件釘選，上限 5 條。 */
     private final java.util.List<String> pinnedMemories = new java.util.ArrayList<>();
 
@@ -3201,16 +3202,34 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (this.isSleeping()) this.stopSleeping();
                 BlockPos restAnchor = sleepAnchor();
                 if (restAnchor == null && isNightWatch()) restAnchor = postPos; // 夜哨白天在崗位附近休息
-                if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor)) > 36.0D) {
+                if (restAnchor == null && isNightWatch()) {
+                    // 沒崗位/住家：鎖定進休息當下位置為錨點，不以自己為中心無限漂移進出店
+                    if (dayRestAnchor == null) dayRestAnchor = this.blockPosition();
+                    restAnchor = dayRestAnchor;
+                }
+                // alpha1.15 回錨門檻10格>漫步對角，避免走到邊界被拉回又走出去來回循環
+                if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor))
+                        > Depth.restReturnDistSq()) {
                     if (scheduleTimeout(level, phase)) return;
                     this.getNavigation().moveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
                             restAnchor.getZ() + 0.5D, 1.0D);
                     return;
                 }
                 scheduleMoveSinceTick = -1;
-                strollNear(restAnchor != null ? restAnchor : this.blockPosition(), 6);
+                if (isNightWatch()) {
+                    // 白天穩定休息：錨點2格內、約30秒才偶爾小挪步，其餘停著不來回跑
+                    if (!this.getNavigation().isDone()) return;
+                    long win = Math.floorMod(level.getGameTime()
+                            + Math.floorMod(getUUID().hashCode(), 600), 600);
+                    if (win < 10) strollNear(restAnchor, Depth.restStrollRadius(true));
+                    else this.getNavigation().stop();
+                } else {
+                    strollNear(restAnchor != null ? restAnchor : this.blockPosition(),
+                            Depth.restStrollRadius(false));
+                }
                 return;
             }
+            dayRestAnchor = null; // 回工作/睡覺清休息錨點，下次白天重新鎖定
             if (this.isSleeping()) this.stopSleeping();
         }
         if (b == Behavior.SCHEDULE) {
