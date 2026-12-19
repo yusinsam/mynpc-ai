@@ -10,7 +10,9 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Slice 1 認領魔杖（PLACE 模式）：點兩對角圈建築，蹲下點=中心半徑 8。
- * 只讀座標不改任何方塊；OP2 才有效。手持時準星診斷自動開啟。 */
+ * 只讀座標不改任何方塊；OP2 才有效。手持時準星診斷自動開啟。
+ * 顯示分工：魔杖操作訊息走聊天（sendSystemMessage），診斷走 HUD 頂部
+ * （ClientDiagnosis），兩者不互蓋。 */
 public class PlaceWandItem extends Item {
     public PlaceWandItem(Properties props) { super(props); }
     @Override public InteractionResult useOn(UseOnContext ctx) {

@@ -14,33 +14,51 @@ import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import java.util.UUID;
 
-/** Slice 1 一行診斷 HUD：OP 手持魔杖、準星指 NPC（<=16格），
- * 目標改變立刻拉取、否則每 10 ticks 拉取，Server 回一行白話。 */
+/** Slice 1 一行診斷 HUD：OP 手持魔杖、準星指 NPC（<=16格），Server 回一行白話。
+ * 節流：C2S 最小間隔 5 ticks，目標改變也受節流（延到間隔滿才送，不連發）；
+ * 同目標每 10 ticks 刷新。目標消失立刻清 line，不留舊診斷。
+ * 顯示分工：魔杖操作訊息走聊天（PlaceWandItem sendSystemMessage），
+ * 診斷走 HUD 頂部，兩者不互蓋。 */
 @EventBusSubscriber(modid = MyNpcMod.MOD_ID, value = Dist.CLIENT)
 public final class ClientDiagnosis {
+    private static final int MIN_INTERVAL_TICKS = 5;
+    private static final int REFRESH_TICKS = 10;
     private static String line = "";
     private static long lineUntil = 0;
     private static UUID lastTarget = null;
-    private static int tick = 0;
+    private static long tick = 0;
+    private static long lastSentTick = -MIN_INTERVAL_TICKS;
     private ClientDiagnosis() {}
 
     public static void apply(String text) {
         line = text == null ? "" : text;
         lineUntil = System.currentTimeMillis() + 3000;
     }
+    private static void clear() {
+        line = "";
+        lineUntil = 0;
+        lastTarget = null;
+    }
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
+        tick++;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null) return;
-        if (!mc.player.getMainHandItem().is(ModItems.PLACE_WAND.get())) { lastTarget = null; return; }
+        if (mc.player == null) { clear(); return; }
+        if (mc.screen != null) { clear(); return; }
+        if (!mc.player.getMainHandItem().is(ModItems.PLACE_WAND.get())) { clear(); return; }
         UUID target = null;
         if (mc.hitResult instanceof EntityHitResult ehr
                 && ehr.getEntity() instanceof CustomNpc npc
                 && mc.player.distanceTo(npc) <= 16.0D) target = npc.getUUID();
-        if (target == null) { lastTarget = null; return; }
+        if (target == null) { clear(); return; }
         boolean changed = !target.equals(lastTarget);
-        lastTarget = target;
-        if (changed || ++tick % 10 == 0) {
+        long sinceSent = tick - lastSentTick;
+        // 最小間隔 5 ticks：目標剛改變但間隔未滿就先等，lastTarget 不更新，
+        // 下一 tick 仍視為 changed，間隔滿立刻補送新目標。
+        if (sinceSent < MIN_INTERVAL_TICKS) return;
+        if (changed || sinceSent >= REFRESH_TICKS) {
+            lastTarget = target;
+            lastSentTick = tick;
             PacketDistributor.sendToServer(new PlacePayloads.Action("diagnose",
                     "{\"npcUuid\":\"" + target + "\"}"));
         }

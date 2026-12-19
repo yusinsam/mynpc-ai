@@ -2,6 +2,7 @@ package com.example.mynpc.platform.client;
 
 import com.example.mynpc.core.PlaceModel;
 import com.example.mynpc.core.RoleArchetype;
+import com.example.mynpc.core.TradeCsvPolicy;
 import com.example.mynpc.platform.network.PlacePayloads;
 import com.google.gson.*;
 import net.minecraft.client.Minecraft;
@@ -24,7 +25,8 @@ public class PlaceScreen extends Screen {
     private final List<JsonObject> candidates = new ArrayList<>();
     private final List<Boolean> checked = new ArrayList<>();
     private int scroll = 0;
-    private EditBox nameBox, personaBox, tradeItemBox, priceBox;
+    private EditBox nameBox, personaBox, tradeCsvBox, currencyBox, priceBox;
+    private String tradeCsv = "", currency = RoleArchetype.DEFAULT_CURRENCY, appendPrice = "1";
     private String npcName = "", persona = "";
     private int skinId = 0;
     private final EnumSet<RoleArchetype.Card> cards = EnumSet.of(RoleArchetype.Card.COUNTER,
@@ -40,7 +42,7 @@ public class PlaceScreen extends Screen {
     }
     private int pw() { return Math.min(430, width - 16); }
     private int rowH() { return height >= 340 ? 20 : height >= 240 ? 17 : 14; }
-    private int visibleRows() { return Math.max(3, Math.min(10, (height - 150) / (rowH() + 2))); }
+    private int visibleRows() { return Math.max(3, Math.min(10, (height - 182) / (rowH() + 2))); }
 
     @Override protected void init() {
         clearWidgets();
@@ -54,6 +56,14 @@ public class PlaceScreen extends Screen {
                 send("scan", boundsJson());
                 status = "掃描中…";
             }).bounds(x + w - 104, y, 104, rowH()).build());
+            y += rowH() + 6;
+            // 手動槽位：站在想要的位置按，空建築（掃不到家具）也能綁櫃台/崗位
+            addRenderableWidget(Button.builder(Component.literal("手動櫃台（我的站位）"),
+                    b -> addManualCandidate("COUNTER", "手動櫃台"))
+                    .bounds(x, y, w / 2 - 4, rowH()).build());
+            addRenderableWidget(Button.builder(Component.literal("手動崗位（我的站位）"),
+                    b -> addManualCandidate("POST", "手動崗位"))
+                    .bounds(x + w / 2, y, w / 2, rowH()).build());
             y += rowH() + 6;
             int vis = visibleRows();
             for (int i = scroll; i < Math.min(candidates.size(), scroll + vis); i++) {
@@ -131,19 +141,42 @@ public class PlaceScreen extends Screen {
             navButtons(x, w, () -> true);
         } else if (step == 3) {
             if (cards.contains(RoleArchetype.Card.COUNTER)) {
-                tradeItemBox = new EditBox(font, x, y, w - 120, rowH(), Component.literal("賣什麼"));
-                tradeItemBox.setValue(heldItemId()); tradeItemBox.setMaxLength(80);
-                tradeItemBox.setHint(Component.literal("物品編號，如 minecraft:bread"));
-                addRenderableWidget(tradeItemBox);
-                priceBox = new EditBox(font, x + w - 114, y, 54, rowH(), Component.literal("價格"));
-                priceBox.setValue("1"); addRenderableWidget(priceBox);
-                addRenderableWidget(Button.builder(Component.literal("手持"), b -> {
-                    tradeItemBox.setValue(heldItemId());
-                }).bounds(x + w - 56, y, 56, rowH()).build());
+                if (tradeCsv.isBlank()) tradeCsv = heldItemId() + ":1:1";
+                // 多筆交易 CSV：namespace:item:價格:數量，逗號分隔（TradeCsvPolicy 格式）
+                tradeCsvBox = new EditBox(font, x, y, w, rowH(), Component.literal("賣什麼（多筆）"));
+                tradeCsvBox.setValue(tradeCsv); tradeCsvBox.setMaxLength(512);
+                tradeCsvBox.setHint(Component.literal("如 minecraft:bread:1:1,minecraft:cake:3:1"));
+                tradeCsvBox.setResponder(s -> tradeCsv = s);
+                addRenderableWidget(tradeCsvBox);
+                y += rowH() + 6;
+                currencyBox = new EditBox(font, x, y, w - 190, rowH(), Component.literal("貨幣"));
+                currencyBox.setValue(currency); currencyBox.setMaxLength(80);
+                currencyBox.setHint(Component.literal("貨幣，如 minecraft:emerald"));
+                currencyBox.setResponder(s -> currency = s);
+                addRenderableWidget(currencyBox);
+                priceBox = new EditBox(font, x + w - 184, y, 54, rowH(), Component.literal("價格"));
+                priceBox.setValue(appendPrice);
+                priceBox.setResponder(s -> appendPrice = s);
+                addRenderableWidget(priceBox);
+                // 手持加入：把手持物品以目前價格 append 進 CSV，不覆蓋既有筆數
+                addRenderableWidget(Button.builder(Component.literal("手持加入"), b -> {
+                    String held = heldItemIdOrNull();
+                    if (held == null) { status = "手上沒拿東西，先拿著要賣的物品"; init(); return; }
+                    int price = 1;
+                    try { price = Math.max(1, Math.min(64,
+                            Integer.parseInt(priceBox.getValue().strip()))); }
+                    catch (Exception ignored) { }
+                    String entry = held + ":" + price + ":1";
+                    String cur = tradeCsvBox.getValue().strip();
+                    tradeCsv = cur.isEmpty() ? entry
+                            : cur.endsWith(",") ? cur + entry : cur + "," + entry;
+                    status = "已加入 " + entry;
+                    init();
+                }).bounds(x + w - 124, y, 124, rowH()).build());
                 y += rowH() + 8;
             }
             if (cards.isEmpty()) status = "沒勾積木也可以生成，就是個普通居民";
-            navButtons(x, w, () -> true);
+            navButtons(x, w, this::validateTrades);
         } else {
             addRenderableWidget(Button.builder(Component.translatable("screen.mynpc.place.spawn"), b -> {
                 JsonObject o = new JsonObject();
@@ -156,6 +189,44 @@ public class PlaceScreen extends Screen {
                     .bounds(x + w - 104, height - 52, 104, rowH()).build());
         }
     }
+    /** 以玩家目前座標加手動 candidate（manual 標記、預設勾、穩定 id）。
+     * 站位不在圈選範圍內直接擋下講明，不讓 server 靜默丟掉。 */
+    private void addManualCandidate(String type, String label) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        int px = mc.player.blockPosition().getX();
+        int py = mc.player.blockPosition().getY();
+        int pz = mc.player.blockPosition().getZ();
+        if (px < minX || px > maxX || py < minY || py > maxY || pz < minZ || pz > maxZ) {
+            status = "你的站位不在圈選範圍內，站進建築裡再按";
+            init();
+            return;
+        }
+        for (int i = 0; i < candidates.size(); i++) {
+            JsonObject c = candidates.get(i);
+            if (type.equals(c.get("type").getAsString())
+                    && c.get("x").getAsInt() == px && c.get("y").getAsInt() == py
+                    && c.get("z").getAsInt() == pz) {
+                checked.set(i, true);
+                status = "這裡已經有" + label + "了，已幫你勾上";
+                init();
+                return;
+            }
+        }
+        JsonObject c = new JsonObject();
+        c.addProperty("id", PlaceModel.sanitizeId("manual_" + type.toLowerCase(Locale.ROOT)
+                + "_" + px + "_" + py + "_" + pz));
+        c.addProperty("type", type);
+        c.addProperty("x", px); c.addProperty("y", py); c.addProperty("z", pz);
+        c.addProperty("label", label);
+        c.addProperty("checked", true);
+        c.addProperty("manual", true);
+        candidates.add(0, c);
+        checked.add(0, true);
+        scroll = 0;
+        status = label + "加好了 @" + px + "," + py + "," + pz + "（重掃不會被洗掉）";
+        init();
+    }
     private void navButtons(int x, int w, java.util.function.BooleanSupplier ok) {
         if (step > 1) addRenderableWidget(Button.builder(Component.literal("上一步"), b -> { step--; init(); })
                 .bounds(x, height - 52, 100, rowH()).build());
@@ -167,6 +238,43 @@ public class PlaceScreen extends Screen {
         if (nameBox != null) npcName = nameBox.getValue().strip();
         if (personaBox != null) persona = personaBox.getValue().strip();
     }
+    /** 第 3 步下一步前驗證：CSV 有拒收筆或貨幣格式壞就擋下講明，不靜默吞。 */
+    private boolean validateTrades() {
+        if (!cards.contains(RoleArchetype.Card.COUNTER)) return true;
+        if (RoleArchetype.sanitizeCurrency(currency) == null) {
+            status = "貨幣格式不對，如 minecraft:emerald（他牌貨幣也可以）";
+            return false;
+        }
+        var parsed = TradeCsvPolicy.parse(tradeCsv, PlaceScreen::maxStackOf);
+        if (!parsed.rejected().isEmpty()) {
+            status = "交易表有問題：" + parsed.rejected().get(0);
+            return false;
+        }
+        String cur = RoleArchetype.sanitizeCurrency(currency);
+        if (parsed.entries().stream().anyMatch(e -> e.item().equals(cur))) {
+            status = "貨幣不能跟販售物一樣，會變套利";
+            return false;
+        }
+        if (parsed.entries().isEmpty()) {
+            status = "交易表是空的，至少寫一筆或按手持加入";
+            return false;
+        }
+        if (!parsed.warnings().isEmpty()) status = parsed.warnings().get(0);
+        return true;
+    }
+    private static int maxStackOf(String itemId) {
+        var rl = net.minecraft.resources.ResourceLocation.tryParse(itemId);
+        if (rl == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(rl))
+            return -1;
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl)
+                .getDefaultInstance().getMaxStackSize();
+    }
+    private String heldItemIdOrNull() {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.getMainHandItem().isEmpty()) return null;
+        return net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getKey(mc.player.getMainHandItem().getItem()).toString();
+    }
     private String heldItemId() {
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.player.getMainHandItem().isEmpty()) return "minecraft:bread";
@@ -176,11 +284,13 @@ public class PlaceScreen extends Screen {
     private RoleArchetype.Archetype archetype() {
         List<RoleArchetype.Trade> trades = new ArrayList<>();
         if (cards.contains(RoleArchetype.Card.COUNTER)) {
-            String item = tradeItemBox != null && !tradeItemBox.getValue().isBlank()
-                    ? tradeItemBox.getValue().strip() : "minecraft:bread";
-            int price = 1;
-            try { price = Integer.parseInt(priceBox.getValue().strip()); } catch (Exception ignored) {}
-            trades.add(new RoleArchetype.Trade(item, price, 1));
+            String cur = RoleArchetype.sanitizeCurrency(currency);
+            if (cur == null) cur = RoleArchetype.DEFAULT_CURRENCY;
+            var parsed = TradeCsvPolicy.parse(tradeCsv, PlaceScreen::maxStackOf);
+            for (var e : parsed.entries())
+                trades.add(new RoleArchetype.Trade(e.item(), e.price(), e.count(), cur));
+            if (trades.isEmpty())
+                trades.add(new RoleArchetype.Trade("minecraft:bread", 1, 1, cur));
         }
         String id = PlaceModel.sanitizeId(npcName);
         if (id.isBlank()) id = "resident_" + Math.abs(npcName.hashCode() % 100000);
@@ -205,14 +315,46 @@ public class PlaceScreen extends Screen {
     public void applyResult(PlacePayloads.Result r) {
         switch (r.kind()) {
             case "scan" -> {
+                // 相容新舊格式：新 {candidates:[],skipped:n}，舊純陣列
+                JsonElement root = JsonParser.parseString(r.json());
+                JsonArray arr;
+                int skipped = 0;
+                if (root.isJsonObject()) {
+                    JsonObject o = root.getAsJsonObject();
+                    arr = o.has("candidates") && o.get("candidates").isJsonArray()
+                            ? o.getAsJsonArray("candidates") : new JsonArray();
+                    if (o.has("skipped")) skipped = o.get("skipped").getAsInt();
+                } else {
+                    arr = root.getAsJsonArray();
+                }
+                // 重掃不洗掉手動加的 candidate（server 合併是第二道防線）
+                List<JsonObject> manual = new ArrayList<>();
+                List<Boolean> manualChecked = new ArrayList<>();
+                for (int i = 0; i < candidates.size(); i++)
+                    if (candidates.get(i).has("manual")
+                            && candidates.get(i).get("manual").getAsBoolean()) {
+                        manual.add(candidates.get(i));
+                        manualChecked.add(checked.get(i));
+                    }
                 candidates.clear(); checked.clear(); scroll = 0;
-                JsonParser.parseString(r.json()).getAsJsonArray().forEach(e -> {
+                candidates.addAll(manual); checked.addAll(manualChecked);
+                arr.forEach(e -> {
                     JsonObject c = e.getAsJsonObject();
-                    candidates.add(c);
-                    checked.add(c.has("checked") && c.get("checked").getAsBoolean());
+                    boolean dup = candidates.stream().anyMatch(m ->
+                            m.get("type").getAsString().equals(c.get("type").getAsString())
+                            && m.get("x").getAsInt() == c.get("x").getAsInt()
+                            && m.get("y").getAsInt() == c.get("y").getAsInt()
+                            && m.get("z").getAsInt() == c.get("z").getAsInt());
+                    if (!dup) {
+                        candidates.add(c);
+                        checked.add(c.has("checked") && c.get("checked").getAsBoolean());
+                    }
                 });
-                status = candidates.isEmpty() ? "沒掃到家具，也能直接認領空建築"
+                String base = candidates.isEmpty() ? "沒掃到家具，也能直接認領空建築"
                         : "掃到 " + candidates.size() + " 個位置，勾好按認領（滾輪捲動）";
+                status = skipped > 0
+                        ? base + "；有 " + skipped + " 格區塊未載入被略過，靠近一點再掃"
+                        : base;
                 init();
             }
             case "place" -> {
@@ -257,6 +399,10 @@ public class PlaceScreen extends Screen {
                 if (RoleArchetype.needsCounterWarning(arch, placeHasCounter))
                     g.drawString(font, "提醒：這棟建築還沒有櫃台，他沒地方站著賣", x + 10, height - 96, 0xFFFF55);
             }
+        }
+        if (step == 3 && cards.contains(RoleArchetype.Card.COUNTER)) {
+            g.drawString(font, "交易表格式：物品:價格:數量，多筆用逗號分開", x + 10, height - 110, 0xA0A0A0);
+            g.drawString(font, "左下是貨幣（預設綠寶石，可改他牌貨幣）；價格欄給手持加入用", x + 10, height - 122, 0xA0A0A0);
         }
         if (step == 1 && showPresets)
             g.drawString(font, "參考：商人/鐵匠/守衛等預設在創建選單，這裡不靠預設", x + 10, height - 82, 0xA0A0A0);

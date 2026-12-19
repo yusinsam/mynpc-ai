@@ -92,7 +92,14 @@ public final class ModCommands {
                     long hashBefore = 0;
                     for (var pos : net.minecraft.core.BlockPos.betweenClosed(bounds.min(), bounds.max()))
                         hashBefore = hashBefore * 31 + level.getBlockState(pos).hashCode();
-                    var candidates = com.example.mynpc.platform.place.PlaceService.scan(level, bounds);
+                    var scanResult = com.example.mynpc.platform.place.PlaceService.scan(level, bounds);
+                    var candidates = scanResult.candidates();
+                    // 掃描排序 BED>WORK_SPOT>COUNTER；未載入區塊略過格數
+                    String scanOrder = candidates.stream()
+                            .map(c -> c.type().name()).collect(java.util.stream.Collectors.joining(">"));
+                    var farScan = com.example.mynpc.platform.place.PlaceService.scan(level,
+                            new com.example.mynpc.platform.place.PlaceService.Bounds(
+                                    base.offset(100000, 0, 100000), base.offset(100006, 4, 100007)));
                     long hashAfter = 0;
                     for (var pos : net.minecraft.core.BlockPos.betweenClosed(bounds.min(), bounds.max()))
                         hashAfter = hashAfter * 31 + level.getBlockState(pos).hashCode();
@@ -117,13 +124,81 @@ public final class ModCommands {
                     boolean missing = fresh.slots().stream().anyMatch(sl ->
                             sl.type() == com.example.mynpc.core.PlaceModel.SlotType.COUNTER
                             && sl.status() == com.example.mynpc.core.PlaceModel.SlotStatus.MISSING);
+                    // alpha1.1 硬化自檢：radius15 認領、重掃保留手動 POST/櫃台、
+                    // CSV 多筆＋自訂貨幣生成交易、舊存檔 NPC 正常
+                    var radiusPlace = com.example.mynpc.core.PlaceModel.createRadius(
+                            "slice1_radius15", "半徑15測試", level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(base.getX(), base.getY(), base.getZ()),
+                            15, java.util.List.of());
+                    boolean radiusOk = radiusPlace != null
+                            && radiusPlace.max().x() - radiusPlace.min().x() + 1 == 31
+                            && radiusPlace.max().y() - radiusPlace.min().y() + 1 == 9
+                            && radiusPlace.max().z() - radiusPlace.min().z() + 1 == 31;
+                    if (radiusPlace != null)
+                        com.example.mynpc.platform.place.PlaceData.get(level).put(radiusPlace);
+                    var manualPost = new com.example.mynpc.core.PlaceModel.Slot("manual_post_test",
+                            com.example.mynpc.core.PlaceModel.SlotType.POST,
+                            new com.example.mynpc.core.PlaceModel.Pos(base.getX() + 1, base.getY(), base.getZ() + 1),
+                            "手動崗位", com.example.mynpc.core.PlaceModel.SlotStatus.OK);
+                    var manualCounter = new com.example.mynpc.core.PlaceModel.Slot("manual_counter_test",
+                            com.example.mynpc.core.PlaceModel.SlotType.COUNTER,
+                            new com.example.mynpc.core.PlaceModel.Pos(base.getX(), base.getY(), base.getZ()),
+                            "手動櫃台", com.example.mynpc.core.PlaceModel.SlotStatus.OK);
+                    var mergeV1 = com.example.mynpc.core.PlaceModel.create("slice1_merge_shop", "合併測試店",
+                            level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.min().getX(), bounds.min().getY(), bounds.min().getZ()),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.max().getX(), bounds.max().getY(), bounds.max().getZ()),
+                            java.util.List.of(manualPost, manualCounter));
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(mergeV1);
+                    // 模擬重掃 apply_place：新掃描槽位（不含手動）合併後同 id 覆寫
+                    var rescanned = com.example.mynpc.core.PlaceModel.mergeSlots(mergeV1.slots(), slots);
+                    var mergeV2 = com.example.mynpc.core.PlaceModel.create("slice1_merge_shop", "合併測試店",
+                            level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.min().getX(), bounds.min().getY(), bounds.min().getZ()),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.max().getX(), bounds.max().getY(), bounds.max().getZ()),
+                            rescanned);
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(mergeV2);
+                    boolean mergeOk = mergeV2.slots().stream().anyMatch(sl -> sl.id().equals("manual_post_test"))
+                            && mergeV2.slots().stream().anyMatch(sl -> sl.id().equals("manual_counter_test"));
+                    var csv = com.example.mynpc.core.TradeCsvPolicy.parse(
+                            "minecraft:bread:2:1,minecraft:cake:3:1,nope:missing_food:1:1",
+                            item -> {
+                                var rl = net.minecraft.resources.ResourceLocation.tryParse(item);
+                                return rl != null && net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(rl)
+                                        ? 64 : -1;
+                            });
+                    java.util.List<com.example.mynpc.core.RoleArchetype.Trade> csvTrades = new java.util.ArrayList<>();
+                    csv.entries().forEach(e -> csvTrades.add(new com.example.mynpc.core.RoleArchetype.Trade(
+                            e.item(), e.price(), e.count(), "minecraft:gold_ingot")));
+                    csvTrades.add(new com.example.mynpc.core.RoleArchetype.Trade(
+                            "minecraft:apple", 1, 1, "nope:coin")); // 貨幣不存在 -> WARN 跳過
+                    var csvArch = com.example.mynpc.core.RoleArchetype.sanitize(
+                            new com.example.mynpc.core.RoleArchetype.Archetype(
+                                    "slice1_csv_shopkeeper", "貨幣店主", "", 0,
+                                    java.util.EnumSet.of(com.example.mynpc.core.RoleArchetype.Card.COUNTER),
+                                    com.example.mynpc.core.RoleArchetype.DangerMode.FLEE, true,
+                                    csvTrades, ""));
+                    var csvNpc = com.example.mynpc.platform.place.PlaceService
+                            .spawnResident(level, 0, mergeV2, csvArch);
+                    boolean currencyOk = csvNpc.tradeCount() == 2 && csvNpc.tradeDefs().stream()
+                            .allMatch(d -> d.buy().item().equals("minecraft:gold_ingot"));
+                    var allNpcs = level.getEntities(
+                            com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
+                    boolean oldNpcsOk = allNpcs.stream()
+                            .allMatch(e -> e.getNpcName() != null && !e.getNpcName().isBlank());
                     String msg = "[MyNPC] slice1test hashSame=" + (hashBefore == hashAfter)
                             + " candidates=" + candidates.size() + " slots=" + slots.size()
                             + " saveErr=" + saveErr + " npc=" + npc.getNpcName()
                             + " placeId=" + npc.getPlaceId() + " trades=" + npc.tradeCount()
                             + " canTrade=" + npc.canTrade() + " counterMissing=" + missing
                             + " placeKept=" + (com.example.mynpc.platform.place.PlaceData.get(level)
-                                    .place("slice1_test_shop") != null);
+                                    .place("slice1_test_shop") != null)
+                            + " scanOrder=" + scanOrder + " skipped=" + scanResult.skipped()
+                            + " farSkipped=" + farScan.skipped() + "/" + farScan.candidates().size()
+                            + " radius15=" + radiusOk + " mergeManual=" + mergeOk
+                            + " csvEntries=" + csv.entries().size() + " csvRejected=" + csv.rejected().size()
+                            + " currencyTrades=" + csvNpc.tradeCount() + " currencyOk=" + currencyOk
+                            + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
                 }))

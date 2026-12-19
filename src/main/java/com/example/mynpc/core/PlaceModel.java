@@ -36,11 +36,16 @@ public final class PlaceModel {
         String pid = sanitizeId(id);
         if (pid.isEmpty()) return null;
         List<Slot> clean = new ArrayList<>();
+        Set<String> usedIds = new HashSet<>();
         if (slots != null) for (Slot s : slots) {
             if (s == null || s.type() == null || s.pos() == null) continue;
             if (s.pos().x() < min.x() || s.pos().x() > max.x() || s.pos().y() < min.y()
                     || s.pos().y() > max.y() || s.pos().z() < min.z() || s.pos().z() > max.z()) continue;
-            clean.add(new Slot(sanitizeId(s.id()).isEmpty() ? "slot" + clean.size() : sanitizeId(s.id()),
+            // client 帶來的 slot id 尊重保留；撞號才加後綴，不靜默改掉別人的 id。
+            String sid = sanitizeId(s.id()).isEmpty() ? "slot" + clean.size() : sanitizeId(s.id());
+            String base = sid; int n = 2;
+            while (!usedIds.add(sid)) sid = base + "_" + (n++);
+            clean.add(new Slot(sid,
                     s.type(), s.pos(), cut(s.label(), 24),
                     s.status() == null ? SlotStatus.OK : s.status()));
             if (clean.size() >= MAX_SLOTS) break;
@@ -50,13 +55,47 @@ public final class PlaceModel {
                 min, max, clean, true);
     }
 
-    /** 中心半徑圈選（預設 8、上限 16）；半徑夾限，體積仍受 create 上限管。 */
+    /** 中心半徑圈選（半徑上限 15、直徑 31；Y 獨立夾窄 -3..+5，bounds 高 9）。 */
     public static Place createRadius(String id, String name, String dimension, Pos center, int radius,
                                      List<Slot> slots) {
         int r = Math.max(1, Math.min(15, radius)); // 半徑16直徑33超32上限，夾15
         return create(id, name, dimension,
                 new Pos(center.x() - r, center.y() - 3, center.z() - r),
                 new Pos(center.x() + r, center.y() + 5, center.z() + r), slots);
+    }
+
+    /** 重掃合併（純邏輯）：同 id 場所重認領時，舊 POST 與手動槽位（label 含「手動」）
+     * 不被新掃描洗掉，排前面（手動櫃台優先綁定）；新槽位與舊槽位同 type+pos 時
+     * 保留舊 slotId（手動 label 一併保留，下次重掃還認得）。新清單內部同 type+pos 去重。 */
+    public static List<Slot> mergeSlots(List<Slot> oldSlots, List<Slot> newSlots) {
+        List<Slot> old = oldSlots == null ? List.of() : oldSlots;
+        List<Slot> fresh = newSlots == null ? List.of() : newSlots;
+        Map<String, Slot> oldByKey = new LinkedHashMap<>();
+        for (Slot s : old) if (s != null && s.type() != null && s.pos() != null)
+            oldByKey.putIfAbsent(slotKey(s), s);
+        List<Slot> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        // 先放要保留的舊 POST/手動槽位（新清單同位置者視為同一槽位，不重複放）
+        for (Slot s : old) {
+            if (s == null || s.type() == null || s.pos() == null) continue;
+            boolean keep = s.type() == SlotType.POST
+                    || (s.label() != null && s.label().contains("手動"));
+            if (keep && seen.add(slotKey(s))) out.add(s);
+        }
+        for (Slot s : fresh) {
+            if (s == null || s.type() == null || s.pos() == null) continue;
+            if (!seen.add(slotKey(s))) continue;
+            Slot prev = oldByKey.get(slotKey(s));
+            if (prev != null && prev.id() != null && !prev.id().isBlank()) {
+                String label = prev.label() != null && prev.label().contains("手動")
+                        ? prev.label() : s.label();
+                out.add(new Slot(prev.id(), s.type(), s.pos(), label, s.status()));
+            } else out.add(s);
+        }
+        return List.copyOf(out);
+    }
+    private static String slotKey(Slot s) {
+        return s.type() + "@" + s.pos().x() + "," + s.pos().y() + "," + s.pos().z();
     }
 
     public static String sanitizeId(String raw) {

@@ -114,10 +114,10 @@ public final class ModNetworking {
                     case "scan" -> {
                         var b = boundsOf(o, player);
                         if (b == null) { sendPlaceError(player, "先用魔杖圈建築"); return; }
-                        var list = com.example.mynpc.platform.place.PlaceService.scan(level, b);
+                        var result = com.example.mynpc.platform.place.PlaceService.scan(level, b);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                                 new PlacePayloads.Result("scan",
-                                        com.example.mynpc.platform.place.PlaceService.candidatesJson(list)));
+                                        com.example.mynpc.platform.place.PlaceService.candidatesJson(result)));
                     }
                     case "apply_place" -> {
                         var b = boundsOf(o, player);
@@ -127,8 +127,11 @@ public final class ModNetworking {
                             int i = 0;
                             for (var e : o.getAsJsonArray("slots")) {
                                 var so = e.getAsJsonObject();
+                                // client slots 帶 id 就尊重（掃描穩定 id/手動 id），沒帶才編號
+                                String slotId = so.has("id") && !so.get("id").getAsString().isBlank()
+                                        ? so.get("id").getAsString() : "slot" + (i++);
                                 slots.add(new com.example.mynpc.core.PlaceModel.Slot(
-                                        "slot" + (i++),
+                                        slotId,
                                         com.example.mynpc.core.PlaceModel.SlotType.valueOf(
                                                 so.get("type").getAsString()),
                                         new com.example.mynpc.core.PlaceModel.Pos(
@@ -142,6 +145,12 @@ public final class ModNetworking {
                         String id = com.example.mynpc.core.PlaceModel.sanitizeId(
                                 o.has("id") ? o.get("id").getAsString() : name);
                         if (id.isBlank()) id = "place_" + (level.getGameTime() % 100000);
+                        // 重掃合併：同 id 場所已存在時，舊 POST/手動槽位保留不被洗掉，
+                        // 同 type+pos 保留舊 slotId（見 PlaceModel.mergeSlots）
+                        var existing = com.example.mynpc.platform.place.PlaceData.get(level).place(id);
+                        if (existing != null)
+                            slots = new java.util.ArrayList<>(
+                                    com.example.mynpc.core.PlaceModel.mergeSlots(existing.slots(), slots));
                         var place = com.example.mynpc.core.PlaceModel.create(id, name,
                                 level.dimension().location().toString(),
                                 new com.example.mynpc.core.PlaceModel.Pos(b.min().getX(), b.min().getY(), b.min().getZ()),

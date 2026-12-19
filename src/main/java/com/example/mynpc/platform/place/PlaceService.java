@@ -58,28 +58,40 @@ public final class PlaceService {
     public static Bounds pending(UUID player) { return PENDING.get(player); }
     public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
 
-    /** 基礎掃描：只讀已載入區塊（hasChunk 檢查，不強載），候選收斂上限 24。 */
-    public static List<PlaceScanPolicy.Candidate> scan(ServerLevel level, Bounds b) {
+    /** 掃描結果：候選＋因區塊未載入略過的格數（不強載，略過要明講不假裝掃完）。 */
+    public record ScanResult(List<PlaceScanPolicy.Candidate> candidates, int skipped) {}
+
+    /** 基礎掃描：只讀已載入區塊（hasChunk 檢查，不強載），候選收斂上限 24。
+     * 體積有界 32x16x32，逐格掃完；每型別各自上限，裝飾柵欄再多也擠不掉床/工位
+     * （舊版 raw>200 break 會讓先掃到的柵欄把後面的床截掉，已移除）。 */
+    public static ScanResult scan(ServerLevel level, Bounds b) {
         List<PlaceScanPolicy.Candidate> raw = new ArrayList<>();
+        int skipped = 0;
+        Map<PlaceModel.SlotType, Integer> perType = new EnumMap<>(PlaceModel.SlotType.class);
         for (BlockPos pos : BlockPos.betweenClosed(b.min(), b.max())) {
-            if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+            if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) { skipped++; continue; }
             BlockState st = level.getBlockState(pos);
             PlaceModel.Pos p = new PlaceModel.Pos(pos.getX(), pos.getY(), pos.getZ());
+            PlaceScanPolicy.Candidate c = null;
             if (st.is(BlockTags.BEDS)) {
                 boolean head = st.getValue(BedBlock.PART) == BedPart.HEAD;
-                raw.add(new PlaceScanPolicy.Candidate(PlaceModel.SlotType.BED, p, "床", head, false, true));
+                c = new PlaceScanPolicy.Candidate(PlaceModel.SlotType.BED, p, "床", head, false, true);
             } else if (isWorkBlock(st)) {
-                raw.add(new PlaceScanPolicy.Candidate(PlaceModel.SlotType.WORK_SPOT, p,
-                        workLabel(st), false, false, true));
+                c = new PlaceScanPolicy.Candidate(PlaceModel.SlotType.WORK_SPOT, p,
+                        workLabel(st), false, false, true);
             } else if (isCounterBlock(st)) {
-                raw.add(new PlaceScanPolicy.Candidate(PlaceModel.SlotType.COUNTER, p,
-                        "櫃台（推薦）", false, true, true));
+                c = new PlaceScanPolicy.Candidate(PlaceModel.SlotType.COUNTER, p,
+                        "櫃台（推薦）", false, true, true);
             }
-            if (raw.size() > 200) break;
+            if (c != null) {
+                int cap = c.type() == PlaceModel.SlotType.COUNTER ? 4096 : 1024;
+                if (perType.merge(c.type(), 1, Integer::sum) <= cap) raw.add(c);
+            }
         }
         List<PlaceScanPolicy.Candidate> out = PlaceScanPolicy.refine(raw);
-        LOGGER.info("[MyNPC] place scan bounds={}..{} candidates={}", b.min(), b.max(), out.size());
-        return out;
+        LOGGER.info("[MyNPC] place scan bounds={}..{} candidates={} skipped={}",
+                b.min(), b.max(), out.size(), skipped);
+        return new ScanResult(out, skipped);
     }
     private static boolean isWorkBlock(BlockState st) {
         Block b = st.getBlock();
@@ -116,7 +128,9 @@ public final class PlaceService {
                 status = s.status();
             } else {
                 BlockState st = level.getBlockState(pos);
-                boolean present = switch (s.type()) {
+                // 手動槽位記的是玩家站位（腳下空氣格），不靠方塊存在判健康
+                boolean manual = s.label() != null && s.label().contains("手動");
+                boolean present = manual || switch (s.type()) {
                     case BED -> st.is(BlockTags.BEDS) && st.getValue(BedBlock.PART) == BedPart.HEAD;
                     case WORK_SPOT -> isWorkBlock(st);
                     case COUNTER -> isCounterBlock(st) || !st.isAir();
@@ -166,7 +180,7 @@ public final class PlaceService {
                                           RoleArchetype.Archetype arch) {
         PlaceModel.Place fresh = refreshStatus(level, place);
         BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
-                .map(s -> new BlockPos(s.pos().x(), s.pos().y() + 1, s.pos().z()))
+                .map(PlaceService::standPos)
                 .orElseGet(() -> new BlockPos((fresh.min().x() + fresh.max().x()) / 2,
                         fresh.min().y() + 1, (fresh.min().z() + fresh.max().z()) / 2));
         String persona = arch.persona().isBlank()
@@ -176,13 +190,13 @@ public final class PlaceService {
         npc.setPlaceAssignment(fresh.id(), arch.id(), arch.dangerMode().name(), arch.freeAiChat());
         // 積木落地：櫃台營業=攤位站位＋交易；工位=工作站點；夜晚休息=床邊 home；遇險=模塊
         fresh.firstSlot(PlaceModel.SlotType.COUNTER).ifPresentOrElse(
-                s -> npc.setStall(new BlockPos(s.pos().x(), s.pos().y() + 1, s.pos().z()), fresh.name(), Float.NaN),
+                s -> npc.setStall(standPos(s), fresh.name(), Float.NaN),
                 () -> { if (arch.cards().contains(RoleArchetype.Card.COUNTER))
                     LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name()); });
         fresh.firstSlot(PlaceModel.SlotType.WORK_SPOT).ifPresent(
-                s -> npc.setWorkSpot(new BlockPos(s.pos().x(), s.pos().y() + 1, s.pos().z())));
+                s -> npc.setWorkSpot(standPos(s)));
         fresh.firstSlot(PlaceModel.SlotType.POST).ifPresent(
-                s -> npc.setPost(new BlockPos(s.pos().x(), s.pos().y() + 1, s.pos().z())));
+                s -> npc.setPost(standPos(s)));
         if (arch.cards().contains(RoleArchetype.Card.NIGHT_REST)) {
             fresh.firstSlot(PlaceModel.SlotType.BED).ifPresentOrElse(
                     s -> npc.setHomePos(new BlockPos(s.pos().x(), s.pos().y(), s.pos().z())),
@@ -197,8 +211,15 @@ public final class PlaceService {
                             t.itemId(), arch.name());
                     continue;
                 }
+                String currency = RoleArchetype.sanitizeCurrency(t.currency());
+                ResourceLocation crl = currency == null ? null : ResourceLocation.tryParse(currency);
+                if (crl == null || !BuiltInRegistries.ITEM.containsKey(crl)) {
+                    LOGGER.warn("[MyNPC] archetype trade currency missing currency={} item={} npc={} skipped",
+                            t.currency(), t.itemId(), arch.name());
+                    continue;
+                }
                 defs.add(new EconomyPreset.TradeDef(
-                        new EconomyPreset.ItemDef("minecraft:emerald", t.price()), null,
+                        new EconomyPreset.ItemDef(currency, t.price()), null,
                         new EconomyPreset.ItemDef(t.itemId(), t.count()), 12, "daily"));
             }
             if (defs.isEmpty()) defs.add(new EconomyPreset.TradeDef(
@@ -223,10 +244,20 @@ public final class PlaceService {
         return npc;
     }
 
-    public static String candidatesJson(List<PlaceScanPolicy.Candidate> list) {
+    /** 掃描結果 json：{candidates:[...], skipped:n}；candidate 帶穩定 id，
+     * client apply 時原樣帶回，server 尊重該 id（重掃合併靠它＋type/pos 對齊）。 */
+    /** NPC 站位：掃描槽位記的是家具方塊，站它上面（+1）；手動槽位記的是玩家站位本身。 */
+    static BlockPos standPos(PlaceModel.Slot s) {
+        boolean manual = s.label() != null && s.label().contains("手動");
+        return new BlockPos(s.pos().x(), s.pos().y() + (manual ? 0 : 1), s.pos().z());
+    }
+
+    public static String candidatesJson(ScanResult result) {
         JsonArray arr = new JsonArray();
-        for (PlaceScanPolicy.Candidate c : list) {
+        for (PlaceScanPolicy.Candidate c : result.candidates()) {
             JsonObject o = new JsonObject();
+            o.addProperty("id", PlaceModel.sanitizeId(c.type().name().toLowerCase(Locale.ROOT)
+                    + "_" + c.pos().x() + "_" + c.pos().y() + "_" + c.pos().z()));
             o.addProperty("type", c.type().name());
             o.addProperty("x", c.pos().x()); o.addProperty("y", c.pos().y()); o.addProperty("z", c.pos().z());
             o.addProperty("label", c.label());
@@ -234,7 +265,10 @@ public final class PlaceService {
             o.addProperty("recommended", c.recommended());
             arr.add(o);
         }
-        return arr.toString();
+        JsonObject root = new JsonObject();
+        root.add("candidates", arr);
+        root.addProperty("skipped", result.skipped());
+        return root.toString();
     }
     public static void tell(ServerPlayer p, String msg) {
         p.sendSystemMessage(Component.literal(msg));

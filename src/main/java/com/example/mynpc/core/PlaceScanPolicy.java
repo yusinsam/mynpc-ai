@@ -26,8 +26,10 @@ public final class PlaceScanPolicy {
             out.add(new Candidate(c.type(), c.pos(), PlaceModel.cut(c.label(), 24),
                     c.bedHead(), c.recommended(), def));
         }
+        // 排序 BED>WORK_SPOT>COUNTER>POST：截 24 時先保床/工位，
+        // 裝飾柵欄/半磚等 COUNTER 候選再多也不能擠掉它們。
         out.sort(Comparator.comparingInt(c -> switch (c.type()) {
-            case COUNTER -> 0; case BED -> 1; case WORK_SPOT -> 2; case POST -> 3;
+            case BED -> 0; case WORK_SPOT -> 1; case COUNTER -> 2; case POST -> 3;
         }));
         return out.size() > MAX_CANDIDATES ? List.copyOf(out.subList(0, MAX_CANDIDATES)) : List.copyOf(out);
     }

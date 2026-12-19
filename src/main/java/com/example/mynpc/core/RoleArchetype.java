@@ -9,7 +9,13 @@ public final class RoleArchetype {
     private RoleArchetype() {}
     public enum Card { COUNTER, WORK_SPOT, NIGHT_REST, DANGER }
     public enum DangerMode { FLEE, DEFEND, HOLD }
-    public record Trade(String itemId, int price, int count) {}
+    /** currency：收什麼貨幣（預設綠寶石，可換他牌貨幣物品）；舊藍圖無此欄位預設 emerald。 */
+    public record Trade(String itemId, int price, int count, String currency) {
+        public Trade(String itemId, int price, int count) {
+            this(itemId, price, count, DEFAULT_CURRENCY);
+        }
+    }
+    public static final String DEFAULT_CURRENCY = "minecraft:emerald";
     public record Archetype(String id, String name, String persona, int skinId,
                             Set<Card> cards, DangerMode dangerMode, boolean freeAiChat,
                             List<Trade> trades, String workLabel) {
@@ -56,14 +62,27 @@ public final class RoleArchetype {
             if (t == null || t.itemId() == null) continue;
             String item = t.itemId().strip().toLowerCase(Locale.ROOT);
             if (!item.matches("[a-z0-9_.-]+:[a-z0-9_/.-]+")) continue;
+            String currency = sanitizeCurrency(t.currency());
+            if (currency == null) continue; // 貨幣格式壞/管理物品：整筆拒收不靜默改
+            if (currency.equals(item)) continue; // 貨幣=販售物是套利，黑名單擋下
             trades.add(new Trade(item, Math.max(1, Math.min(64, t.price())),
-                    Math.max(1, Math.min(64, t.count()))));
+                    Math.max(1, Math.min(64, t.count())), currency));
             if (trades.size() >= 24) break;
         }
         return new Archetype(id, name, PlaceModel.cut(a.persona(), 500),
                 Math.max(0, Math.min(30, a.skinId())), a.cards(),
                 a.dangerMode() == null ? DangerMode.FLEE : a.dangerMode(),
                 a.freeAiChat(), trades, PlaceModel.cut(a.workLabel(), 24));
+    }
+
+    /** 貨幣驗證：格式合法、非管理/作弊物品（綠寶石本身是合法貨幣，不在此擋）；
+     * 空值回預設 emerald（舊藍圖相容），壞格式回 null。存在性由 platform 查註冊表。 */
+    public static String sanitizeCurrency(String raw) {
+        if (raw == null || raw.isBlank()) return DEFAULT_CURRENCY;
+        String c = TradeItemPolicy.normalize(raw);
+        if (c.isEmpty()) return null;
+        if (!c.equals(DEFAULT_CURRENCY) && TradeItemPolicy.isBlacklisted(c)) return null;
+        return c;
     }
 
     public static String toJson(Archetype a) {
@@ -82,6 +101,8 @@ public final class RoleArchetype {
             JsonObject to = new JsonObject();
             to.addProperty("item", t.itemId()); to.addProperty("price", t.price());
             to.addProperty("count", t.count());
+            to.addProperty("currency", t.currency() == null || t.currency().isBlank()
+                    ? DEFAULT_CURRENCY : t.currency());
             trades.add(to);
         }
         o.add("trades", trades);
@@ -109,7 +130,8 @@ public final class RoleArchetype {
                     JsonObject to = e.getAsJsonObject();
                     trades.add(new Trade(str(to, "item"),
                             to.has("price") ? to.get("price").getAsInt() : 1,
-                            to.has("count") ? to.get("count").getAsInt() : 1));
+                            to.has("count") ? to.get("count").getAsInt() : 1,
+                            str(to, "currency"))); // 舊藍圖無 currency -> sanitize 補 emerald
                 }
             return sanitize(new Archetype(rawId, str(o, "name"), str(o, "persona"),
                     o.has("skinId") ? o.get("skinId").getAsInt() : 0, cards, dm,
