@@ -209,6 +209,84 @@ public final class ModCommands {
                     boolean unbindOk = worker.getPlaceId().isBlank() && worker.getWorkSpotPos() == null
                             && com.example.mynpc.platform.place.PlaceData.get(level)
                                     .binding(worker.getUUID()) == null;
+                    // alpha1.3：已存店面列表/改名/刪除（不用重圈直接管理）
+                    String listJson = com.example.mynpc.platform.place.PlaceService.bindableJson(level);
+                    boolean listOk = listJson.contains("\"slice1_test_shop\"")
+                            && listJson.contains("\"residents\"");
+                    int residentsBeforeRename = com.example.mynpc.platform.place.PlaceData.get(level)
+                            .residentsOf("slice1_test_shop").size();
+                    var renamed = com.example.mynpc.platform.place.PlaceService
+                            .renamePlace(level, "slice1_test_shop", "改名測試店");
+                    boolean renameOk = renamed != null && "改名測試店".equals(renamed.name())
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .residentsOf("slice1_test_shop").size() == residentsBeforeRename;
+                    com.example.mynpc.platform.place.PlaceService
+                            .renamePlace(level, "slice1_test_shop", "測試小店");
+                    var tempPlace = com.example.mynpc.core.PlaceModel.create(
+                            "slice1_temp_shop", "暫時店", level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.min().getX(), bounds.min().getY(), bounds.min().getZ()),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.max().getX(), bounds.max().getY(), bounds.max().getZ()),
+                            slots);
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(tempPlace);
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            tempPlace, com.example.mynpc.core.PlaceModel.Role.CLERK);
+                    var deleted = com.example.mynpc.platform.place.PlaceService
+                            .deletePlace(level, "slice1_temp_shop");
+                    boolean deleteOk = deleted != null
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_temp_shop") == null
+                            && worker.getPlaceId().isBlank()
+                            && com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .binding(worker.getUUID()) == null
+                            && com.example.mynpc.platform.place.PlaceService
+                                    .deletePlace(level, "slice1_temp_shop") == null;
+                    boolean wandHintOk = com.example.mynpc.platform.place.PlaceService
+                            .placeAt(level, base) != null;
+                    // alpha1.3 站位：半磚櫃台場景，店主/店員/夜哨都不站半磚家具頂、多人分散
+                    var sb = base.offset(12, 0, 12);
+                    for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) {
+                        level.setBlock(sb.offset(dx, -1, dz),
+                                net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                        level.setBlock(sb.offset(dx, 0, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                        level.setBlock(sb.offset(dx, 1, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    }
+                    // 半磚櫃台一排 + 柵欄，舊邏輯會站上去
+                    for (int dx = -2; dx <= 2; dx++)
+                        level.setBlock(sb.offset(dx, 0, 0),
+                                net.minecraft.world.level.block.Blocks.OAK_SLAB.defaultBlockState(), 3);
+                    level.setBlock(sb.offset(3, 0, 0),
+                            net.minecraft.world.level.block.Blocks.OAK_FENCE.defaultBlockState(), 3);
+                    var slabSlots = java.util.List.of(
+                            new com.example.mynpc.core.PlaceModel.Slot("slab_counter",
+                                    com.example.mynpc.core.PlaceModel.SlotType.COUNTER,
+                                    new com.example.mynpc.core.PlaceModel.Pos(sb.getX(), sb.getY(), sb.getZ()),
+                                    "半磚櫃台", com.example.mynpc.core.PlaceModel.SlotStatus.OK),
+                            new com.example.mynpc.core.PlaceModel.Slot("slab_post",
+                                    com.example.mynpc.core.PlaceModel.SlotType.POST,
+                                    new com.example.mynpc.core.PlaceModel.Pos(sb.getX() + 3, sb.getY(), sb.getZ()),
+                                    "柵欄崗位", com.example.mynpc.core.PlaceModel.SlotStatus.OK));
+                    var slabPlace = com.example.mynpc.core.PlaceModel.create(
+                            "slice1_slab_shop", "半磚店", level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(sb.getX() - 3, sb.getY() - 1, sb.getZ() - 3),
+                            new com.example.mynpc.core.PlaceModel.Pos(sb.getX() + 3, sb.getY() + 2, sb.getZ() + 3),
+                            slabSlots);
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(slabPlace);
+                    var slabOwner = com.example.mynpc.platform.place.PlaceService.spawnResident(
+                            level, 0, slabPlace, clerkArch);
+                    var slabClerk = com.example.mynpc.platform.place.PlaceService.spawnResident(
+                            level, 0, slabPlace, clerkArch);
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                            slabPlace, com.example.mynpc.core.PlaceModel.Role.NIGHT_WATCH);
+                    var standSet = new java.util.HashSet<>(java.util.List.of(
+                            slabOwner.getStallPos(), slabClerk.getStallPos(), worker.getPostPos()));
+                    boolean slabStandOk = standSet.size() == 3 && standSet.stream().allMatch(pos ->
+                            pos.getY() == sb.getY()
+                            && com.example.mynpc.platform.place.PlaceService.isFlatStand(level, pos)
+                            && slabPlace.contains(new com.example.mynpc.core.PlaceModel.Pos(
+                                    pos.getX(), pos.getY(), pos.getZ())));
+                    com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_slab_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -228,6 +306,9 @@ public final class ModCommands {
                             + " standOk=" + standOk + " clerkStand=" + clerk.getStallPos()
                             + " workStandOk=" + workStandOk + " residents=" + residents
                             + " unbindOk=" + unbindOk + " bindMsg=" + bindMsg
+                            + " listOk=" + listOk + " renameOk=" + renameOk + " deleteOk=" + deleteOk
+                            + " wandHintOk=" + wandHintOk + " slabStandOk=" + slabStandOk
+                            + " slabStands=" + standSet
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

@@ -22,6 +22,18 @@ public final class PlaceData extends SavedData {
     public Collection<PlaceModel.Place> places() { return places.values(); }
     public PlaceModel.Place place(String id) { return places.get(id); }
     public void put(PlaceModel.Place p) { places.put(p.id(), p); setDirty(); }
+    /** 刪除店面：場所與全部居民指派一起清（NPC 本人不在這裡刪）。 */
+    public PlaceModel.Place remove(String id) {
+        PlaceModel.Place gone = places.remove(id);
+        if (gone != null) {
+            residents.values().removeIf(v -> {
+                PlaceModel.Binding b = PlaceModel.Binding.decode(v);
+                return b != null && b.placeId().equals(id);
+            });
+            setDirty();
+        }
+        return gone;
+    }
     public void assign(UUID npc, String placeId, String archetypeId) {
         assign(npc, new PlaceModel.Binding(placeId, archetypeId, PlaceModel.Role.OWNER, ""));
     }

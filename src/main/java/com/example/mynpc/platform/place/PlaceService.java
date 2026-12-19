@@ -31,17 +31,28 @@ public final class PlaceService {
     private static final Map<UUID, BlockPos> CORNER1 = new HashMap<>();
     private static final Map<UUID, Bounds> PENDING = new HashMap<>();
 
+    /** 座標落在已儲存店面內回傳該店（同維度），魔杖提示不用重圈。 */
+    public static PlaceModel.Place placeAt(ServerLevel level, BlockPos pos) {
+        String dim = level.dimension().location().toString();
+        for (PlaceModel.Place pl : PlaceData.get(level).places())
+            if (dim.equals(pl.dimension()) && pl.contains(
+                    new PlaceModel.Pos(pos.getX(), pos.getY(), pos.getZ()))) return pl;
+        return null;
+    }
     public static String wandClick(ServerPlayer player, BlockPos pos, boolean radiusMode) {
         if (!player.hasPermissions(2)) return "認領建築需要管理員權限（單人請先開作弊）";
+        PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
+        String hint = saved == null ? ""
+                : "（這裡已存店面「" + saved.name() + "」，按 N 選「我的店面」直接管理，不用重圈）";
         if (radiusMode) {
             Bounds b = new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8));
             PENDING.put(player.getUUID(), b);
-            return "已用中心半徑 8 格圈好（藍色框就是範圍），介面打開後按掃描";
+            return "已用中心半徑 8 格圈好（藍色框就是範圍），介面打開後按掃描" + hint;
         }
         BlockPos first = CORNER1.remove(player.getUUID());
         if (first == null) {
             CORNER1.put(player.getUUID(), pos.immutable());
-            return "第一個角記好了（金色標記），移動準星會預覽範圍，再點建築對角完成";
+            return "第一個角記好了（金色標記），移動準星會預覽範圍，再點建築對角完成" + hint;
         }
         Bounds b = new Bounds(
                 new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
@@ -53,7 +64,7 @@ public final class PlaceService {
                 || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
             return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
         PENDING.put(player.getUUID(), b);
-        return "圈好了（藍色框就是範圍），介面打開後按掃描";
+        return "圈好了（藍色框就是範圍），介面打開後按掃描" + hint;
     }
     public static Bounds pending(UUID player) { return PENDING.get(player); }
     public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
@@ -179,9 +190,9 @@ public final class PlaceService {
     public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
                                           RoleArchetype.Archetype arch) {
         PlaceModel.Place fresh = refreshStatus(level, place);
-        Set<BlockPos> occupied = occupiedStands(level, fresh.id(), null);
+        Set<BlockPos> occupied = new HashSet<>(occupiedStands(level, fresh.id(), null));
         BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
-                .map(slot -> standPos(level, slot, occupied))
+                .map(slot -> standPos(level, fresh, slot, occupied))
                 .orElseGet(() -> new BlockPos((fresh.min().x() + fresh.max().x()) / 2,
                         fresh.min().y() + 1, (fresh.min().z() + fresh.max().z()) / 2));
         String persona = arch.persona().isBlank()
@@ -194,14 +205,16 @@ public final class PlaceService {
         String boundSlot = "";
         var counter = fresh.firstSlot(PlaceModel.SlotType.COUNTER);
         if (counter.isPresent()) {
-            npc.setStall(standPos(level, counter.get(), occupied), fresh.name(), Float.NaN);
+            BlockPos stallStand = standPos(level, fresh, counter.get(), occupied);
+            occupied.add(stallStand);
+            npc.setStall(stallStand, fresh.name(), Float.NaN);
             boundSlot = counter.get().id();
         } else if (arch.cards().contains(RoleArchetype.Card.COUNTER))
             LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name());
         fresh.firstSlot(PlaceModel.SlotType.WORK_SPOT).ifPresent(
-                slot -> npc.setWorkSpot(standPos(level, slot, occupied)));
+                slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setWorkSpot(w); });
         fresh.firstSlot(PlaceModel.SlotType.POST).ifPresent(
-                slot -> npc.setPost(standPos(level, slot, occupied)));
+                slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setPost(w); });
         if (arch.cards().contains(RoleArchetype.Card.NIGHT_REST)) {
             fresh.firstSlot(PlaceModel.SlotType.BED).ifPresentOrElse(
                     s -> npc.setHomePos(new BlockPos(s.pos().x(), s.pos().y(), s.pos().z())),
@@ -257,25 +270,69 @@ public final class PlaceService {
      * 逐格驗：腳下有地板、腳與頭兩格沒被堵、沒被同店其他 NPC 佔走。
      * 全部候選都不行才退回家具旁第一格（寧可擠也不要站上櫃台）。 */
     public static BlockPos standPos(ServerLevel level, PlaceModel.Slot s, Set<BlockPos> occupied) {
+        return standPos(level, null, s, occupied);
+    }
+    /** 站位（alpha1.3）：場所內平坦地板格——完整方塊頂、腳下同高、頭頂2格空，
+     * 不站半磚/樓梯/柵欄/家具頂；多人分散（優先與已佔格保持距離）；
+     * 找不到合格格退場所中心附近地板並 WARN（診斷也會提示站位不平）。 */
+    public static BlockPos standPos(ServerLevel level, PlaceModel.Place place,
+                                    PlaceModel.Slot s, Set<BlockPos> occupied) {
         boolean manual = s.label() != null && s.label().contains("手動");
         Set<BlockPos> occ = occupied == null ? Set.of() : occupied;
-        BlockPos fallback = null;
-        for (PlaceModel.Pos c : PlaceModel.standCandidates(s.pos(), manual)) {
-            for (int dy : new int[]{0, -1, 1}) {
-                BlockPos feet = new BlockPos(c.x(), c.y() + dy, c.z());
-                if (fallback == null && dy == 0) fallback = feet;
-                if (occ.contains(feet)) continue;
-                if (isWalkable(level, feet)) return feet;
+        // 第一輪同高+不貼已佔格，第二輪同高，第三輪上下一格
+        for (int pass = 0; pass < 3; pass++) {
+            for (PlaceModel.Pos c : PlaceModel.standCandidates(s.pos(), manual)) {
+                int[] dys = pass < 2 ? new int[]{0} : new int[]{-1, 1};
+                for (int dy : dys) {
+                    BlockPos feet = new BlockPos(c.x(), c.y() + dy, c.z());
+                    if (place != null && !place.contains(
+                            new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ()))) continue;
+                    if (occ.contains(feet)) continue;
+                    if (pass == 0 && occ.stream().anyMatch(o ->
+                            Math.abs(o.getX() - feet.getX()) + Math.abs(o.getZ() - feet.getZ()) <= 1
+                            && o.getY() == feet.getY())) continue;
+                    if (isFlatStand(level, feet)) return feet;
+                }
             }
         }
-        return fallback != null ? fallback
-                : new BlockPos(s.pos().x() + 1, s.pos().y(), s.pos().z());
+        // 退路：場所中心附近找平坦地板
+        if (place != null) {
+            int cx = (place.min().x() + place.max().x()) / 2;
+            int cz = (place.min().z() + place.max().z()) / 2;
+            for (int r = 0; r <= 6; r++)
+                for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++)
+                    for (int y = place.min().y(); y <= place.max().y(); y++) {
+                        BlockPos feet = new BlockPos(cx + dx, y, cz + dz);
+                        if (!occ.contains(feet) && isFlatStand(level, feet)) {
+                            LOGGER.warn("[MyNPC] stand fallback to place center place={} slot={} feet={}",
+                                    place.id(), s.id(), feet);
+                            return feet;
+                        }
+                    }
+            LOGGER.warn("[MyNPC] no flat stand in place={} slot={}", place.id(), s.id());
+            return new BlockPos(cx, place.min().y() + 1, cz);
+        }
+        return new BlockPos(s.pos().x() + 1, s.pos().y(), s.pos().z());
     }
-    private static boolean isWalkable(ServerLevel level, BlockPos feet) {
+    /** 平坦地板站位：腳下完整方塊（頂面齊平）、腳與頭兩格全空、無液體，
+     * 半磚/樓梯/柵欄/牆/床/門等家具頂一律不合格。 */
+    public static boolean isFlatStand(ServerLevel level, BlockPos feet) {
         if (!level.hasChunk(feet.getX() >> 4, feet.getZ() >> 4)) return false;
-        var floor = level.getBlockState(feet.below());
-        if (floor.getCollisionShape(level, feet.below()).isEmpty()) return false;
+        BlockPos floorPos = feet.below();
+        var floor = level.getBlockState(floorPos);
+        Block fb = floor.getBlock();
+        if (fb instanceof SlabBlock || fb instanceof StairBlock || fb instanceof FenceBlock
+                || fb instanceof WallBlock || fb instanceof BedBlock || fb instanceof DoorBlock
+                || fb instanceof TrapDoorBlock || fb instanceof FenceGateBlock
+                || fb instanceof CarpetBlock || !floor.getFluidState().isEmpty()) return false;
+        var shape = floor.getCollisionShape(level, floorPos);
+        if (shape.isEmpty()) return false;
+        var bounds = shape.bounds();
+        // 完整方塊頂：碰撞箱滿格且頂面正好在腳下
+        if (bounds.minX > 0.001 || bounds.maxX < 0.999 || bounds.minZ > 0.001
+                || bounds.maxZ < 0.999 || bounds.maxY < 0.999) return false;
         return level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+                && level.getBlockState(feet).getFluidState().isEmpty()
                 && level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty();
     }
     /** 同場所其他 NPC 已佔的站位（櫃台/工位/崗位），新綁定避開不重疊。 */
@@ -304,7 +361,7 @@ public final class PlaceService {
         npc.setPlaceRole(r.name());
         String slotId = "";
         if (slot.isPresent()) {
-            BlockPos stand = standPos(level, slot.get(), occupied);
+            BlockPos stand = standPos(level, fresh, slot.get(), occupied);
             slotId = slot.get().id();
             switch (r) {
                 case OWNER, CLERK -> npc.setStall(stand, fresh.name(), Float.NaN);
@@ -347,6 +404,30 @@ public final class PlaceService {
         for (var e : level.getAllEntities()) if (e instanceof CustomNpc n) out.add(n);
         return out;
     }
+    /** 改名已儲存店面：只換顯示名，id 與綁定不變。回 null=找不到。 */
+    public static PlaceModel.Place renamePlace(ServerLevel level, String placeId, String newName) {
+        PlaceModel.Place pl = PlaceData.get(level).place(placeId);
+        if (pl == null || newName == null || newName.isBlank()) return null;
+        PlaceModel.Place renamed = pl.withName(newName.strip());
+        PlaceData.get(level).put(renamed);
+        // 已綁 NPC 的攤名同步新名
+        for (CustomNpc n : allNpcs(level))
+            if (placeId.equals(n.getPlaceId()) && n.getStallPos() != null)
+                n.setStall(n.getStallPos(), renamed.name(), Float.NaN);
+        LOGGER.info("[MyNPC] place renamed id={} name={}", placeId, renamed.name());
+        return renamed;
+    }
+    /** 刪除已儲存店面：已載入綁定 NPC 先解綁（本人/記憶/交易保留），
+     * 未載入居民指派由 PlaceData.remove 一併清。回 null=找不到。 */
+    public static PlaceModel.Place deletePlace(ServerLevel level, String placeId) {
+        PlaceModel.Place pl = PlaceData.get(level).place(placeId);
+        if (pl == null) return null;
+        for (CustomNpc n : allNpcs(level))
+            if (placeId.equals(n.getPlaceId())) unbind(level, n);
+        PlaceModel.Place gone = PlaceData.get(level).remove(placeId);
+        LOGGER.info("[MyNPC] place deleted id={} name={}", placeId, pl.name());
+        return gone;
+    }
     /** 綁定介面資料：全部已儲存場所＋已載入 NPC（名字/目前場所/分工）。 */
     public static String bindableJson(ServerLevel level) {
         JsonObject root = new JsonObject();
@@ -355,6 +436,12 @@ public final class PlaceService {
             JsonObject o = new JsonObject();
             o.addProperty("id", pl.id()); o.addProperty("name", pl.name());
             o.addProperty("residents", PlaceData.get(level).residentsOf(pl.id()).size());
+            o.addProperty("dimension", pl.dimension());
+            o.addProperty("minX", pl.min().x()); o.addProperty("minY", pl.min().y());
+            o.addProperty("minZ", pl.min().z()); o.addProperty("maxX", pl.max().x());
+            o.addProperty("maxY", pl.max().y()); o.addProperty("maxZ", pl.max().z());
+            o.addProperty("hasCounter", pl.slots().stream().anyMatch(
+                    sl -> sl.type() == PlaceModel.SlotType.COUNTER));
             places.add(o);
         }
         root.add("places", places);

@@ -158,6 +158,20 @@ class Slice1CoreTest {
         assertFalse(SpawnTokenPolicy.claim("p1", "bad token!", 1005));
         assertFalse(SpawnTokenPolicy.claim("", "token-9999", 1006));
     }
+    @Test void placeRenameKeepsIdBoundsSlots() {
+        var slot = new PlaceModel.Slot("c1", PlaceModel.SlotType.COUNTER,
+                new PlaceModel.Pos(1,64,1), "櫃台", PlaceModel.SlotStatus.OK);
+        var p = PlaceModel.create("shop","小店","minecraft:overworld",
+                new PlaceModel.Pos(0,63,0), new PlaceModel.Pos(5,70,5), List.of(slot));
+        var renamed = p.withName("麵包店");
+        assertEquals("麵包店", renamed.name());
+        assertEquals(p.id(), renamed.id());
+        assertEquals(p.min(), renamed.min()); assertEquals(p.max(), renamed.max());
+        assertEquals(p.slots(), renamed.slots());
+        assertEquals("麵包店", renamed.withName("  ").name()); // 空名不覆蓋
+        assertTrue(renamed.contains(new PlaceModel.Pos(1,64,1)));
+        assertFalse(renamed.contains(new PlaceModel.Pos(99,64,1)));
+    }
     @Test void diagnosisPriorityAndLength() {
         var s = new Diagnosis.State("阿明","小店",true,false,true,false,false,false,false,"睡覺");
         String line = Diagnosis.line(s);

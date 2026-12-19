@@ -193,6 +193,31 @@ public final class ModNetworking {
                     case "list_bindable" -> net.neoforged.neoforge.network.PacketDistributor
                             .sendToPlayer(player, new PlacePayloads.Result("bindable",
                                     com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    case "list_places" -> net.neoforged.neoforge.network.PacketDistributor
+                            .sendToPlayer(player, new PlacePayloads.Result("my_places",
+                                    com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    case "rename_place" -> {
+                        var renamed = com.example.mynpc.platform.place.PlaceService.renamePlace(
+                                level, o.has("placeId") ? o.get("placeId").getAsString() : "",
+                                o.has("name") ? o.get("name").getAsString() : "");
+                        if (renamed == null) { sendPlaceError(player, "改名失敗：找不到店面或名字空白"); return; }
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("bound", "店面改名為「" + renamed.name() + "」"));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("my_places",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    }
+                    case "delete_place" -> {
+                        var gone = com.example.mynpc.platform.place.PlaceService.deletePlace(
+                                level, o.has("placeId") ? o.get("placeId").getAsString() : "");
+                        if (gone == null) { sendPlaceError(player, "刪除失敗：找不到這個店面"); return; }
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("deleted",
+                                        "已刪除店面「" + gone.name() + "」（NPC 本人還在，只是離開店）"));
+                        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                                new PlacePayloads.Result("my_places",
+                                        com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
+                    }
                     case "bind_npc" -> {
                         var place = com.example.mynpc.platform.place.PlaceData.get(level)
                                 .place(o.has("placeId") ? o.get("placeId").getAsString() : "");
@@ -282,9 +307,15 @@ public final class ModNetworking {
                 String phase = switch (npc.currentPhase()) {
                     case WORK -> "工作中"; case REST -> "休息中"; case SLEEP -> "睡覺時間";
                 };
+                boolean badStand = java.util.stream.Stream.of(
+                                npc.getStallPos(), npc.getWorkSpotPos(), npc.getPostPos())
+                        .filter(java.util.Objects::nonNull)
+                        .anyMatch(pos -> !com.example.mynpc.platform.place.PlaceService
+                                .isFlatStand(level, pos));
                 return com.example.mynpc.core.Diagnosis.line(new com.example.mynpc.core.Diagnosis.State(
                         npc.getNpcName(), placeName, npc.isSleeping(), npc.isTradingNow(),
-                        counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase));
+                        counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase,
+                        badStand));
             }
         } catch (Exception ignored) { }
         return "";
@@ -372,6 +403,17 @@ public final class ModNetworking {
                     if (!player.getInventory().add(wand)) player.drop(wand, false);
                     player.sendSystemMessage(Component.literal(
                             "【認領魔杖】點建築兩個對角圈起來（蹲下點=中心半徑8格）。手持魔杖看 NPC 有一行診斷。"));
+                }
+                case "my_places" -> {
+                    if (!player.hasPermissions(2)) {
+                        player.sendSystemMessage(Component.literal(
+                                "管理店面需要 OP 權限。單人模式請開作弊。"));
+                        return;
+                    }
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                            new PlacePayloads.Result("my_places",
+                                    com.example.mynpc.platform.place.PlaceService
+                                            .bindableJson(player.serverLevel())));
                 }
                 case "help" -> player.sendSystemMessage(Component.literal(
                         "MyNPC 快速上手：按 N 開選單。右鍵 NPC 聊天（交易/僱傭/復活都在對話畫面按鈕）。Shift+右鍵編輯。創建後他會照人設生活。"));

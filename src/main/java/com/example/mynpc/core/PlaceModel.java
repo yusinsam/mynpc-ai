@@ -63,6 +63,11 @@ public final class PlaceModel {
         public Optional<Slot> firstSlot(SlotType t) {
             return slots.stream().filter(s -> s.type() == t && s.status() == SlotStatus.OK).findFirst();
         }
+        /** 改名：id/邊界/槽位不變，綁定不用動。 */
+        public Place withName(String newName) {
+            String n = cut(newName, 32);
+            return new Place(id, n.isBlank() ? name : n, dimension, min, max, slots, noRandomEvents);
+        }
         public boolean contains(Pos p) {
             return p.x() >= min.x() && p.x() <= max.x() && p.y() >= min.y() && p.y() <= max.y()
                     && p.z() >= min.z() && p.z() <= max.z();

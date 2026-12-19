@@ -17,7 +17,7 @@ public class MenuScreen extends Screen {
     private int rowH() { return this.height >= 340 ? 22 : this.height >= 240 ? 19 : 15; }
     private int rowGap() { return this.height >= 240 ? 6 : 3; }
     private int panelTop() {
-        int panelH = 34 + 7 * rowH() + 6 * rowGap() + 16;
+        int panelH = 34 + 8 * rowH() + 7 * rowGap() + 16;
         return Math.max(4, (this.height - panelH) / 2);
     }
     private int firstRowY() { return panelTop() + 34; }
@@ -46,17 +46,21 @@ public class MenuScreen extends Screen {
             PacketDistributor.sendToServer(new MenuPayloads.Action("place_wand", ""));
             onClose();
         }).bounds(cx - Math.min(110, width / 2 - 8), top + 4 * (rowH() + rowGap()), 220, rowH()).build());
+        addRenderableWidget(Button.builder(Component.literal("🏪 我的店面（已儲存，不用重圈）"), b -> {
+            PacketDistributor.sendToServer(new MenuPayloads.Action("my_places", ""));
+            onClose();
+        }).bounds(cx - Math.min(110, width / 2 - 8), top + 5 * (rowH() + rowGap()), 220, rowH()).build());
         addRenderableWidget(Button.builder(Component.literal("❓ 怎麼玩（新手說明）"), b ->
-                MinecraftHelp.open(this)).bounds(cx - Math.min(110, width / 2 - 8), top + 5 * (rowH() + rowGap()), 220, rowH()).build());
+                MinecraftHelp.open(this)).bounds(cx - Math.min(110, width / 2 - 8), top + 6 * (rowH() + rowGap()), 220, rowH()).build());
         addRenderableWidget(Button.builder(Component.literal("關閉（Esc）"), b -> onClose())
-                .bounds(cx - Math.min(110, width / 2 - 8), top + 6 * (rowH() + rowGap()), 220, rowH()).build());
+                .bounds(cx - Math.min(110, width / 2 - 8), top + 7 * (rowH() + rowGap()), 220, rowH()).build());
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         int cx = this.width / 2;
         int top = panelTop();
-        int panelH = 34 + 7 * rowH() + 6 * rowGap() + 16;
+        int panelH = 34 + 8 * rowH() + 7 * rowGap() + 16;
         g.fill(cx - 130, top, cx + 130, top + panelH, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta", cx, top + 7, 0xFFFFFF);

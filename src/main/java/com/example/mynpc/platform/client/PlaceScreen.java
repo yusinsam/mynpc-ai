@@ -17,7 +17,8 @@ import java.util.*;
 /** Slice 1 認領建築＋四張積木空白精靈（beta，真人 GUI 未驗）。
  * 流程：掃描勾槽位套用 -> 精靈4步（身分/積木/細項/生成）。空白優先，預設折疊為參考。 */
 public class PlaceScreen extends Screen {
-    private final int minX, minY, minZ, maxX, maxY, maxZ;
+    private int minX, minY, minZ, maxX, maxY, maxZ;
+    private boolean manageMode = false, confirmDelete = false;
     private int step = 0; // 0認領 1身分 2積木 3細項 4生成
     private String status = "先按「掃描建築」，我會找出床、櫃台、工作台在哪";
     private String placeId = "", placeName = "我的建築";
@@ -46,6 +47,35 @@ public class PlaceScreen extends Screen {
         super(Component.translatable("screen.mynpc.place.title"));
         minX = o.minX(); minY = o.minY(); minZ = o.minZ();
         maxX = o.maxX(); maxY = o.maxY(); maxZ = o.maxZ();
+    }
+    /** alpha1.3「我的店面」：已儲存列表直接開管理，不用重圈建築。 */
+    public PlaceScreen(String bindableJson) {
+        super(Component.translatable("screen.mynpc.place.title"));
+        manageMode = true; step = 7;
+        status = "點一間店就能派人、改名或刪除，不用重圈";
+        parseBindable(bindableJson);
+    }
+    private void parseBindable(String json) {
+        try {
+            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+            bindPlaces.clear(); bindNpcs.clear();
+            if (o.has("places")) o.getAsJsonArray("places").forEach(e -> bindPlaces.add(e.getAsJsonObject()));
+            if (o.has("npcs")) o.getAsJsonArray("npcs").forEach(e -> bindNpcs.add(e.getAsJsonObject()));
+            for (int i = 0; i < bindPlaces.size(); i++)
+                if (bindPlaces.get(i).get("id").getAsString().equals(placeId)) bindPlaceIdx = i;
+            bindNpcIdx = Math.min(bindNpcIdx, Math.max(0, bindNpcs.size() - 1));
+        } catch (Exception ignored) { }
+    }
+    private void selectPlace(JsonObject pl) {
+        placeId = pl.get("id").getAsString();
+        placeName = pl.get("name").getAsString();
+        placeHasCounter = pl.has("hasCounter") && pl.get("hasCounter").getAsBoolean();
+        if (pl.has("minX")) {
+            minX = pl.get("minX").getAsInt(); minY = pl.get("minY").getAsInt();
+            minZ = pl.get("minZ").getAsInt(); maxX = pl.get("maxX").getAsInt();
+            maxY = pl.get("maxY").getAsInt(); maxZ = pl.get("maxZ").getAsInt();
+        }
+        confirmDelete = false;
     }
     private int pw() { return Math.min(430, width - 16); }
     private int rowH() { return height >= 340 ? 20 : height >= 240 ? 17 : 14; }
@@ -183,6 +213,60 @@ public class PlaceScreen extends Screen {
             }
             if (cards.isEmpty()) status = "什麼都沒勾也可以，他就是個普通居民，之後再改";
             navButtons(x, w, this::validateTrades);
+        } else if (step == 7) {
+            // 我的店面列表：名稱＋綁定人數，點選直接管理
+            if (bindPlaces.isEmpty())
+                status = "還沒有儲存的店面：先按 N「認領建築」圈一間存起來";
+            int vis = visibleRows() + 2;
+            for (int i = scroll; i < Math.min(bindPlaces.size(), scroll + vis); i++) {
+                JsonObject pl = bindPlaces.get(i);
+                final int idx = i;
+                addRenderableWidget(Button.builder(Component.literal(
+                        "🏪 " + pl.get("name").getAsString() + "（已有 "
+                        + pl.get("residents").getAsInt() + " 人）點我管理"), b -> {
+                    bindPlaceIdx = idx; selectPlace(bindPlaces.get(idx));
+                    step = 8; status = "管理「" + placeName + "」：派人、做新居民、改名或刪除";
+                    init();
+                }).bounds(x, y, w, rowH()).build());
+                y += rowH() + 2;
+            }
+            addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
+                    .bounds(x + w - 104, height - 52, 104, rowH()).build());
+        } else if (step == 8) {
+            // 管理已儲存店面
+            nameBox = new EditBox(font, x, y, w - 110, rowH(), Component.literal("店面名字"));
+            nameBox.setValue(placeName); nameBox.setMaxLength(32);
+            addRenderableWidget(nameBox);
+            addRenderableWidget(Button.builder(Component.literal("改名"), b -> {
+                JsonObject o = new JsonObject();
+                o.addProperty("placeId", placeId);
+                o.addProperty("name", nameBox.getValue().strip());
+                send("rename_place", o); status = "改名中…";
+            }).bounds(x + w - 104, y, 104, rowH()).build());
+            y += rowH() + 6;
+            addRenderableWidget(Button.builder(Component.literal("派已有的人來上班（店主/店員/工匠/夜哨）"), b -> {
+                step = 6; status = "選一位已有的人、選分工，按派他來";
+                send("list_bindable", new JsonObject()); init();
+            }).bounds(x, y, w, rowH()).build());
+            y += rowH() + 6;
+            addRenderableWidget(Button.builder(Component.literal("做一位新居民住進來"), b -> {
+                step = 1; status = "先寫他是誰"; init();
+            }).bounds(x, y, w, rowH()).build());
+            y += rowH() + 6;
+            addRenderableWidget(Button.builder(Component.literal(confirmDelete
+                    ? "確定刪除「" + placeName + "」？NPC 本人還在，再按一次確定"
+                    : "刪除這間店面"), b -> {
+                if (!confirmDelete) { confirmDelete = true; status = "再按一次才真的刪，店裡的人會離開店但不會消失"; init(); return; }
+                JsonObject o = new JsonObject();
+                o.addProperty("placeId", placeId);
+                send("delete_place", o); status = "刪除中…";
+            }).bounds(x, y, w, rowH()).build());
+            addRenderableWidget(Button.builder(Component.literal("回店面列表"), b -> {
+                step = 7; confirmDelete = false;
+                send("list_places", new JsonObject()); init();
+            }).bounds(x, height - 52, 120, rowH()).build());
+            addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
+                    .bounds(x + w - 104, height - 52, 104, rowH()).build());
         } else if (step == 5) {
             // 店面已獨立儲存：可先離開、派已有 NPC、或做新居民（多 NPC 共用同店）
             addRenderableWidget(Button.builder(Component.literal("先儲存店面就好，之後再派人（關閉）"),
@@ -238,7 +322,7 @@ public class PlaceScreen extends Screen {
                 o.addProperty("npcUuid", bindNpcs.get(bindNpcIdx).get("uuid").getAsString());
                 send("unbind_npc", o); status = "解綁中…";
             }).bounds(x + w / 2, y, w / 2, rowH()).build());
-            addRenderableWidget(Button.builder(Component.literal("回上一步"), b -> { step = 5; init(); })
+            addRenderableWidget(Button.builder(Component.literal("回上一步"), b -> { step = manageMode ? 8 : 5; init(); })
                     .bounds(x, height - 52, 120, rowH()).build());
             addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
                     .bounds(x + w - 104, height - 52, 104, rowH()).build());
@@ -451,15 +535,16 @@ public class PlaceScreen extends Screen {
                 onClose(); // 生成成功自動關頁，不用 Esc
             }
             case "bound" -> { status = r.json(); init(); }
-            case "bindable" -> {
-                JsonObject o = JsonParser.parseString(r.json()).getAsJsonObject();
-                bindPlaces.clear(); bindNpcs.clear();
-                if (o.has("places")) o.getAsJsonArray("places").forEach(e -> bindPlaces.add(e.getAsJsonObject()));
-                if (o.has("npcs")) o.getAsJsonArray("npcs").forEach(e -> bindNpcs.add(e.getAsJsonObject()));
-                for (int i = 0; i < bindPlaces.size(); i++)
-                    if (bindPlaces.get(i).get("id").getAsString().equals(placeId)) bindPlaceIdx = i;
-                bindNpcIdx = Math.min(bindNpcIdx, Math.max(0, bindNpcs.size() - 1));
-                if (step == 6) init();
+            case "bindable", "my_places" -> {
+                parseBindable(r.json());
+                // 管理頁改名後同步顯示名
+                if (step == 8) bindPlaces.stream()
+                        .filter(pl -> pl.get("id").getAsString().equals(placeId))
+                        .findFirst().ifPresent(this::selectPlace);
+                if (step == 6 || step == 7 || step == 8) init();
+            }
+            case "deleted" -> {
+                status = r.json(); placeId = ""; confirmDelete = false; step = 7; init();
             }
             case "error" -> {
                 status = r.json();
@@ -469,6 +554,12 @@ public class PlaceScreen extends Screen {
         }
     }
     @Override public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (step == 7 && bindPlaces.size() > visibleRows() + 2) {
+            scroll = Math.max(0, Math.min(bindPlaces.size() - visibleRows() - 2,
+                    scroll + (sy < 0 ? 1 : -1)));
+            init();
+            return true;
+        }
         if (step == 0 && candidates.size() > visibleRows()) {
             scroll = Math.max(0, Math.min(candidates.size() - visibleRows(),
                     scroll + (sy < 0 ? 1 : -1)));
@@ -488,6 +579,8 @@ public class PlaceScreen extends Screen {
             case 3 -> "做新居民 3/4：賣什麼、收什麼錢";
             case 5 -> "店面存好了，接下來呢？";
             case 6 -> "派已有的人來這間店上班";
+            case 7 -> "我的店面（已儲存，不用重圈）";
+            case 8 -> "管理店面：" + placeName;
             default -> "做新居民 4/4：確認後他就住進來";
         };
         g.drawCenteredString(font, title + "（beta）", cx, 16, 0xFFFFFF);
