@@ -713,7 +713,14 @@ public class CreateNpcScreen extends Screen {
     private void initSchedule() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "作息（幾點上班下班睡覺，打烊跟著變）"; label1Y = y; label2 = ""; y += 11;
+        label1 = "作息（幾點上班下班睡覺，打烊跟著變）"; label1Y = y; label2 = "";
+        // alpha1.6：三段任一段不到 1 小時，Server 會自動挪並通知，先在畫面講明
+        if (Math.floorMod(workEndHour - workStartHour, 24) < 1
+                || Math.floorMod(sleepStartHour - workEndHour, 24) < 1
+                || Math.floorMod(workStartHour - sleepStartHour, 24) < 1) {
+            statusLine = "提醒：工作/休息/睡覺每段至少 1 小時，儲存時會自動調整並告訴你。";
+        }
+        y += 11;
         String[][] presets = {{"profession","依職業"},{"early","早起店家 6-18"},
                 {"nightowl","夜貓子 12-2"},{"guard","守夜 18-6"},{"custom","自訂小時"}};
         int colW = (w - 12) / 3;

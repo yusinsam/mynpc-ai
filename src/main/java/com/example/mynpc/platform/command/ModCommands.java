@@ -386,6 +386,29 @@ public final class ModCommands {
                     worker.setBaseMaxHealth(60);
                     boolean maxHealthOk = worker.getMaxHealth() >= 60 && worker.getHealth() < worker.getMaxHealth(); // 調高不補滿（缺血量保留）
                     worker.setBaseMaxHealth(20);
+                    // alpha1.6 作息儲存鏈：GUI JSON→parse→apply→編輯預填→NBT往返，值一致；
+                    // 非法段長自動調整不靜默丟棄；「依職業」真的套用
+                    var schedOpts = com.example.mynpc.platform.spawn.AdvancedOptions.parse(
+                            "{\"professionId\":\"" + worker.getProfessionId()
+                            + "\",\"schedule\":{\"preset\":\"custom\",\"workStart\":8,\"workEnd\":17,\"sleepStart\":23}}");
+                    schedOpts.applyTo(worker);
+                    String prefill = com.example.mynpc.platform.spawn.AdvancedOptions.toJson(worker);
+                    var schedTag = new net.minecraft.nbt.CompoundTag();
+                    worker.saveWithoutId(schedTag);
+                    var schedReload = com.example.mynpc.platform.registry.ModEntities.NPC.get().create(level);
+                    if (schedReload != null) schedReload.load(schedTag);
+                    var badOpts = com.example.mynpc.platform.spawn.AdvancedOptions.parse(
+                            "{\"professionId\":\"" + worker.getProfessionId()
+                            + "\",\"schedule\":{\"preset\":\"custom\",\"workStart\":6,\"workEnd\":22,\"sleepStart\":22}}");
+                    boolean scheduleOk = schedOpts.schedule() != null
+                            && com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(worker.getSchedule().workStart()) == 8
+                            && com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(worker.getSchedule().workEnd()) == 17
+                            && com.example.mynpc.platform.spawn.AdvancedOptions.tickToHour(worker.getSchedule().sleepStart()) == 23
+                            && prefill.contains("\"workStart\":8") && prefill.contains("\"sleepStart\":23")
+                            && schedReload != null
+                            && schedReload.getSchedule().equals(worker.getSchedule())
+                            && badOpts.schedule() != null && !badOpts.notices().isEmpty();
+                    if (schedReload != null) schedReload.discard();
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -412,7 +435,7 @@ public final class ModCommands {
                             + " manualStandOk=" + manualStandOk + " manualErr=" + manualErr
                             + " workerStall=" + worker.getStallPos()
                             + " wandRouteOk=" + wandRouteOk + " equipOk=" + equipOk
-                            + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk
+                            + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

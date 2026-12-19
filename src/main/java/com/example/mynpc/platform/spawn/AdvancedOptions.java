@@ -74,7 +74,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             List<EconomyPreset.TradeDef> trades = parseTrades(o, player, notices);
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
                     parseWeaknesses(o), parseBehavior(o), parseModules(o),
-                    parseSchedule(o), trades, skinModel,
+                    parseSchedule(o, prof, notices), trades, skinModel,
                     parseInteractions(o), parseMaxHealth(o), notices);
         } catch (Exception e) {
             return DEFAULT;
@@ -163,17 +163,35 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             default -> null;
         };
     }
-    private static Depth.Schedule parseSchedule(JsonObject o) {
+    private static Depth.Schedule parseSchedule(JsonObject o, String prof, List<String> notices) {
         if (!o.has("schedule") || !o.get("schedule").isJsonObject()) return null;
         JsonObject s = o.getAsJsonObject("schedule");
         String preset = str(s, "preset");
-        if (!preset.isBlank() && !"custom".equals(preset)) return schedulePreset(preset);
+        // alpha1.6：「依職業」以前回 null=不套用，儲存後重開還是舊作息（使用者回報沒改）。
+        // 明確選了就真的套職業作息；職業沒寫作息用預設。
+        if ("profession".equals(preset)) {
+            var pp = PresetStore.profession(prof);
+            return pp != null && pp.schedule() != null ? pp.schedule() : Depth.Schedule.DEFAULT;
+        }
+        if (!preset.isBlank() && !"custom".equals(preset)) {
+            Depth.Schedule p = schedulePreset(preset);
+            if (p != null) return p;
+            notices.add("不認得的作息預設「" + preset + "」，改用下面填的小時");
+        }
         int ws = clampHour(intOr(s, "workStart", 6));
         int we = clampHour(intOr(s, "workEnd", 18));
         int ss = clampHour(intOr(s, "sleepStart", 22));
-        if (ws == we || we == ss || ss == ws) return null; // 三段重疊不合法，退職業預設
-        // 1.13 防呆：每段至少 1 小時（>=1000 ticks），跨午夜用環形長度算
-        if (segLen(ws, we) < 1 || segLen(we, ss) < 1 || segLen(ss, ws) < 1) return null;
+        // alpha1.6：三段任一段 <1 小時以前靜默回 null，畫面說已更新但作息沒變。
+        // 改自動往後挪到合法並通知玩家實際存了什麼，永不靜默丟棄。
+        int ows = ws, owe = we, oss = ss;
+        if (segLen(ws, we) < 1) we = clampHour(ws + 1);
+        if (segLen(we, ss) < 1) ss = clampHour(we + 1);
+        if (segLen(ss, ws) < 1) ws = clampHour(ss + 1);
+        if (segLen(ws, we) < 1) we = clampHour(ws + 1);
+        if (ws != ows || we != owe || ss != oss) {
+            notices.add("作息工作/休息/睡覺每段至少 1 小時，已自動調整為 "
+                    + ws + " 點上班、" + we + " 點下班、" + ss + " 點睡");
+        }
         return scheduleFromHours(ws, we, ss);
     }
     private static int clampHour(int h) { return Math.floorMod(h, 24); }
@@ -448,7 +466,10 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         // 1.12 編輯預填：目前作息（小時）與交易表
         Depth.Schedule sc = npc.getSchedule();
         JsonObject sched = new JsonObject();
-        sched.addProperty("preset", "custom");
+        int pws = tickToHour(sc.workStart()), pwe = tickToHour(sc.workEnd()), pss = tickToHour(sc.sleepStart());
+        sched.addProperty("preset", pws == 6 && pwe == 18 && pss == 22 ? "early"
+                : pws == 12 && pwe == 2 && pss == 4 ? "nightowl"
+                : pws == 18 && pwe == 6 && pss == 8 ? "guard" : "custom");
         sched.addProperty("workStart", tickToHour(sc.workStart()));
         sched.addProperty("workEnd", tickToHour(sc.workEnd()));
         sched.addProperty("sleepStart", tickToHour(sc.sleepStart()));
