@@ -50,6 +50,7 @@ public class PlaceScreen extends Screen {
     private String bindCustomRole = "";
     private EditBox customRoleBox;
     private int bindRoleIdx = 1; // 0-3 預設職位，4+ 自訂職位
+    private boolean bindPlaceLocked = false; // 從店面管理進派人頁：店家鎖定不重選
     private String newPosName = "";
     private PlaceModel.Duty newPosDuty = PlaceModel.Duty.WORK;
     private EditBox posNameBox;
@@ -285,8 +286,11 @@ public class PlaceScreen extends Screen {
                 send("rename_place", o); status = "改名中…";
             }).bounds(x + w - 104, y, 104, rowH()).build());
             y += rowH() + 6;
-            addRenderableWidget(Button.builder(Component.literal("派已有的人來上班（店主/店員/工匠/夜哨）"), b -> {
-                step = 6; status = "選一位已有的人、選分工，按派他來";
+            addRenderableWidget(Button.builder(Component.literal("派已有的人來上班"), b -> {
+                step = 6; bindPlaceLocked = true;
+                for (int i = 0; i < bindPlaces.size(); i++)
+                    if (bindPlaces.get(i).get("id").getAsString().equals(placeId)) bindPlaceIdx = i;
+                status = "店家已鎖定「" + placeName + "」，選人、選職位，按派他來";
                 send("list_bindable", new JsonObject()); init();
             }).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
@@ -419,8 +423,9 @@ public class PlaceScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal("先儲存店面就好，之後再派人（關閉）"),
                     b -> onClose()).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
-            addRenderableWidget(Button.builder(Component.literal("派已有的人來上班（店主/店員/工匠/夜哨）"), b -> {
-                step = 6; status = "選一位已有的人、選店、選分工，按派他來";
+            addRenderableWidget(Button.builder(Component.literal("派已有的人來上班"), b -> {
+                step = 6; bindPlaceLocked = false;
+                status = "選一位已有的人、選店、選職位，按派他來";
                 send("list_bindable", new JsonObject()); init();
             }).bounds(x, y, w, rowH()).build());
             y += rowH() + 6;
@@ -445,6 +450,14 @@ public class PlaceScreen extends Screen {
             if (bindPlaces.isEmpty()) {
                 addRenderableWidget(Button.builder(Component.literal("還沒有存好的店面"), b -> { })
                         .bounds(x, y, w, rowH()).build());
+            } else if (bindPlaceLocked) {
+                for (int i = 0; i < bindPlaces.size(); i++)
+                    if (bindPlaces.get(i).get("id").getAsString().equals(placeId)) bindPlaceIdx = i;
+                var lockedBtn = Button.builder(Component.literal(
+                        "店：" + placeName + "（已鎖定，就是你剛管理的這間，不用再選）"), b -> { })
+                        .bounds(x, y, w, rowH()).build();
+                lockedBtn.active = false;
+                addRenderableWidget(lockedBtn);
             } else {
                 bindPlaceIdx = Math.min(bindPlaceIdx, bindPlaces.size() - 1);
                 addDropdown("place", x, y, w,
