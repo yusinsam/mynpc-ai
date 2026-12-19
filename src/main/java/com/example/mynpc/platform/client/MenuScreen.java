@@ -106,7 +106,9 @@ public class MenuScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         MenuLayout.Layout l = layout();
-        if (l.scrollable() && scrollY != 0) {
+        boolean inPanel = mouseX >= panelX() && mouseX < panelX() + panelW()
+                && mouseY >= l.panelTop() && mouseY < l.panelTop() + l.panelH();
+        if (inPanel && l.scrollable() && scrollY != 0) {
             scrollBy((scrollY < 0 ? 1 : -1) * (l.rowH() + l.gap()));
             return true;
         }
@@ -115,6 +117,9 @@ public class MenuScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && advancedOpen) {
+            advancedOpen = false; scrollOffset = 0; init(); return true; // Esc 先收進階
+        }
         MenuLayout.Layout l = layout();
         if (l.scrollable()) {
             if (keyCode == GLFW.GLFW_KEY_DOWN) { scrollBy(l.rowH() + l.gap()); return true; }
@@ -239,10 +244,48 @@ public class MenuScreen extends Screen {
                 "AI 回話需要金鑰：config/mynpc.properties 填 Gemini 金鑰，",
                 "沒填也能玩，只是回話比較笨（簡易模式）。",
         };
+        private int scroll = 0;
         private int panelW() { return Math.min(400, this.width - 16); }
         private int lineH() { return this.height >= 340 ? 14 : this.height >= 240 ? 12 : 10; }
-        private int panelH() { return 12 + LINES.length * lineH() + 8 + 20 + 10; }
+        private int panelH() {
+            return Math.min(this.height - 8, 12 + LINES.length * lineH() + 8 + 20 + 10);
+        }
         private int panelTop() { return Math.max(4, (this.height - panelH()) / 2); }
+        private java.util.List<String> wrappedLines() {
+            java.util.List<String> out = new ArrayList<>();
+            for (String line : LINES) {
+                String rest = line;
+                while (!rest.isEmpty()) {
+                    String part = font.plainSubstrByWidth(rest, panelW() - 24);
+                    if (part.isEmpty()) part = rest.substring(0, 1);
+                    out.add(part);
+                    rest = rest.substring(part.length());
+                }
+            }
+            return out;
+        }
+        private int visibleLines() {
+            return Math.max(1, (panelH() - 10 - 34) / lineH());
+        }
+        @Override
+        public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+            int cx = this.width / 2;
+            if (mx >= cx - panelW() / 2 && mx < cx + panelW() / 2
+                    && my >= panelTop() && my < panelTop() + panelH()) {
+                int max = Math.max(0, wrappedLines().size() - visibleLines());
+                scroll = Math.max(0, Math.min(max, scroll + (sy < 0 ? 1 : -1)));
+                return true;
+            }
+            return super.mouseScrolled(mx, my, sx, sy);
+        }
+        @Override
+        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) { // Esc 退回選單，不整頁關掉
+                net.minecraft.client.Minecraft.getInstance().setScreen(parent);
+                return true;
+            }
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
 
         @Override
         protected void init() {
@@ -259,12 +302,27 @@ public class MenuScreen extends Screen {
             int pw = panelW();
             g.fill(cx - pw / 2, top, cx + pw / 2, top + panelH(), 0xC0000000);
             super.render(g, mouseX, mouseY, partialTick);
+            java.util.List<String> wrapped = wrappedLines();
+            int vis = visibleLines();
+            scroll = Math.max(0, Math.min(Math.max(0, wrapped.size() - vis), scroll));
             int y = top + 10;
-            for (String line : LINES) {
-                String shown = font.plainSubstrByWidth(line, pw - 24);
-                g.drawString(font, shown, cx - pw / 2 + 12, y,
-                        line.startsWith("MyNPC") ? 0xFFFFFF : 0xE0E0E0);
+            g.enableScissor(cx - pw / 2, top + 8, cx + pw / 2, top + panelH() - 34);
+            for (int i = scroll; i < Math.min(wrapped.size(), scroll + vis); i++) {
+                String line = wrapped.get(i);
+                g.drawString(font, line, cx - pw / 2 + 12, y,
+                        i == 0 ? 0xFFFFFF : 0xE0E0E0);
                 y += lineH();
+            }
+            g.disableScissor();
+            if (wrapped.size() > vis) {
+                int trackTop = top + 10, trackH = vis * lineH();
+                int thumbH = Math.max(14, trackH * vis / wrapped.size());
+                int max = Math.max(1, wrapped.size() - vis);
+                int thumbY = trackTop + (trackH - thumbH) * scroll / max;
+                g.fill(cx + pw / 2 - 7, trackTop, cx + pw / 2 - 3,
+                        trackTop + trackH, 0x50FFFFFF);
+                g.fill(cx + pw / 2 - 7, thumbY, cx + pw / 2 - 3,
+                        thumbY + thumbH, 0xFFFFD75E);
             }
         }
         @Override

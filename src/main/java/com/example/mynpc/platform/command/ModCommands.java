@@ -65,13 +65,17 @@ public final class ModCommands {
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("mynpc")
                 .then(Commands.literal("slice2test").requires(src -> src.hasPermission(2)).executes(ctx -> {
-                    ServerLevel level = ctx.getSource().getLevel();
+                    ServerLevel level = ctx.getSource().getLevel() != null
+                            ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
                     var player = ctx.getSource().getPlayer();
                     String msg;
-                    if (player == null) msg = "[MyNPC] slice2test needPlayer=true";
-                    else {
-                        String r = com.example.mynpc.platform.org.OrgService.handle(player,
-                          "{\"op\":\"batch\",\"org\":\"測試兵團\",\"squad\":\"測試隊\",\"count\":10}");
+                    {
+                        String r = player != null
+                          ? com.example.mynpc.platform.org.OrgService.handle(player,
+                            "{\"op\":\"batch\",\"org\":\"測試兵團\",\"squad\":\"測試隊\",\"count\":10}")
+                          : com.example.mynpc.platform.org.OrgService.handleAt(level,
+                            net.minecraft.world.phys.Vec3.atCenterOf(level.getSharedSpawnPos()), 0f, null,
+                            "{\"op\":\"batch\",\"org\":\"測試兵團\",\"squad\":\"測試隊\",\"count\":10}");
                         long members=0,units=0,mages=0,captains=0;
                         for (var e : level.getAllEntities()) if (e instanceof com.example.mynpc.platform.entity.CustomNpc n
                                 && !n.getSquadId().isBlank()) { members++; if(n.isUnit())units++;
@@ -557,7 +561,7 @@ public final class ModCommands {
                                     .place("slice1_stair_shop"),
                             com.example.mynpc.core.PlaceModel.Role.WORKER, chefCell, "廚師");
                     worker.setCustomRoleName("廚師");
-                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
+                    String chefBindMsg = com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
                             com.example.mynpc.platform.place.PlaceData.get(level)
                                     .place("slice1_stair_shop"),
                             com.example.mynpc.core.PlaceModel.Role.WORKER,

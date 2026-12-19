@@ -28,28 +28,77 @@ public final class PlaceService {
     private PlaceService() {}
 
     public record Bounds(BlockPos min, BlockPos max) {}
-    private static final Map<UUID, BlockPos> CORNER1 = new HashMap<>();
-    private static final Map<UUID, Bounds> PENDING = new HashMap<>();
-    /** 魔杖站位指定模式：player -> [placeId, role]，下一次點地面就設該分工站位。 */
-    private static final Map<UUID, String[]> STAND_MODE = new HashMap<>();
+    private record Corner(BlockPos pos, String dimension) {}
+    private record Pending(Bounds bounds, String dimension) {}
+    private record StandMode(String placeId, PlaceModel.Role role, String customName,
+                             String npcUuid, String dimension, long expiresAtMs) {}
+    private static final Map<UUID, Corner> CORNER1 = new HashMap<>();
+    private static final Map<UUID, Pending> PENDING = new HashMap<>();
+    /** 魔杖站位指定模式：下一次左鍵點地面就設該成員/分工站位。
+     * 綁維度＋90 秒逾時；切模式/右鍵/登出都取消，不殘留到下次亂點。 */
+    private static final Map<UUID, StandMode> STAND_MODE = new HashMap<>();
+    private static final long STAND_MODE_TTL_MS = 90_000L;
     public static void setStandMode(UUID player, String placeId, PlaceModel.Role role) {
         setStandMode(player, placeId, role, "");
     }
     public static void setStandMode(UUID player, String placeId, PlaceModel.Role role, String customName) {
         setStandMode(player, placeId, role, customName, "");
     }
-    /** alpha1.8 單次指派：記住場所＋成員，點完由 Server 快照自動回原場所頁。 */
     public static void setStandMode(UUID player, String placeId, PlaceModel.Role role,
                                     String customName, String npcUuid) {
-        STAND_MODE.put(player, new String[]{placeId, role.name(),
+        setStandMode(player, placeId, role, customName, npcUuid, "");
+    }
+    /** alpha1.8 單次指派：記住場所＋成員，點完由 Server 快照自動回原場所頁。 */
+    public static void setStandMode(UUID player, String placeId, PlaceModel.Role role,
+                                    String customName, String npcUuid, String dimension) {
+        STAND_MODE.put(player, new StandMode(placeId,
+                role == null ? PlaceModel.Role.CLERK : role,
                 customName == null ? "" : customName.strip(),
-                npcUuid == null ? "" : npcUuid.strip()});
+                npcUuid == null ? "" : npcUuid.strip(),
+                dimension == null ? "" : dimension,
+                System.currentTimeMillis() + STAND_MODE_TTL_MS));
+    }
+    private static StandMode liveStandMode(UUID player) {
+        StandMode v = STAND_MODE.get(player);
+        if (v != null && System.currentTimeMillis() > v.expiresAtMs()) {
+            STAND_MODE.remove(player);
+            return null;
+        }
+        return v;
     }
     public static String standModePlaceId(UUID player) {
-        String[] v = STAND_MODE.get(player);
-        return v == null ? "" : v[0];
+        StandMode v = liveStandMode(player);
+        return v == null ? "" : v.placeId();
     }
-    public static boolean inStandMode(UUID player) { return STAND_MODE.containsKey(player); }
+    public static boolean inStandMode(UUID player) { return liveStandMode(player) != null; }
+    /** 取消站位指定（切模式/右鍵/登出/刪店）；回 true=原本有在指定中。 */
+    public static boolean cancelStandMode(UUID player) {
+        return STAND_MODE.remove(player) != null;
+    }
+    static void cancelStandModesForPlace(String placeId) {
+        STAND_MODE.values().removeIf(v -> v.placeId().equals(placeId));
+    }
+    /** 登出清全部魔杖 session（角1/pending/站位指定），不留給下次登入。 */
+    public static void clearPlayerSession(UUID player) {
+        CORNER1.remove(player);
+        PENDING.remove(player);
+        STAND_MODE.remove(player);
+    }
+    /** 邊界驗證：尺寸上限＋座標合理範圍。回錯誤訊息，null=合法。 */
+    public static String boundsError(Bounds b) {
+        if (b == null || b.min() == null || b.max() == null) return "先用魔杖圈建築";
+        int dx = b.max().getX() - b.min().getX() + 1;
+        int dy = b.max().getY() - b.min().getY() + 1;
+        int dz = b.max().getZ() - b.min().getZ() + 1;
+        if (dx < 1 || dy < 1 || dz < 1) return "圈選範圍不合法（角順序錯了），重新圈一次";
+        if (dx > PlaceModel.MAX_X || dy > PlaceModel.MAX_Y || dz > PlaceModel.MAX_Z)
+            return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
+        if (Math.abs(b.min().getX()) > 30_000_000 || Math.abs(b.max().getX()) > 30_000_000
+                || Math.abs(b.min().getZ()) > 30_000_000 || Math.abs(b.max().getZ()) > 30_000_000
+                || b.min().getY() < -2048 || b.max().getY() > 2048)
+            return "圈選座標超出世界範圍";
+        return null;
+    }
 
     /** 座標落在已儲存店面內回傳該店（同維度），魔杖提示不用重圈。 */
     public static PlaceModel.Place placeAt(ServerLevel level, BlockPos pos) {
@@ -61,21 +110,36 @@ public final class PlaceService {
     }
     public static String wandClick(ServerPlayer player, BlockPos pos, boolean radiusMode) {
         if (!player.hasPermissions(2)) return "認領建築需要管理員權限（單人請先開作弊）";
-        String[] standMode = STAND_MODE.get(player.getUUID());
+        boolean hadStand = STAND_MODE.containsKey(player.getUUID());
+        StandMode standMode = liveStandMode(player.getUUID());
+        if (hadStand && standMode == null)
+            return "站位指定逾時取消了，回店面頁重新點一次站位";
         if (standMode != null) {
-            PlaceModel.Place pl = PlaceData.get(player.serverLevel()).place(standMode[0]);
+            String dim = player.serverLevel().dimension().location().toString();
+            if (!standMode.dimension().isBlank() && !standMode.dimension().equals(dim)) {
+                STAND_MODE.remove(player.getUUID());
+                return "你換了維度，站位指定取消（回原維度重新點站位）";
+            }
+            PlaceModel.Place pl = PlaceData.get(player.serverLevel()).place(standMode.placeId());
             if (pl == null) { STAND_MODE.remove(player.getUUID()); return "店面不見了，站位指定取消"; }
             // 點地面方塊=站它上面那格；點到半磚/家具頂不合格就講明不設
             BlockPos feet = pos.above();
             if (!isFlatStand(player.serverLevel(), feet) && isFlatStand(player.serverLevel(), pos))
                 feet = pos;
-            String custom = standMode.length > 2 ? standMode[2] : "";
-            String err = setManualStand(player.serverLevel(), pl,
-                    PlaceModel.Role.valueOf(standMode[1]), feet, custom);
-            if (err != null) return err + "（還在站位模式，換一格平坦地板點）";
+            String custom = standMode.customName();
+            String err = setManualStand(player.serverLevel(), pl, standMode.role(), feet,
+                    custom, standMode.npcUuid());
+            if (err != null) return err + "（還在站位模式，換一格平坦地板點；右鍵可取消）";
             STAND_MODE.remove(player.getUUID());
-            return "站位設好了：" + (custom.isBlank()
-                    ? PlaceModel.roleLabel(PlaceModel.Role.valueOf(standMode[1])) : custom)
+            String who = custom.isBlank()
+                    ? PlaceModel.roleLabel(standMode.role()) : custom;
+            if (!standMode.npcUuid().isBlank()) {
+                try {
+                    var e = player.serverLevel().getEntity(UUID.fromString(standMode.npcUuid()));
+                    if (e instanceof CustomNpc tn) who = tn.getNpcName() + "（" + who + "）";
+                } catch (Exception ignored) { }
+            }
+            return "站位設好了：" + who
                     + " 之後就站在 " + feet.toShortString() + "（粉紅標記）";
         }
         PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
@@ -83,14 +147,18 @@ public final class PlaceService {
                 : "（這裡已存店面「" + saved.name() + "」，按 N 選「我的店面」直接管理，不用重圈）";
         if (radiusMode) {
             Bounds b = new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8));
-            PENDING.put(player.getUUID(), b);
+            CORNER1.remove(player.getUUID()); // 半徑圈選清掉舊角1，不殘留金色標記誤導
+            PENDING.put(player.getUUID(), new Pending(b,
+                    player.serverLevel().dimension().location().toString()));
             return "已用中心半徑 8 格圈好（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
         }
-        BlockPos first = CORNER1.remove(player.getUUID());
-        if (first == null) {
-            CORNER1.put(player.getUUID(), pos.immutable());
+        Corner corner = CORNER1.remove(player.getUUID());
+        String dim = player.serverLevel().dimension().location().toString();
+        if (corner == null || !corner.dimension().equals(dim)) {
+            CORNER1.put(player.getUUID(), new Corner(pos.immutable(), dim));
             return "第一個角記好了（金色標記），移動準星會預覽範圍，再點建築對角完成" + hint;
         }
+        BlockPos first = corner.pos();
         Bounds b = new Bounds(
                 new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
                         Math.min(first.getZ(), pos.getZ())),
@@ -100,21 +168,38 @@ public final class PlaceService {
                 || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
                 || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
             return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
-        PENDING.put(player.getUUID(), b);
+        PENDING.put(player.getUUID(), new Pending(b, dim));
         return "圈好了（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
     }
-    public static Bounds pending(UUID player) { return PENDING.get(player); }
+    public static Bounds pending(UUID player) {
+        Pending p = PENDING.get(player);
+        return p == null ? null : p.bounds();
+    }
+    /** pending 綁維度：換維度後舊圈選不算數（回 null 並清掉）。 */
+    public static Bounds pendingIn(UUID player, String dimension) {
+        Pending p = PENDING.get(player);
+        if (p == null) return null;
+        if (dimension != null && !p.dimension().isBlank() && !p.dimension().equals(dimension)) {
+            PENDING.remove(player);
+            return null;
+        }
+        return p.bounds();
+    }
     /** alpha1.5 建築模式左鍵=角1（統一極性，左設定右完成）。 */
     public static String wandCorner1(ServerPlayer player, BlockPos pos) {
-        CORNER1.put(player.getUUID(), pos.immutable());
+        CORNER1.put(player.getUUID(), new Corner(pos.immutable(),
+                player.serverLevel().dimension().location().toString()));
         PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
         return "角1記好了（金色標記），右鍵點建築對角完成圈選"
                 + (saved == null ? "" : "（這裡已存店面「" + saved.name() + "」，不用重圈）");
     }
     /** alpha1.5 建築模式右鍵=角2完成圈選。 */
     public static String wandCorner2(ServerPlayer player, BlockPos pos) {
-        BlockPos first = CORNER1.remove(player.getUUID());
-        if (first == null) return "還沒記角1：先左鍵點建築第一個角，再右鍵點對角";
+        Corner corner = CORNER1.remove(player.getUUID());
+        String dim = player.serverLevel().dimension().location().toString();
+        if (corner == null || !corner.dimension().equals(dim))
+            return "還沒記角1：先左鍵點建築第一個角，再右鍵點對角";
+        BlockPos first = corner.pos();
         Bounds b = new Bounds(
                 new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
                         Math.min(first.getZ(), pos.getZ())),
@@ -124,16 +209,21 @@ public final class PlaceService {
                 || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
                 || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
             return "圈太大了（最多寬32、高16、深32格），左鍵重新記角1";
-        PENDING.put(player.getUUID(), b);
+        PENDING.put(player.getUUID(), new Pending(b, dim));
         return "圈好了（藍色框就是範圍），按 N「繼續認領剛圈的建築」掃描存店";
     }
     /** alpha1.5 建築模式 Shift+左鍵=中心半徑 8。 */
     public static String wandRadius(ServerPlayer player, BlockPos pos) {
-        PENDING.put(player.getUUID(),
-                new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8)));
+        CORNER1.remove(player.getUUID()); // 半徑圈選清舊角1
+        PENDING.put(player.getUUID(), new Pending(
+                new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8)),
+                player.serverLevel().dimension().location().toString()));
         return "已用中心半徑 8 格圈好（藍色框），按 N「繼續認領剛圈的建築」掃描存店";
     }
-    public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
+    public static void setPending(UUID player, Bounds b) { setPending(player, b, ""); }
+    public static void setPending(UUID player, Bounds b, String dimension) {
+        PENDING.put(player, new Pending(b, dimension == null ? "" : dimension));
+    }
 
     /** 掃描結果：候選＋因區塊未載入略過的格數（不強載，略過要明講不假裝掃完）。 */
     public record ScanResult(List<PlaceScanPolicy.Candidate> candidates, int skipped) {}
@@ -142,6 +232,7 @@ public final class PlaceService {
      * 體積有界 32x16x32，逐格掃完；每型別各自上限，裝飾柵欄再多也擠不掉床/工位
      * （舊版 raw>200 break 會讓先掃到的柵欄把後面的床截掉，已移除）。 */
     public static ScanResult scan(ServerLevel level, Bounds b) {
+        if (boundsError(b) != null) return new ScanResult(List.of(), 0);
         List<PlaceScanPolicy.Candidate> raw = new ArrayList<>();
         int skipped = 0;
         Map<PlaceModel.SlotType, Integer> perType = new EnumMap<>(PlaceModel.SlotType.class);
@@ -206,17 +297,25 @@ public final class PlaceService {
             } else {
                 BlockState st = level.getBlockState(pos);
                 // 手動槽位記的是玩家站位（腳下空氣格），不靠方塊存在判健康
-                boolean manual = s.label() != null && s.label().contains("手動");
+                boolean manual = s.label() != null && s.label().startsWith("手動站位:");
                 boolean present = manual || switch (s.type()) {
                     case BED -> st.is(BlockTags.BEDS) && st.getValue(BedBlock.PART) == BedPart.HEAD;
                     case WORK_SPOT -> isWorkBlock(st);
-                    case COUNTER -> isCounterBlock(st) || !st.isAir();
+                    case COUNTER -> isCounterBlock(st);
                     case POST -> true;
                 };
                 if (!present) status = PlaceModel.SlotStatus.MISSING;
-                else if (s.type() != PlaceModel.SlotType.BED
+                else if (manual) {
+                    // 手動站位 pos=腳格：地板不平/腳或頭被堵任一成立就是站不了
+                    status = isFlatStand(level, pos)
+                            ? PlaceModel.SlotStatus.OK : PlaceModel.SlotStatus.BLOCKED;
+                } else if (s.type() == PlaceModel.SlotType.POST) {
+                    status = isFlatStand(level, pos)
+                            ? PlaceModel.SlotStatus.OK : PlaceModel.SlotStatus.BLOCKED;
+                } else if (s.type() != PlaceModel.SlotType.BED
                         && !level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()
                         && !level.getBlockState(pos.above(2)).getCollisionShape(level, pos.above(2)).isEmpty())
+                    // 家具槽位：上方兩格全堵=家具被埋住用不了（只堵一格還能站旁邊用）
                     status = PlaceModel.SlotStatus.BLOCKED;
                 else status = PlaceModel.SlotStatus.OK;
             }
@@ -262,9 +361,22 @@ public final class PlaceService {
     public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
                                           RoleArchetype.Archetype arch, boolean liveAtWork) {
         PlaceModel.Place fresh = refreshStatus(level, place);
+        // 依積木推導分工（不再一律店主）：櫃台=店主（已有店主改店員）、
+        // 工位=工匠、守崗=夜哨、都沒勾=店員
+        boolean hasOwner = allNpcs(level).stream().anyMatch(n ->
+                fresh.id().equals(n.getPlaceId()) && "OWNER".equals(n.getPlaceRole()));
+        PlaceModel.Role derivedRole =
+                arch.cards().contains(RoleArchetype.Card.COUNTER)
+                        ? (hasOwner ? PlaceModel.Role.CLERK : PlaceModel.Role.OWNER)
+                : arch.cards().contains(RoleArchetype.Card.WORK_SPOT) ? PlaceModel.Role.WORKER
+                : arch.cards().contains(RoleArchetype.Card.DANGER)
+                        && arch.dangerMode() == RoleArchetype.DangerMode.HOLD
+                        ? PlaceModel.Role.NIGHT_WATCH
+                : PlaceModel.Role.CLERK;
         Set<BlockPos> occupied = new HashSet<>(occupiedStands(level, fresh.id(), null));
-        BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
+        BlockPos spawn = preferredSlot(fresh, derivedRole)
                 .map(slot -> standPos(level, fresh, slot, occupied))
+                .filter(java.util.Objects::nonNull)
                 .orElseGet(() -> new BlockPos((fresh.min().x() + fresh.max().x()) / 2,
                         fresh.min().y() + 1, (fresh.min().z() + fresh.max().z()) / 2));
         String persona = arch.persona().isBlank()
@@ -272,38 +384,45 @@ public final class PlaceService {
         CustomNpc npc = NpcSpawner.spawn(level, Vec3.atBottomCenterOf(spawn),
                 yaw, arch.name(), persona, arch.skinId());
         npc.setPlaceAssignment(fresh.id(), arch.id(), arch.dangerMode().name(), arch.freeAiChat());
-        npc.setPlaceRole(PlaceModel.Role.OWNER.name());
+        npc.setPlaceRole(derivedRole.name());
         // 積木落地：站家具旁邊地板格（不站櫃台上），多人同店站位不重疊
         String boundSlot = "";
-        var counter = preferredSlot(fresh, PlaceModel.Role.OWNER)
-                .filter(sl -> sl.type() == PlaceModel.SlotType.COUNTER);
-        if (counter.isPresent()) {
-            BlockPos stallStand = standPos(level, fresh, counter.get(), occupied);
-            occupied.add(stallStand);
-            npc.setStall(stallStand, fresh.name(), standYaw(fresh, counter.get(), stallStand));
-            boundSlot = counter.get().id();
+        var roleSlot = preferredSlot(fresh, derivedRole);
+        if (roleSlot.isPresent()) {
+            BlockPos stand = standPos(level, fresh, roleSlot.get(), occupied);
+            if (stand != null) {
+                occupied.add(stand);
+                applyStand(fresh, npc, stand);
+                boundSlot = roleSlot.get().id();
+            } else {
+                LOGGER.warn("[MyNPC] resident no flat stand place={} npc={} role={}",
+                        fresh.id(), arch.name(), derivedRole);
+            }
         } else if (arch.cards().contains(RoleArchetype.Card.COUNTER))
             LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name());
         // alpha1.7：一人只佔自己分工那一格，不再同時佔工位+崗位擠掉同店其他人
         // 睡覺解耦：預設不睡商店；明確住店裡才綁商店床
-        if (liveAtWork) {
-            var bed = fresh.firstSlot(PlaceModel.SlotType.BED);
-            npc.setSleepAssignment("WORK", "",
-                    bed.map(sl -> new BlockPos(sl.pos().x(), sl.pos().y(), sl.pos().z())).orElse(null));
-            if (bed.isEmpty())
-                LOGGER.warn("[MyNPC] resident liveAtWork but no bed place={} npc={}", fresh.id(), arch.name());
+        if (liveAtWork && derivedRole != PlaceModel.Role.NIGHT_WATCH) {
+            // pickBed 避重：一人一張，床被占滿就沒床（不跟別人擠同一張）
+            BlockPos bed = pickBed(level, fresh, npc);
+            npc.setSleepAssignment("WORK", "", bed);
+            if (bed == null)
+                LOGGER.warn("[MyNPC] resident liveAtWork but no free bed place={} npc={}", fresh.id(), arch.name());
         } else {
             npc.setSleepAssignment("NONE", "", null);
         }
         if (arch.cards().contains(RoleArchetype.Card.COUNTER)) {
             List<EconomyPreset.TradeDef> defs = new ArrayList<>();
+            Set<String> seenSell = new HashSet<>();
             for (RoleArchetype.Trade t : arch.trades()) {
-                ResourceLocation rl = ResourceLocation.tryParse(t.itemId());
-                if (rl == null || !BuiltInRegistries.ITEM.containsKey(rl)) {
-                    LOGGER.warn("[MyNPC] archetype trade item missing item={} npc={} skipped",
+                if (defs.size() >= TradeCsvPolicy.MAX_TRADES) break; // 交易上限統一 24
+                // 黑名單（含認領魔杖）＋註冊表存在性，跟手持上架同一套 isSellable
+                if (!com.example.mynpc.platform.spawn.AdvancedOptions.isSellableItem(t.itemId())) {
+                    LOGGER.warn("[MyNPC] archetype trade item not sellable item={} npc={} skipped",
                             t.itemId(), arch.name());
                     continue;
                 }
+                if (!seenSell.add(TradeItemPolicy.normalize(t.itemId()))) continue;
                 String currency = RoleArchetype.sanitizeCurrency(t.currency());
                 ResourceLocation crl = currency == null ? null : ResourceLocation.tryParse(currency);
                 if (crl == null || !BuiltInRegistries.ITEM.containsKey(crl)) {
@@ -315,11 +434,12 @@ public final class PlaceService {
                         new EconomyPreset.ItemDef(currency, t.price()), null,
                         new EconomyPreset.ItemDef(t.itemId(), t.count()), 12, "daily"));
             }
-            if (defs.isEmpty()) defs.add(new EconomyPreset.TradeDef(
+            // 沒填交易才補麵包預設；填了但全被黑名單擋下就不硬塞（不賣就是不賣）
+            if (defs.isEmpty() && arch.trades().isEmpty()) defs.add(new EconomyPreset.TradeDef(
                     new EconomyPreset.ItemDef("minecraft:emerald", 1), null,
                     new EconomyPreset.ItemDef("minecraft:bread", 1), 12, "daily"));
             npc.setCustomTrades(defs);
-            npc.applyInteractions(true, false, false, false);
+            npc.applyInteractions(!defs.isEmpty(), false, false, false);
         }
         java.util.Set<String> modules = new java.util.HashSet<>();
         if (arch.cards().contains(RoleArchetype.Card.DANGER)) {
@@ -332,8 +452,9 @@ public final class PlaceService {
         npc.setBehaviorModules(modules);
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
-                new PlaceModel.Binding(fresh.id(), arch.id(), PlaceModel.Role.OWNER, boundSlot,
-                        "", liveAtWork ? PlaceModel.SleepMode.WORK : PlaceModel.SleepMode.NONE));
+                new PlaceModel.Binding(fresh.id(), arch.id(), derivedRole, boundSlot,
+                        "", liveAtWork && derivedRole != PlaceModel.Role.NIGHT_WATCH
+                                ? PlaceModel.SleepMode.WORK : PlaceModel.SleepMode.NONE));
         rebalanceStands(level, fresh);
         LOGGER.info("[MyNPC] resident spawned npc={} place={} archetype={} cards={}",
                 arch.name(), fresh.id(), arch.id(), arch.cards());
@@ -355,12 +476,36 @@ public final class PlaceService {
     /** 自訂職位站位：槽位依職位名區分（廚師/保全各站各的，不互相覆蓋）。 */
     public static String setManualStand(ServerLevel level, PlaceModel.Place place,
                                         PlaceModel.Role role, BlockPos feet, String customName) {
+        return setManualStand(level, place, role, feet, customName, "");
+    }
+    /** 點站位給目標成員：帶 npcUuid 時手動格優先給該人（專屬槽位＋綁定 slotId），
+     * 同分工其他人不會在 rebalance 時把這格搶走；沒帶人才是分工共用格。 */
+    public static String setManualStand(ServerLevel level, PlaceModel.Place place,
+                                        PlaceModel.Role role, BlockPos feet, String customName,
+                                        String npcUuid) {
         if (!place.contains(new PlaceModel.Pos(feet.getX(), feet.getY(), feet.getZ())))
             return "這格不在「" + place.name() + "」範圍內";
         if (!isFlatStand(level, feet))
             return "這格不是平坦地板（半磚/樓梯/家具上不能站）";
         String custom = PlaceModel.sanitizePositionName(customName);
-        String slotId = custom.isBlank()
+        CustomNpc target = null;
+        if (npcUuid != null && !npcUuid.isBlank()) {
+            try {
+                var e = level.getEntity(UUID.fromString(npcUuid.strip()));
+                if (e instanceof CustomNpc cn) target = cn;
+            } catch (Exception ignored) { }
+            if (target == null) return "找不到這位成員（可能不在附近），站位沒設";
+            if (!place.id().equals(target.getPlaceId()))
+                return target.getNpcName() + " 不在「" + place.name() + "」上班，先派他入店再點站位";
+            if (target.getRoutePoints().size() >= 2)
+                return target.getNpcName() + " 有巡邏路線，路線優先於站位，先清路線再點站位";
+            // 以成員實際分工/自訂職位為準，不信 client 帶的 role/custom
+            role = roleOf(target);
+            custom = PlaceModel.sanitizePositionName(target.getCustomRoleName());
+        }
+        String slotId = target != null
+                ? "manual_stand_npc_" + Integer.toHexString(target.getUUID().hashCode())
+                : custom.isBlank()
                 ? "manual_stand_" + role.name().toLowerCase(Locale.ROOT)
                 : "manual_stand_custom_" + Integer.toHexString(custom.hashCode());
         List<PlaceModel.Slot> slots = new ArrayList<>(place.slots());
@@ -372,10 +517,65 @@ public final class PlaceService {
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(),
                 place.dimension(), place.min(), place.max(), slots, place.noRandomEvents());
         PlaceData.get(level).put(updated);
-        // 手動格給該分工第一位（UUID序穩定），同分工其他人依序分配旁邊格不重疊
+        if (target != null) {
+            // 綁定記住專屬槽位，之後 rebalance 認 slotId 把這格留給他
+            PlaceModel.Binding b = PlaceData.get(level).binding(target.getUUID());
+            PlaceData.get(level).assign(target.getUUID(), new PlaceModel.Binding(
+                    place.id(), target.getArchetypeId(), role, slotId,
+                    b == null ? target.getHomePlaceId() : b.homePlaceId(),
+                    b == null ? PlaceModel.SleepMode.NONE : b.sleepMode(),
+                    custom, PlaceModel.priority(role), PlaceModel.dutyModeFor(role)));
+        }
         rebalanceStands(level, updated, true);
-        LOGGER.info("[MyNPC] manual stand place={} role={} feet={}", place.id(), role, feet);
+        LOGGER.info("[MyNPC] manual stand place={} role={} feet={} npc={}",
+                place.id(), role, feet, target == null ? "-" : target.getNpcName());
         return null;
+    }
+    /** 該 NPC 專屬/綁定的手動槽位優先，其次自訂職位格、分工格、自動槽位。 */
+    static java.util.Optional<PlaceModel.Slot> slotForNpc(ServerLevel level,
+            PlaceModel.Place place, CustomNpc npc) {
+        // 自訂職位手動格優先於舊綁定槽位（改派廚師要站廚師格，不是舊店員格）
+        if (npc.getCustomRoleName() != null && !npc.getCustomRoleName().isBlank()) {
+            var cm = preferredSlot(place, roleOf(npc), npc.getCustomRoleName());
+            if (cm.isPresent() && cm.get().label() != null
+                    && cm.get().label().startsWith("手動站位:CUSTOM:")) return cm;
+        }
+        PlaceModel.Binding b = PlaceData.get(level).binding(npc.getUUID());
+        if (b != null && place.id().equals(b.placeId())
+                && b.slotId() != null && !b.slotId().isBlank()) {
+            var bound = place.slots().stream().filter(sl -> sl.id().equals(b.slotId())
+                    && sl.label() != null && sl.label().startsWith("手動站位:")
+                    && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
+            if (bound.isPresent()) return bound;
+        }
+        return preferredSlot(place, roleOf(npc), npc.getCustomRoleName());
+    }
+    /** SPOT 模式設站位同步手動槽位：綁店成員的手動格存進場所，
+     * 之後 rebalance 不會把他洗回自動格。回 false=沒綁店（只設個人站位）。 */
+    public static boolean syncManualStandForNpc(ServerLevel level, CustomNpc npc, BlockPos feet) {
+        if (npc.getPlaceId() == null || npc.getPlaceId().isBlank()) return false;
+        PlaceModel.Place pl = PlaceData.get(level).place(npc.getPlaceId());
+        if (pl == null) return false;
+        return setManualStand(level, pl, roleOf(npc), feet,
+                npc.getCustomRoleName(), npc.getUUID().toString()) == null;
+    }
+    /** SPOT 移除站位同步清手動槽位＋綁定 slotId，rebalance 不會把站位復活。 */
+    public static void clearManualStandForNpc(ServerLevel level, CustomNpc npc) {
+        if (npc.getPlaceId() == null || npc.getPlaceId().isBlank()) return;
+        PlaceModel.Place pl = PlaceData.get(level).place(npc.getPlaceId());
+        if (pl == null) return;
+        String slotId = "manual_stand_npc_" + Integer.toHexString(npc.getUUID().hashCode());
+        List<PlaceModel.Slot> slots = new ArrayList<>(pl.slots());
+        if (slots.removeIf(sl -> sl.id().equals(slotId))) {
+            PlaceData.get(level).put(new PlaceModel.Place(pl.id(), pl.name(), pl.dimension(),
+                    pl.min(), pl.max(), slots, pl.noRandomEvents()));
+        }
+        PlaceModel.Binding b = PlaceData.get(level).binding(npc.getUUID());
+        if (b != null && slotId.equals(b.slotId())) {
+            PlaceData.get(level).assign(npc.getUUID(), new PlaceModel.Binding(
+                    b.placeId(), b.archetypeId(), b.role(), "", b.homePlaceId(),
+                    b.sleepMode(), b.jobTitle(), b.priority(), b.dutyMode()));
+        }
     }
     /** 分工槽位：手動站位優先於自動掃描槽位。 */
     public static java.util.Optional<PlaceModel.Slot> preferredSlot(
@@ -388,11 +588,13 @@ public final class PlaceService {
         if (!custom.isBlank()) {
             var cm = place.slots().stream().filter(sl ->
                     ("手動站位:CUSTOM:" + custom).equals(sl.label())
+                    && !sl.id().startsWith("manual_stand_npc_")
                     && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
             if (cm.isPresent()) return cm;
         }
         var manual = place.slots().stream().filter(sl ->
                 ("手動站位:" + role.name()).equals(sl.label())
+                && !sl.id().startsWith("manual_stand_npc_")
                 && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
         if (manual.isPresent()) return manual;
         return place.firstSlot(PlaceModel.roleSlot(role))
@@ -467,7 +669,7 @@ public final class PlaceService {
                 }
             }
         }
-        // 退路：場所中心附近找平坦地板
+        // 退路：場所中心附近找平坦地板（只找場所範圍內，不站到店外）
         if (place != null) {
             int cx = (place.min().x() + place.max().x()) / 2;
             int cz = (place.min().z() + place.max().z()) / 2;
@@ -475,6 +677,8 @@ public final class PlaceService {
                 for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++)
                     for (int y = place.min().y(); y <= place.max().y(); y++) {
                         BlockPos feet = new BlockPos(cx + dx, y, cz + dz);
+                        if (!place.contains(new PlaceModel.Pos(
+                                feet.getX(), feet.getY(), feet.getZ()))) continue;
                         if (!occ.contains(feet) && isFlatStand(level, feet)) {
                             LOGGER.warn("[MyNPC] stand fallback to place center place={} slot={} feet={}",
                                     place.id(), s.id(), feet);
@@ -482,9 +686,9 @@ public final class PlaceService {
                         }
                     }
             LOGGER.warn("[MyNPC] no flat stand in place={} slot={}", place.id(), s.id());
-            return new BlockPos(cx, place.min().y() + 1, cz);
+            return null; // 沒合格格就沒站位，不硬塞中心/家具格
         }
-        return new BlockPos(s.pos().x() + 1, s.pos().y(), s.pos().z());
+        return null;
     }
     /** 平坦地板站位：腳下完整方塊（頂面齊平）、腳與頭兩格全空、無液體，
      * 半磚/樓梯/柵欄/牆/床/門等家具頂一律不合格。 */
@@ -528,28 +732,73 @@ public final class PlaceService {
                                       PlaceModel.Place place, PlaceModel.Role role) {
         PlaceModel.SleepMode def = "HOME".equals(npc.getSleepMode())
                 ? PlaceModel.SleepMode.HOME : PlaceModel.SleepMode.NONE;
-        return bindExisting(level, npc, place, role, def, "");
+        return bindExisting(level, npc, place, role, def, "", null);
     }
     public static String bindExisting(ServerLevel level, CustomNpc npc,
                                       PlaceModel.Place place, PlaceModel.Role role,
                                       PlaceModel.SleepMode sleepMode, String homePlaceId) {
+        return bindExisting(level, npc, place, role, sleepMode, homePlaceId, null);
+    }
+    /** customRole=null 沿用既有自訂職位名；非 null 先驗證（必須是這間店的職位）
+     * 才寫入，驗證失敗不改任何狀態（先驗後寫）。 */
+    public static String bindExisting(ServerLevel level, CustomNpc npc,
+                                      PlaceModel.Place place, PlaceModel.Role role,
+                                      PlaceModel.SleepMode sleepMode, String homePlaceId,
+                                      String customRole) {
         PlaceModel.Role r = role == null ? PlaceModel.Role.CLERK : role;
-        // alpha1.10 夜哨只派具攻擊能力 NPC（戰鬥標籤），server 攔截不改任何狀態
+        // ---- 先驗後寫：以下全部通過才動 NPC 狀態 ----
+        if (place == null) return "找不到這個店面，先認領儲存";
+        if (!level.dimension().location().toString().equals(place.dimension()))
+            return "「" + place.name() + "」不在這個維度，不能在這裡派人";
+        if (npc.isHired())
+            return npc.getNpcName() + " 正在僱傭合約中，不能綁店上班；先解僱/等合約結束再派";
         if (!PlaceModel.nightWatchAllowed(r, npc.canFight()))
             return npc.getNpcName() + "（" + npc.getProfessionName() + "）" + PlaceModel.NIGHT_WATCH_REJECT;
+        String custom = customRole == null
+                ? PlaceModel.sanitizePositionName(npc.getCustomRoleName())
+                : PlaceModel.sanitizePositionName(customRole);
+        if (customRole != null && !customRole.isBlank() && custom.isEmpty())
+            return "自訂職位名稱不合法，派人取消（沒改任何設定）";
+        String customCheck = custom;
+        if (!custom.isBlank() && PlaceData.get(level).positionsOf(place.id()).stream()
+                .noneMatch(pp -> pp.name().equals(customCheck))) {
+            if (customRole != null)
+                return "「" + place.name() + "」沒有自訂職位「" + custom
+                        + "」，先在自訂職位頁新增再派（沒改任何設定）";
+            custom = ""; // 沿用的舊職位名在新店不存在：清掉不硬套
+        }
+        if (homePlaceId != null && !homePlaceId.isBlank()
+                && !PlaceModel.NO_HOME.equals(homePlaceId)
+                && PlaceData.get(level).place(homePlaceId) == null)
+            return "選的住家店面不存在，派人取消（沒改任何設定）";
+        // ---- 驗證通過，開始寫入 ----
+        String prevPlaceId = npc.getPlaceId() == null ? "" : npc.getPlaceId();
         PlaceModel.Place fresh = refreshStatus(level, place);
+        boolean hasRoute = npc.getRoutePoints().size() >= 2;
         Set<BlockPos> occupied = occupiedStands(level, fresh.id(), npc.getUUID());
-        var slot = preferredSlot(fresh, r, npc.getCustomRoleName());
+        npc.setCustomRoleName(custom);
         npc.setPlaceAssignment(fresh.id(), npc.getArchetypeId(), "FLEE", npc.isFreeAiChat());
         npc.setPlaceRole(r.name());
         String slotId = "";
-        if (slot.isPresent()) {
-            BlockPos stand = standPos(level, fresh, slot.get(), occupied);
-            slotId = slot.get().id();
-            switch (r) {
-                case OWNER, CLERK -> npc.setStall(stand, fresh.name(), standYaw(fresh, slot.get(), stand));
-                case WORKER -> npc.setWorkSpot(stand);
-                case NIGHT_WATCH -> npc.setPost(stand);
+        String standNote = "";
+        if (hasRoute) {
+            // 綁店路線優先於站位：有巡邏路線就不釘站位（站位會擋路線行為）
+            npc.setWorkSpot(null); npc.setPost(null); npc.clearStall();
+            standNote = "（有巡邏路線，照路線走不釘站位）";
+        } else {
+            var slot = slotForNpc(level, fresh, npc);
+            if (slot.isPresent()) {
+                BlockPos stand = standPos(level, fresh, slot.get(), occupied);
+                if (stand != null) {
+                    slotId = slot.get().id();
+                    applyStand(fresh, npc, stand);
+                } else {
+                    npc.setWorkSpot(null); npc.setPost(null); npc.clearStall();
+                    standNote = "（這裡沒有平坦站位格，先在店裡待著）";
+                }
+            } else {
+                npc.setWorkSpot(null); npc.setPost(null); npc.clearStall();
+                standNote = "（這裡還沒有對應位置，先在店裡待著）";
             }
         }
         // 睡覺地點（與上班解耦，綁商店不覆蓋既有住家）
@@ -557,12 +806,10 @@ public final class PlaceService {
         String homeId = npc.getHomePlaceId();
         String sleepNote;
         if (r == PlaceModel.Role.NIGHT_WATCH) {
-            // 夜哨晚上站崗不睡、白天休息：不動既有睡覺/住家設定（白天休息錨點沿用）
             try { sm = PlaceModel.SleepMode.valueOf(npc.getSleepMode()); }
             catch (Exception e) { sm = PlaceModel.SleepMode.NONE; }
             sleepNote = "，夜哨晚上站崗不睡、白天休息";
         } else if (PlaceModel.NO_HOME.equals(homePlaceId)) {
-            // 住家明確選「無」：清住家，晚上就近休息，不要求建築
             sm = PlaceModel.SleepMode.NONE;
             homeId = "";
             npc.setSleepAssignment("NONE", "", null);
@@ -571,7 +818,7 @@ public final class PlaceService {
             case WORK -> {
                 var bed = pickBed(level, fresh, npc);
                 npc.setSleepAssignment("WORK", homeId, bed);
-                sleepNote = bed != null ? "，住店裡睡商店的床" : "，想住店裡但這裡沒床";
+                sleepNote = bed != null ? "，住店裡睡商店的床" : "，想住店裡但這裡沒空床";
             }
             case HOME -> {
                 PlaceModel.Place home = homePlaceId != null && !homePlaceId.isBlank()
@@ -600,12 +847,17 @@ public final class PlaceService {
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
                 new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId, homeId, sm,
-                        npc.getCustomRoleName(), PlaceModel.priority(r), PlaceModel.dutyModeFor(r)));
+                        custom, PlaceModel.priority(r), PlaceModel.dutyModeFor(r)));
         rebalanceStands(level, fresh);
+        // 轉店：舊店釋放站格後重排，舊店其他人遞補
+        if (!prevPlaceId.isBlank() && !prevPlaceId.equals(fresh.id())) {
+            PlaceModel.Place prev = PlaceData.get(level).place(prevPlaceId);
+            if (prev != null) rebalanceStands(level, prev);
+        }
         LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={} sleep={} home={}",
                 npc.getNpcName(), fresh.id(), r, slotId, sm, homeId);
         return npc.getNpcName() + " 已加入「" + fresh.name() + "」當"
-                + PlaceModel.roleLabel(r) + (slot.isEmpty() ? "（這裡還沒有對應位置，先在店裡待著）" : "")
+                + (custom.isBlank() ? PlaceModel.roleLabel(r) : custom) + standNote
                 + sleepNote;
     }
     /** 主站位（依分工）：店主/店員=櫃台攤位、工匠=工位、夜哨=崗位。 */
@@ -621,10 +873,14 @@ public final class PlaceService {
         catch (Exception e) { return PlaceModel.Role.CLERK; }
     }
     private static void applyStand(PlaceModel.Place place, CustomNpc n, BlockPos stand) {
+        if (stand == null) { // 沒合格格/slot 空：清舊站位，不留幽靈站點
+            n.setWorkSpot(null); n.setPost(null); n.clearStall();
+            return;
+        }
         // 一人一格：清掉非分工的舊站位，避免一人佔多格擠掉別人
         switch (roleOf(n)) {
             case OWNER, CLERK -> {
-                var slot = preferredSlot(place, roleOf(n));
+                var slot = preferredSlot(place, roleOf(n), n.getCustomRoleName());
                 n.setStall(stand, place.name(),
                         slot.map(sl -> standYaw(place, sl, stand)).orElse(Float.NaN));
                 n.setWorkSpot(null); n.setPost(null);
@@ -660,12 +916,16 @@ public final class PlaceService {
         if (residents.isEmpty()) return;
         Set<BlockPos> taken = new HashSet<>();
         Set<CustomNpc> done = new HashSet<>();
-        // 手動站位格先保留給該分工第一位（玩家明確指定，不被優先權搶走）
+        // 手動站位格先保留：專屬格（綁定 slotId）給目標成員本人，
+        // 共用分工/職位格給該組第一位（玩家明確指定，不被優先權搶走）
         for (CustomNpc n : residents) {
-            var slot = preferredSlot(fresh, roleOf(n), n.getCustomRoleName());
+            if (n.getRoutePoints().size() >= 2) continue; // 路線優先於站位
+            var slot = slotForNpc(level, fresh, n);
             if (slot.isEmpty() || slot.get().label() == null
                     || !slot.get().label().startsWith("手動站位:")) continue;
-            if (residents.stream().filter(m -> roleOf(m) == roleOf(n)
+            PlaceModel.Binding b = PlaceData.get(level).binding(n.getUUID());
+            boolean ownSlot = b != null && slot.get().id().equals(b.slotId());
+            if (!ownSlot && residents.stream().filter(m -> roleOf(m) == roleOf(n)
                     && java.util.Objects.equals(m.getCustomRoleName(), n.getCustomRoleName()))
                     .findFirst().map(m -> m != n).orElse(true)) continue;
             BlockPos exact = new BlockPos(slot.get().pos().x(), slot.get().pos().y(), slot.get().pos().z());
@@ -677,9 +937,20 @@ public final class PlaceService {
         // standPos 候選排序確定性，同成員同地形重啟分配一致；有人離開釋放後自動遞補
         for (CustomNpc n : residents) {
             if (done.contains(n)) continue;
-            var slot = preferredSlot(fresh, roleOf(n), n.getCustomRoleName());
-            if (slot.isEmpty()) continue;
+            if (n.getRoutePoints().size() >= 2) {
+                applyStand(fresh, n, null); // 路線優先，清站位不擋巡邏
+                continue;
+            }
+            var slot = slotForNpc(level, fresh, n);
+            if (slot.isEmpty()) {
+                applyStand(fresh, n, null); // slot 空清舊站位，不留幽靈
+                continue;
+            }
             BlockPos stand = standPos(level, fresh, slot.get(), taken);
+            if (stand == null) {
+                applyStand(fresh, n, null);
+                continue;
+            }
             taken.add(stand);
             applyStand(fresh, n, stand);
             LOGGER.info("[MyNPC] stand assigned place={} npc={} role={} stand={}",
@@ -711,9 +982,9 @@ public final class PlaceService {
             if (!n.getUUID().equals(npc.getUUID()) && n.getSleepPos() != null)
                 used.add(n.getSleepPos());
         var bed = beds.stream().filter(b -> !used.contains(
-                new BlockPos(b.pos().x(), b.pos().y(), b.pos().z()))).findFirst()
-                .orElse(beds.get(0));
-        return new BlockPos(bed.pos().x(), bed.pos().y(), bed.pos().z());
+                new BlockPos(b.pos().x(), b.pos().y(), b.pos().z()))).findFirst();
+        // 床全被占就回 null 明講沒空床，不跟別人擠同一張
+        return bed.map(b -> new BlockPos(b.pos().x(), b.pos().y(), b.pos().z())).orElse(null);
     }
     /** 解綁：NPC 不再屬於場所，站位清除，本人/記憶/交易保留。 */
     public static String unbind(ServerLevel level, CustomNpc npc) {
@@ -750,8 +1021,13 @@ public final class PlaceService {
     public static PlaceModel.Place deletePlace(ServerLevel level, String placeId) {
         PlaceModel.Place pl = PlaceData.get(level).place(placeId);
         if (pl == null) return null;
-        for (CustomNpc n : allNpcs(level))
+        cancelStandModesForPlace(placeId);
+        for (CustomNpc n : allNpcs(level)) {
             if (placeId.equals(n.getPlaceId())) unbind(level, n);
+            // 把這裡當住家的人同步清住家，不留幽靈 homePlaceId
+            if (placeId.equals(n.getHomePlaceId()))
+                n.setSleepAssignment("NONE", "", null);
+        }
         PlaceModel.Place gone = PlaceData.get(level).remove(placeId);
         LOGGER.info("[MyNPC] place deleted id={} name={}", placeId, pl.name());
         return gone;
@@ -784,7 +1060,9 @@ public final class PlaceService {
             for (PlaceModel.Slot sl : pl.slots())
                 slots.add(("手動站位:CUSTOM:" + oldName).equals(sl.label())
                         ? new PlaceModel.Slot(
-                            "manual_stand_custom_" + Integer.toHexString(clean.hashCode()),
+                            // 成員專屬格保留原 slotId（綁定靠它認人），共用格才換新名 hash
+                            sl.id().startsWith("manual_stand_npc_") ? sl.id()
+                            : "manual_stand_custom_" + Integer.toHexString(clean.hashCode()),
                             sl.type(), sl.pos(), "手動站位:CUSTOM:" + clean, sl.status())
                         : sl);
             PlaceData.get(level).put(new PlaceModel.Place(pl.id(), pl.name(), pl.dimension(),
@@ -809,13 +1087,19 @@ public final class PlaceService {
         for (CustomNpc n : allNpcs(level))
             if (placeId.equals(n.getPlaceId()) && name.equals(n.getCustomRoleName()))
                 n.setCustomRoleName("");
+        // 刪職位後手動格沒了，成員重排到自動格（不清站位幽靈）
+        PlaceModel.Place after = PlaceData.get(level).place(placeId);
+        if (after != null) rebalanceStands(level, after);
         return null;
     }
     /** 綁定介面資料：全部已儲存場所＋已載入 NPC（名字/目前場所/分工）。 */
     public static String bindableJson(ServerLevel level) {
         JsonObject root = new JsonObject();
+        List<CustomNpc> all = allNpcs(level);
         JsonArray places = new JsonArray();
+        int placeCount = 0;
         for (PlaceModel.Place pl : PlaceData.get(level).places()) {
+            if (++placeCount > 128) break; // 快照上限，防封包爆
             JsonObject o = new JsonObject();
             o.addProperty("id", pl.id()); o.addProperty("name", pl.name());
             o.addProperty("residents", PlaceData.get(level).residentsOf(pl.id()).size());
@@ -833,16 +1117,32 @@ public final class PlaceService {
                 poss.add(po);
             }
             o.add("positions", poss);
+            // 成員完整資料只送這一份（members）；下面 npcs 只送派人下拉需要的精簡欄位，
+            // 不再把同一位成員的 schedule/stand/homeLabel 等重複送兩遍
             JsonArray members = new JsonArray();
-            for (CustomNpc n : allNpcs(level))
-                if (pl.id().equals(n.getPlaceId())) members.add(memberJson(level, n));
+            for (CustomNpc n : all) {
+                if (!pl.id().equals(n.getPlaceId())) continue;
+                if (members.size() >= 64) break;
+                members.add(memberJson(level, n));
+            }
             o.add("members", members);
             places.add(o);
         }
         root.add("places", places);
+        root.addProperty("totalPlaces", PlaceData.get(level).places().size());
         JsonArray npcs = new JsonArray();
-        for (CustomNpc n : allNpcs(level)) {
-            npcs.add(memberJson(level, n));
+        for (CustomNpc n : all) {
+            JsonObject o = new JsonObject();
+            o.addProperty("uuid", n.getUUID().toString());
+            o.addProperty("name", n.getNpcName());
+            o.addProperty("profession", n.getProfessionName());
+            o.addProperty("canFight", n.canFight());
+            o.addProperty("placeId", n.getPlaceId());
+            o.addProperty("role", n.getPlaceRole());
+            o.addProperty("customRole", n.getCustomRoleName());
+            o.addProperty("sleepMode", n.getSleepMode());
+            o.addProperty("homePlaceId", n.getHomePlaceId());
+            npcs.add(o);
             if (npcs.size() >= 64) break;
         }
         root.add("npcs", npcs);

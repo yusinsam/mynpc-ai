@@ -281,8 +281,17 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         JsonObject t = o.getAsJsonObject("trades");
         String preset = str(t, "preset");
         List<EconomyPreset.TradeDef> out;
+        boolean handheld = t.has("handheld") && t.get("handheld").isJsonObject();
         if (!preset.isBlank() && !"custom".equals(preset)) {
-            if (tradePreset(preset) == null) return null; // 未知預設=依職業，不覆寫
+            if (tradePreset(preset) == null) {
+                // profession/未知=依職業不覆寫；手持上架跟著被拒要明講，不靜默吞
+                if (handheld) notices.add("手持上架沒套用：交易選了「依職業」就不改交易表，改選自訂再存一次");
+                return null;
+            }
+            if ("none".equals(preset.strip().toLowerCase())) {
+                if (handheld) notices.add("手持上架沒套用：交易選了「不賣東西」，改選自訂再存一次");
+                return List.of();
+            }
             out = new ArrayList<>(tradePreset(preset));
         } else if (t.has("custom") && t.get("custom").isJsonArray()) {
             out = new ArrayList<>();

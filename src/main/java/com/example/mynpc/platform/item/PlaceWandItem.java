@@ -25,9 +25,11 @@ public class PlaceWandItem extends Item {
             java.util.List<Component> lines, net.minecraft.world.item.TooltipFlag flag) {
         lines.add(Component.literal("Ctrl＋滾輪切模式（看狀態/圈房子/設站位/巡邏路線/派人上班）"));
         lines.add(Component.literal("左鍵設定、右鍵移除（站位與alpha1.3相反）"));
-        lines.add(Component.literal("Shift+右鍵空氣快選面板、Shift+左鍵空氣復原"));
+        lines.add(Component.literal("Shift+右鍵空氣快選面板（復原在面板裡）"));
     }
     @Override public InteractionResult useOn(UseOnContext ctx) {
+        // 只認主手：副手拿魔杖不觸發，也不擋主手物品正常使用
+        if (ctx.getHand() != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
         if (ctx.getPlayer() instanceof ServerPlayer player && !ctx.getLevel().isClientSide)
             WandService.rightClickBlock(player, ctx.getClickedPos(), player.isShiftKeyDown());
         return InteractionResult.SUCCESS;
@@ -35,8 +37,9 @@ public class PlaceWandItem extends Item {
     @Override public InteractionResultHolder<ItemStack> use(Level level, Player player,
             InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        if (player instanceof ServerPlayer sp && !level.isClientSide
-                && hand == InteractionHand.MAIN_HAND) {
+        if (hand != InteractionHand.MAIN_HAND)
+            return InteractionResultHolder.pass(stack);
+        if (player instanceof ServerPlayer sp && !level.isClientSide) {
             if (player.isShiftKeyDown())
                 PacketDistributor.sendToPlayer(sp,
                         new PlacePayloads.Result("wand_panel", WandService.modeOf(sp.getUUID()).name()));

@@ -33,6 +33,19 @@ String activePlaceName = "";
 final Deque<Undo> undo = new ArrayDeque<>();
 }
 private static final Map<UUID, Session> SESSIONS = new HashMap<>();
+/** RightClickBlock 事件與 PlaceWandItem.useOn 可能同一 tick 都觸發，去重只跑一次。 */
+private static final Map<UUID, String> LAST_RIGHT = new HashMap<>();
+/** 登出清 session（選取/模式/Undo/activePlace 全清）。 */
+public static void clearSession(UUID player) {
+SESSIONS.remove(player);
+LAST_RIGHT.remove(player);
+PlaceService.clearPlayerSession(player);
+}
+/** 刪店後清各 session 的 activePlace，不留幽靈店面。 */
+public static void onPlaceDeleted(String placeId) {
+for (Session s : SESSIONS.values())
+if (placeId.equals(s.activePlaceId)) { s.activePlaceId = ""; s.activePlaceName = ""; }
+}
 private static Session session(UUID player) {
 return SESSIONS.computeIfAbsent(player, k -> new Session());
 }
@@ -59,13 +72,13 @@ return false;
 }
 public static void sendState(ServerPlayer p) {
 Session s = session(p.getUUID());
-// 選取人改名/換職位/消失時刷新顯示，不殘留舊名舊職位
+// 選取人走遠/區塊未載入/換維度不清除：保留 uuid＋快取名，走回來還能用；
+// 在附近時刷新顯示（改名/換職位不殘留舊名）
 if (s.selectedNpc != null) {
 var e = p.serverLevel().getEntity(s.selectedNpc);
 if (e instanceof CustomNpc npc)
 s.selectedName = npc.roleDisplayName().isBlank() ? npc.getNpcName()
         : npc.getNpcName() + "・" + npc.roleDisplayName();
-else { s.selectedNpc = null; s.selectedName = ""; }
 }
 JsonObject o = new JsonObject();
 o.addProperty("mode", s.mode.name());
@@ -82,7 +95,9 @@ sendState(p);
 public static void cycle(ServerPlayer p, int dir) {
 if (!op(p)) return;
 Session s = session(p.getUUID());
+boolean cancelled = PlaceService.cancelStandMode(p.getUUID()); // 切模式取消站位指定
 s.mode = s.mode.cycle(dir);
+if (cancelled) p.sendSystemMessage(Component.literal("站位指定取消了（切了模式）"));
 if (!s.mode.keepsSelection()) { s.selectedNpc = null; s.selectedName = ""; }
 sendState(p);
 sendRouteNodes(p);
@@ -90,7 +105,10 @@ sendRouteNodes(p);
 public static void setMode(ServerPlayer p, String name) {
 if (!op(p)) return;
 Session s = session(p.getUUID());
-s.mode = WandMode.fromName(name);
+WandMode next = WandMode.fromName(name);
+if (next != s.mode && PlaceService.cancelStandMode(p.getUUID()))
+p.sendSystemMessage(Component.literal("站位指定取消了（切了模式）"));
+s.mode = next;
 if (!s.mode.keepsSelection()) { s.selectedNpc = null; s.selectedName = ""; }
 sendState(p);
 sendRouteNodes(p);
@@ -101,17 +119,17 @@ Session s = session(p.getUUID());
 s.mode = WandMode.SPOT;
 s.activePlaceId = placeId == null ? "" : placeId;
 s.activePlaceName = placeName == null ? "" : placeName;
-s.selectedNpc = null; s.selectedName = "";
 try {
 if (npcUuid != null && !npcUuid.isBlank()) {
-var e = p.serverLevel().getEntity(UUID.fromString(npcUuid.strip()));
-if (e instanceof CustomNpc npc) {
-s.selectedNpc = npc.getUUID();
+UUID target = UUID.fromString(npcUuid.strip());
+if (!target.equals(s.selectedNpc)) s.selectedName = "";
+s.selectedNpc = target; // 人不在附近也保留 uuid，不清選取
+var e = p.serverLevel().getEntity(target);
+if (e instanceof CustomNpc npc)
 s.selectedName = npc.roleDisplayName().isBlank() ? npc.getNpcName()
         : npc.getNpcName() + "・" + npc.roleDisplayName();
-}
-}
-} catch (Exception ignored) {}
+} else { s.selectedNpc = null; s.selectedName = ""; }
+} catch (Exception ignored) { s.selectedNpc = null; s.selectedName = ""; }
 sendState(p);
 }
 private static CustomNpc selected(ServerPlayer p) {
@@ -119,6 +137,13 @@ Session s = session(p.getUUID());
 if (s.selectedNpc == null) return null;
 var e = p.serverLevel().getEntity(s.selectedNpc);
 return e instanceof CustomNpc npc? npc: null;
+}
+private static String noSelectedMsg(ServerPlayer p, String how) {
+Session s = session(p.getUUID());
+if (s.selectedNpc != null)
+return "選取的「" + (s.selectedName.isBlank() ? "那位 NPC" : s.selectedName)
++ "」不在附近（走遠了/未載入），走近一點再" + how + "；選取還留著不用重選";
+return how;
 }
 private static void select(ServerPlayer p, CustomNpc npc) {
 Session s = session(p.getUUID());
@@ -184,23 +209,42 @@ selectionFx(p, "{\"mode\":\"corner\",\"x\":" + pos.getX()
 case "radius" -> { msg(p, PlaceService.wandRadius(p, pos)); appliedFx(p);}
 case "set_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回設站位模式左鍵地面設站位"); return;}
+if (npc == null) { msg(p, noSelectedMsg(p,
+"先切看狀態模式左鍵選一位 NPC，再回設站位模式左鍵地面設站位")); return;}
 BlockPos feet = pos.above();
 if (!PlaceService.isFlatStand(p.serverLevel(), feet)
 && PlaceService.isFlatStand(p.serverLevel(), pos)) feet = pos;
 if (!PlaceService.isFlatStand(p.serverLevel(), feet)) {
 msg(p, "這格站不穩（要平坦地板、頭頂兩格空），換一格點"); return;
 }
+if (npc.getRoutePoints().size() >= 2) {
+msg(p, npc.getNpcName() + " 有巡邏路線，路線優先於站位，先清路線再設站位"); return;
+}
+if (!npc.getPlaceId().isBlank()) {
+var pl = PlaceData.get(p.serverLevel()).place(npc.getPlaceId());
+if (pl != null && !pl.contains(new com.example.mynpc.core.PlaceModel.Pos(
+feet.getX(), feet.getY(), feet.getZ()))) {
+msg(p, "這格不在「" + pl.name() + "」範圍內，站位要點在店裡"); return;
+}
+}
 BlockPos oldStall = npc.getStallPos(), oldWork = npc.getWorkSpotPos(),
 oldPost = npc.getPostPos();
 String oldName = npc.getStallName();
+float oldYaw = npc.getStallYaw();
+BlockPos oldPrimary = PlaceService.primaryStand(npc);
+// 綁店成員同步手動槽位（rebalance 不洗掉）；沒綁店只設個人站位
+boolean synced = PlaceService.syncManualStandForNpc(p.serverLevel(), npc, feet);
+if (!synced) {
 switch (npc.getPlaceRole()) {
 case "WORKER" -> npc.setWorkSpot(feet);
 case "NIGHT_WATCH" -> npc.setPost(feet);
 default -> npc.setStall(feet, npc.getStallName(), Float.NaN);
 }
+}
 pushUndo(p, npc.getNpcName() + " 站位", () -> {
-if (oldStall == null) npc.clearStall(); else npc.setStall(oldStall, oldName, Float.NaN);
+if (oldPrimary == null) PlaceService.clearManualStandForNpc(p.serverLevel(), npc);
+else PlaceService.syncManualStandForNpc(p.serverLevel(), npc, oldPrimary);
+if (oldStall == null) npc.clearStall(); else npc.setStall(oldStall, oldName, oldYaw);
 npc.setWorkSpot(oldWork); npc.setPost(oldPost);
 });
 selectionFx(p, "{\"mode\":\"stand\",\"x\":" + feet.getX()
@@ -209,11 +253,20 @@ msg(p, npc.getNpcName() + " 站位設在 " + feet.toShortString() + "（R移除�
 }
 case "route_add" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式左鍵地面加巡邏點"); return;}
+if (npc == null) { msg(p, noSelectedMsg(p,
+"先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式左鍵地面加巡邏點")); return;}
+BlockPos feet = pos.above();
+if (!PlaceService.isFlatStand(p.serverLevel(), feet)
+&& PlaceService.isFlatStand(p.serverLevel(), pos)) feet = pos;
+if (!PlaceService.isFlatStand(p.serverLevel(), feet)) {
+msg(p, "這格站不穩（巡邏點要平坦地板、頭頂兩格空），換一格點"); return;
+}
 List<BlockPos> before = npc.getRoutePoints();
-String err = npc.addRoutePoint(pos.above());
+int beforeIndex = npc.getRouteIndex();
+String err = npc.addRoutePoint(feet);
 if (!err.isEmpty()) { msg(p, err); return;}
-pushUndo(p, npc.getNpcName() + " 路線加節點", () -> restoreRoute(npc, before));
+pushUndo(p, npc.getNpcName() + " 路線加節點",
+() -> restoreRoute(npc, before, beforeIndex));
 msg(p, npc.getNpcName() + " 路線第 " + npc.getRoutePoints().size()
 + " 個節點（R點節點移除）");
 sendRouteNodes(p);
@@ -232,33 +285,58 @@ default -> msg(p, "看狀態模式左鍵選人、右鍵開編輯，不改方塊"
 /** 右鍵方塊＝次要/移除。 */
 public static void rightClickBlock(ServerPlayer p, BlockPos pos, boolean shift) {
 if (!op(p)) return;
+// RightClickBlock 事件與 useOn 同 tick 重複觸發只跑一次
+String dedupe = p.serverLevel().getGameTime() + "@" + pos.asLong() + (shift ? "S" : "");
+if (dedupe.equals(LAST_RIGHT.put(p.getUUID(), dedupe))) return;
 Session s = session(p.getUUID());
 if (PlaceService.inStandMode(p.getUUID())) {
-msg(p, "站位指定改左鍵點地面設定（與 alpha1.3 右鍵相反）");
+PlaceService.cancelStandMode(p.getUUID());
+msg(p, "站位指定取消了（右鍵取消；要設站位回店面頁重新點）");
 return;
 }
 switch (s.mode.actionFor(WandMode.Target.BLOCK, false, shift)) {
-case "corner2" -> { msg(p, PlaceService.wandCorner2(p, pos)); appliedFx(p);}
+case "corner2" -> {
+String text = PlaceService.wandCorner2(p, pos);
+msg(p, text);
+if (text.startsWith("圈好了")) appliedFx(p);
+else selectionFx(p, "{\"mode\":\"clear\"}"); // 角2失敗清預覽框/角1標記
+}
 case "clear_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC"); return;}
+if (npc == null) { msg(p, noSelectedMsg(p, "先切看狀態模式左鍵選一位 NPC")); return;}
 BlockPos oldStall = npc.getStallPos(), oldWork = npc.getWorkSpotPos(),
 oldPost = npc.getPostPos();
 String oldName = npc.getStallName();
+float oldYaw = npc.getStallYaw();
+BlockPos oldPrimary = PlaceService.primaryStand(npc);
+PlaceService.clearManualStandForNpc(p.serverLevel(), npc); // 手動槽同步清，rebalance 不復活
 npc.setWorkSpot(null); npc.setPost(null); npc.clearStall();
 pushUndo(p, npc.getNpcName() + " 移除站位", () -> {
-if (oldStall!= null) npc.setStall(oldStall, oldName, Float.NaN);
+if (oldPrimary != null)
+PlaceService.syncManualStandForNpc(p.serverLevel(), npc, oldPrimary);
+if (oldStall!= null) npc.setStall(oldStall, oldName, oldYaw);
 npc.setWorkSpot(oldWork); npc.setPost(oldPost);
 });
-msg(p, npc.getNpcName() + " 站位移除了（Shift+L空氣復原）");
+msg(p, npc.getNpcName() + " 站位移除了（復原在魔杖面板）");
 }
 case "route_remove" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式右鍵點巡邏點移除"); return;}
+if (npc == null) { msg(p, noSelectedMsg(p,
+"先切看狀態模式左鍵選一位 NPC，再回巡邏路線模式右鍵點巡邏點移除")); return;}
 List<BlockPos> before = npc.getRoutePoints();
+int beforeIndex = npc.getRouteIndex();
+int removeIdx = before.indexOf(pos);
+if (removeIdx < 0) removeIdx = before.indexOf(pos.above());
 String err = npc.removeRoutePointAt(pos);
 if (!err.isEmpty()) { msg(p, err.replace("左鍵", "右鍵")); return;}
-pushUndo(p, npc.getNpcName() + " 路線移除節點", () -> restoreRoute(npc, before));
+// 校正 index/dwell：移除點在目前點之前要往前挪，移除目前點停留計時作廢；
+// clearRoute 一併清 dwell/nav，循環模式旋轉清單讓 index 0 對到原目前點
+List<BlockPos> after = npc.getRoutePoints();
+int desired = beforeIndex > removeIdx ? beforeIndex - 1
+: Math.min(beforeIndex, Math.max(0, after.size() - 1));
+restoreRoute(npc, after, desired);
+pushUndo(p, npc.getNpcName() + " 路線移除節點",
+() -> restoreRoute(npc, before, beforeIndex));
 msg(p, npc.getNpcName() + " 路線剩 " + npc.getRoutePoints().size() + " 個節點");
 sendRouteNodes(p);
 }
@@ -270,8 +348,70 @@ default -> msg(p, "看狀態模式右鍵點人開編輯，不改方塊");
 }
 }
 private static void restoreRoute(CustomNpc npc, List<BlockPos> points) {
+restoreRoute(npc, points, 0);
+}
+/** 重建路線並校正目前點：clearRoute 清 dwell/nav/pause；
+ * 循環模式旋轉清單使 index0=desired（迴圈順序不變），折返模式不旋轉只清停留。 */
+private static void restoreRoute(CustomNpc npc, List<BlockPos> points, int desiredIndex) {
 npc.clearRoute();
-for (BlockPos q: points) npc.addRoutePoint(q);
+List<BlockPos> order = points;
+if (!npc.isRoutePingPong() && points.size() > 1
+&& desiredIndex > 0 && desiredIndex < points.size()
+&& points.get(points.size() - 1).distSqr(points.get(0)) <= 64.0D * 64.0D) {
+order = new java.util.ArrayList<>();
+for (int i = 0; i < points.size(); i++)
+order.add(points.get((desiredIndex + i) % points.size()));
+}
+for (BlockPos q: order) npc.addRoutePoint(q);
+}
+
+/** 綁定完整快照（Undo 用）：場所/分工/自訂職位/睡覺/住家/三站位/綁定紀錄全記，
+ * 復原不靠重新 bindExisting 猜（不會降職、不重挑床、不洗站位）。 */
+private record BindSnapshot(String placeId, String archetypeId, String role,
+String customRole, String sleepMode, String homePlaceId, BlockPos sleepPos,
+BlockPos stall, String stallName, float stallYaw, BlockPos work, BlockPos post,
+com.example.mynpc.core.PlaceModel.Binding binding) {}
+private static BindSnapshot snapshot(ServerPlayer p, CustomNpc npc) {
+return new BindSnapshot(npc.getPlaceId(), npc.getArchetypeId(), npc.getPlaceRole(),
+npc.getCustomRoleName(), npc.getSleepMode(), npc.getHomePlaceId(), npc.getSleepPos(),
+npc.getStallPos(), npc.getStallName(), npc.getStallYaw(),
+npc.getWorkSpotPos(), npc.getPostPos(),
+PlaceData.get(p.serverLevel()).binding(npc.getUUID()));
+}
+private static void restoreSnapshot(ServerPlayer p, CustomNpc npc, BindSnapshot snap,
+String otherPlaceId) {
+var level = p.serverLevel();
+if (snap.placeId() == null || snap.placeId().isBlank()) {
+PlaceData.get(level).unassign(npc.getUUID());
+npc.clearPlaceAssignment();
+} else {
+npc.setPlaceAssignment(snap.placeId(), snap.archetypeId(), "FLEE", npc.isFreeAiChat());
+npc.setPlaceRole(snap.role());
+if (snap.binding() != null) PlaceData.get(level).assign(npc.getUUID(), snap.binding());
+else PlaceData.get(level).assign(npc.getUUID(),
+new com.example.mynpc.core.PlaceModel.Binding(snap.placeId(), snap.archetypeId(),
+com.example.mynpc.core.PlaceModel.Role.CLERK, ""));
+}
+npc.setCustomRoleName(snap.customRole());
+npc.setSleepAssignment(snap.sleepMode(), snap.homePlaceId(), snap.sleepPos());
+if (snap.stall() == null) npc.clearStall();
+else npc.setStall(snap.stall(), snap.stallName(), snap.stallYaw());
+npc.setWorkSpot(snap.work());
+npc.setPost(snap.post());
+// 兩邊店都重排其他人（本人站位最後覆寫回快照，不被 rebalance 洗掉）
+if (otherPlaceId != null && !otherPlaceId.isBlank()
+&& !otherPlaceId.equals(snap.placeId())) {
+var other = PlaceData.get(level).place(otherPlaceId);
+if (other != null) PlaceService.rebalanceStands(level, other);
+}
+if (snap.placeId() != null && !snap.placeId().isBlank()) {
+var mine = PlaceData.get(level).place(snap.placeId());
+if (mine != null) PlaceService.rebalanceStands(level, mine);
+if (snap.stall() == null) npc.clearStall();
+else npc.setStall(snap.stall(), snap.stallName(), snap.stallYaw());
+npc.setWorkSpot(snap.work());
+npc.setPost(snap.post());
+}
 }
 
 /** 左鍵 NPC：只有診斷模式選取、綁定模式派入店，其他模式不誤選。 */
@@ -290,22 +430,40 @@ return;
 }
 PlaceModel.Place pl = PlaceData.get(p.serverLevel()).place(s.activePlaceId);
 if (pl == null) { msg(p, "選好的店面不見了，左鍵店面重新選"); return;}
-String prevPlace = npc.getPlaceId();
-String text = PlaceService.bindExisting(p.serverLevel(), npc, pl, PlaceModel.Role.CLERK);
-pushUndo(p, npc.getNpcName() + " 綁定店面", () -> {
-if (prevPlace.isBlank()) PlaceService.unbind(p.serverLevel(), npc);
-else {
-PlaceModel.Place prev = PlaceData.get(p.serverLevel()).place(prevPlace);
-if (prev!= null) PlaceService.bindExisting(p.serverLevel(), npc, prev,
-PlaceModel.Role.CLERK);
+if (pl.id().equals(npc.getPlaceId())) {
+msg(p, npc.getNpcName() + " 已經在「" + pl.name() + "」上班了，職位不變（不降職）；要改派用店面頁");
+return;
 }
-});
+BindSnapshot snap = snapshot(p, npc);
+// 跨店保留原分工/自訂職位/睡覺/住家；沒綁過店才預設店員
+PlaceModel.Role keepRole;
+try { keepRole = PlaceModel.Role.valueOf(npc.getPlaceRole()); }
+catch (Exception e) { keepRole = PlaceModel.Role.CLERK; }
+PlaceModel.SleepMode keepSleep;
+try { keepSleep = PlaceModel.SleepMode.valueOf(npc.getSleepMode()); }
+catch (Exception e) { keepSleep = PlaceModel.SleepMode.NONE; }
+String keepHome = npc.getHomePlaceId() == null || npc.getHomePlaceId().isBlank()
+? "" : npc.getHomePlaceId();
+String text = PlaceService.bindExisting(p.serverLevel(), npc, pl, keepRole,
+keepSleep, keepHome, null);
+if (text.contains(" 已加入「")) {
+String newPlaceId = pl.id();
+pushUndo(p, npc.getNpcName() + " 綁定店面",
+() -> restoreSnapshot(p, npc, snap, newPlaceId));
 msg(p, text + "（R點他解綁）");
+} else {
+msg(p, text); // 被拒（僱傭中/夜哨資格等）不推 Undo、狀態沒變
+}
 }
 
 /** 右鍵 NPC：診斷開編輯、綁定解綁，其他模式不誤選。裝備不在世界點擊操作。 */
 public static void rightClickNpc(ServerPlayer p, CustomNpc npc, boolean shift) {
 if (!op(p)) return;
+if (PlaceService.inStandMode(p.getUUID())) {
+PlaceService.cancelStandMode(p.getUUID());
+msg(p, "站位指定取消了（右鍵取消；要設站位回店面頁重新點）");
+return;
+}
 Session s = session(p.getUUID());
 switch (s.mode.actionFor(WandMode.Target.NPC, false, shift)) {
 case "edit" -> {
@@ -319,13 +477,15 @@ com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(),
 com.example.mynpc.platform.config.PresetStore.professionListJson()));
 }
 case "unbind" -> {
+if (npc.getPlaceId() == null || npc.getPlaceId().isBlank()) {
+msg(p, npc.getNpcName() + " 還沒派店，不用解綁");
+return;
+}
+BindSnapshot snap = snapshot(p, npc);
 String prevPlace = npc.getPlaceId();
 String text = PlaceService.unbind(p.serverLevel(), npc);
-if (!prevPlace.isBlank()) pushUndo(p, npc.getNpcName() + " 解綁", () -> {
-PlaceModel.Place prev = PlaceData.get(p.serverLevel()).place(prevPlace);
-if (prev!= null) PlaceService.bindExisting(p.serverLevel(), npc, prev,
-PlaceModel.Role.CLERK);
-});
+pushUndo(p, npc.getNpcName() + " 解綁",
+() -> restoreSnapshot(p, npc, snap, prevPlace));
 msg(p, text);
 }
 default -> msg(p, s.mode.label + "模式點 NPC 不選取（選人請切看狀態模式）");

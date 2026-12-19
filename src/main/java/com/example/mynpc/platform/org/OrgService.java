@@ -19,10 +19,13 @@ public final class OrgService{
   r.add("orgs",orgs);r.add("squads",squads);r.add("members",members);return r.toString();}
  /** action JSON: {op:create_org|batch|order, org,squad,count,profession,rank,title} */
  public static String handle(ServerPlayer player,String json){
+  return handleAt(player.serverLevel(),player.position(),player.getYRot(),player.getUUID(),json);}
+ /** Console/self-test entry: followUuid may be null (batch then STAYs at spawn). */
+ public static String handleAt(ServerLevel level,net.minecraft.world.phys.Vec3 pos,float yRot,UUID followUuid,String json){
   try{
    JsonObject o=JsonParser.parseString(json==null?"{}":json).getAsJsonObject();
    String op=o.has("op")?o.get("op").getAsString():"";
-   ServerLevel level=player.serverLevel();OrgData data=OrgData.get(level);
+   OrgData data=OrgData.get(level);
    String orgName=o.has("org")?o.get("org").getAsString():"王國兵團";
    String orgId=OrgModel.id(orgName);
    if(data.org(orgId)==null)data.putOrg(new OrgModel.Org(orgId,OrgModel.clean(orgName,24),"",0));
@@ -35,7 +38,7 @@ public final class OrgService{
      int n=0;for(var e:level.getAllEntities())if(e instanceof CustomNpc npc&&squadId.equals(npc.getSquadId())){
        if(order.equals("STAY"))npc.setBehavior(CustomNpc.Behavior.STAY,null);
        else if(order.equals("PATROL"))npc.setBehavior(CustomNpc.Behavior.PATROL,null);
-       else npc.setBehavior(CustomNpc.Behavior.FOLLOW,player.getUUID());n++;}
+       else if(followUuid!=null)npc.setBehavior(CustomNpc.Behavior.FOLLOW,followUuid);n++;}
      return "小隊命令 "+order+" 已下給 "+n+" 人。";}
    // batch spawn 1-30: first is captain Hero rank70, rest Unit rank20 (mage every 5th if profession mage mix)
    int count=OrgModel.clampBatch(o.has("count")?o.get("count").getAsInt():10);
@@ -45,11 +48,11 @@ public final class OrgService{
      boolean captain=i==0;boolean mage=prof.contains("魔法")||(!captain&&i%5==4);
      String name=(captain?"隊長":mage?"魔法師":"士兵")+"-"+(i+1);
      double ang=i*2.399963;double rad=1.5+0.45*Math.sqrt(i);
-     var npc=NpcSpawner.spawn(level,player.position().add(Math.cos(ang)*rad,0,Math.sin(ang)*rad+2),
-       player.getYRot(),name,captain?"兵團隊長，帶隊護衛。":mage?"兵團魔法師，會施放魔法。":"兵團士兵，聽隊長命令。",i%31);
+     var npc=NpcSpawner.spawn(level,pos.add(Math.cos(ang)*rad,0,Math.sin(ang)*rad+2),
+       yRot,name,captain?"兵團隊長，帶隊護衛。":mage?"兵團魔法師，會施放魔法。":"兵團士兵，聽隊長命令。",i%31);
      npc.setProfession(mage?"魔法師":prof);
      npc.setOrgAssignment(orgId,squadId,captain?70:20,captain?"隊長":mage?"魔法師":"士兵",!captain);
-     npc.setBehavior(CustomNpc.Behavior.FOLLOW,player.getUUID());
+     if(followUuid!=null)npc.setBehavior(CustomNpc.Behavior.FOLLOW,followUuid);else npc.setBehavior(CustomNpc.Behavior.STAY,null);
      npc.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND,
        new ItemStack(mage?Items.BLAZE_ROD:Items.IRON_SWORD));
      if(captain){leaderUuid=npc.getUUID().toString();

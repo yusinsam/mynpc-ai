@@ -37,9 +37,13 @@ public final class Depth {
         return Phase.WORK;
     }
 
-    /** 夜哨作息反轉：原睡覺時段站崗（WORK），原工作/休息時段白天休息（REST），永不睡覺。 */
+    /** 夜哨勤務固定夜間窗口 13000–24000（與預設睡覺時段一致）站崗（WORK），
+     *  其餘時間休息（REST），永不睡覺。不隨個人睡覺表反轉：以前把睡覺表改成
+     *  白天睡，夜哨就變成白天站崗、晚上休息，勤務整個反掉。schedule 參數保留相容呼叫端。 */
+    public static final int NIGHT_WATCH_START = 13000;
     public static Phase nightWatchPhase(Schedule s, long dayTime) {
-        return phaseAt(s, dayTime) == Phase.SLEEP ? Phase.WORK : Phase.REST;
+        int t = (int) Math.floorMod(dayTime, 24000L);
+        return t >= NIGHT_WATCH_START ? Phase.WORK : Phase.REST;
     }
 
     /** alpha1.15 休息穩定：夜哨白天只在休息錨點 2 格內小晃，其餘 6 格。
@@ -48,7 +52,7 @@ public final class Depth {
     public static int restStrollRadius(boolean nightWatch) { return nightWatch ? 2 : 6; }
     public static double restReturnDistSq() { return 100.0D; }
 
-    /** 有效作息時段：夜哨反轉，其餘照作息表。 */
+    /** 有效作息時段：夜哨固定夜間窗口，其餘照作息表。 */
     public static Phase effectivePhase(Schedule s, long dayTime, boolean nightWatch) {
         return nightWatch ? nightWatchPhase(s, dayTime) : phaseAt(s, dayTime);
     }
