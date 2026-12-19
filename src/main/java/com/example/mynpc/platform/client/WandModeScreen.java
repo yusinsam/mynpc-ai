@@ -37,7 +37,7 @@ public class WandModeScreen extends Screen {
     }
     @Override public void render(GuiGraphics g, int mx, int my, float partial) {
         super.render(g, mx, my, partial);
-        g.drawCenteredString(font, "魔杖模式（蹲下滾輪也能切）", width / 2, height / 2 - 100, 0xFFFFFF);
+        g.drawCenteredString(font, "魔杖模式（Ctrl+滾輪也能切）", width / 2, height / 2 - 100, 0xFFFFFF);
     }
     @Override public boolean isPauseScreen() { return false; }
 }

@@ -27,12 +27,18 @@ class WandModeTest {
         assertEquals("unbind", WandMode.BIND.actionFor(Target.NPC, false, false));
         assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, true, false));
         assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, false, false));
+        // alpha1.12：建築/點位/路線點 NPC 不誤選，左右鍵都是 none
+        for (WandMode m : new WandMode[]{WandMode.PLACE, WandMode.SPOT, WandMode.ROUTE}) {
+            assertEquals("none", m.actionFor(Target.NPC, true, false));
+            assertEquals("none", m.actionFor(Target.NPC, false, false));
+        }
     }
     @Test void panelAndUndo() {
         assertEquals("panel", WandMode.PLACE.actionFor(Target.AIR, false, true));
         assertEquals("undo", WandMode.PLACE.actionFor(Target.AIR, true, true));
         assertEquals("state", WandMode.PLACE.actionFor(Target.AIR, false, false));
         assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("L加節點 R移除節點"));
+        assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("Ctrl+滾輪切模式"));
     }
     @Test void diagnosisShowsRole() {
         var s = new Diagnosis.State("aa", "我的建築", false, false, false, false,

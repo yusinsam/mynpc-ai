@@ -20,7 +20,7 @@ import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.List;
 
-/** alpha1.5 魔杖 Client：蹲下滾輪切模式（攔熱鍵欄捲動）＋模式橫條閃示 1.5 秒、
+/** alpha1.12 魔杖 Client：Ctrl+滾輪切模式（攔熱鍵欄捲動）＋模式橫條閃示 1.5 秒、
 * 兩行 HUD 第 1 行工具狀態（診斷是第 2 行，見 ClientDiagnosis）、
 * Ghost 預覽（準星格綠=平坦可站/紅=不合法）、路線節點標記。
 * 預覽只在編輯者 Client 本地畫，不廣播粒子。 */
@@ -60,7 +60,7 @@ return mc.player!= null && mc.player.getMainHandItem().is(ModItems.PLACE_WAND.ge
 @SubscribeEvent
 public static void onScroll(InputEvent.MouseScrollingEvent event) {
 Minecraft mc = Minecraft.getInstance();
-if (!holding(mc) || mc.screen!= null ||!mc.player.isShiftKeyDown()) return;
+if (!holding(mc) || mc.screen!= null || !net.minecraft.client.gui.screens.Screen.hasControlDown()) return;
 event.setCanceled(true);
 int dir = event.getScrollDeltaY() > 0? -1: 1;
 PacketDistributor.sendToServer(new PlacePayloads.Action("wand_cycle",

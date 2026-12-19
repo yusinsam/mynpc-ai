@@ -15,7 +15,7 @@ import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /** alpha1.5 編輯魔杖（5 模式）：診斷/建築/點位/路線/綁定，預設診斷防誤觸。
- * 蹲下滾輪切模式、蹲下右鍵空氣開快選面板、先右鍵選 NPC 再編輯。
+ * Ctrl+滾輪切模式、Shift+右鍵空氣開快選面板、診斷模式左鍵選 NPC。
  * 只讀座標不改任何方塊；OP2 才有效。左鍵防破壞/防打人見 WandEvents。 */
 public class PlaceWandItem extends Item {
     public PlaceWandItem(Properties props) { super(props); }
@@ -23,7 +23,7 @@ public class PlaceWandItem extends Item {
     @Override public boolean isFoil(ItemStack stack) { return true; }
     @Override public void appendHoverText(ItemStack stack, TooltipContext ctx,
             java.util.List<Component> lines, net.minecraft.world.item.TooltipFlag flag) {
-        lines.add(Component.literal("蹲下＋滾輪切模式（診斷/建築/點位/路線/綁定）"));
+        lines.add(Component.literal("Ctrl＋滾輪切模式（診斷/建築/點位/路線/綁定）"));
         lines.add(Component.literal("左鍵L設定、右鍵R移除（站位與alpha1.3相反）"));
         lines.add(Component.literal("Shift+右鍵空氣快選面板、Shift+左鍵空氣復原"));
     }

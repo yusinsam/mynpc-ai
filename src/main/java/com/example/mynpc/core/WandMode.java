@@ -1,7 +1,7 @@
 package com.example.mynpc.core;
 
 /** alpha1.5 魔杖 5 模式（借 Taterzens「先選 NPC 再編輯」＋投影模組木棒手感，
-* 操作邏輯自創、不抄程式碼）：預設診斷唯讀防誤觸，蹲下滾輪切換。
+* 操作邏輯自創、不抄程式碼）：預設診斷唯讀防誤觸，Ctrl+滾輪切換。
 * 統一極性（組長審查）：左鍵 L＝主要/設定、右鍵 R＝次要/移除。
 * 注意：與 alpha1.3「右鍵點地面設站位」相反，站位改左鍵設定、右鍵移除。
 * 純邏輯：模式循環＋點擊分流，Server 與 Client 共用同一份判定。 */
@@ -20,7 +20,7 @@ public static WandMode fromName(String name) {
 if (name!= null) for (WandMode m: values()) if (m.name().equals(name)) return m;
 return INSPECT;
 }
-/** 蹲下滾輪切換：dir>0 下一個、dir<0 上一個，循環。 */
+/** Ctrl+滾輪切換：dir>0 下一個、dir<0 上一個，循環。 */
 public WandMode cycle(int dir) {
 int n = values().length;
 return values()[Math.floorMod(ordinal() + (dir >= 0? 1: -1), n)];
@@ -34,11 +34,16 @@ if (shift) return "panel";
 return "state";
 }
 if (target == Target.NPC) {
-if (leftClick) return this == BIND? "bind": "select";
+// alpha1.12：只有診斷模式選 NPC；建築/點位/路線點到 NPC 不誤選，綁定模式只綁/解綁
+if (leftClick) return switch (this) {
+case INSPECT -> "select";
+case BIND -> "bind";
+default -> "none";
+};
 return switch (this) {
 case INSPECT -> "edit";
 case BIND -> "unbind";
-default -> "select";
+default -> "none";
 };
 }
 // BLOCK
@@ -62,7 +67,7 @@ public String hudLine(String selectedNpc, String activePlace) {
 StringBuilder sb = new StringBuilder("");
 if (selectedNpc!= null &&!selectedNpc.isBlank()) sb.append("選取：").append(selectedNpc).append(" ");
 if (activePlace!= null &&!activePlace.isBlank()) sb.append("店面：").append(activePlace).append(" ");
-sb.append(hint).append("（蹲下滾輪切模式）");
+sb.append(hint).append("（Ctrl+滾輪切模式）");
 return sb.toString();
 }
 }

@@ -153,7 +153,7 @@ selectionFx(p, "{\"mode\":\"corner\",\"x\":" + pos.getX()
 case "radius" -> { msg(p, PlaceService.wandRadius(p, pos)); appliedFx(p);}
 case "set_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先左鍵選一位 NPC，再左鍵地面設站位"); return;}
+if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回點位模式左鍵地面設站位"); return;}
 BlockPos feet = pos.above();
 if (!PlaceService.isFlatStand(p.serverLevel(), feet)
 && PlaceService.isFlatStand(p.serverLevel(), pos)) feet = pos;
@@ -178,7 +178,7 @@ msg(p, npc.getNpcName() + " 站位設在 " + feet.toShortString() + "（R移除�
 }
 case "route_add" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先左鍵選一位 NPC，再左鍵地面加路線節點"); return;}
+if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回路線模式左鍵地面加節點"); return;}
 List<BlockPos> before = npc.getRoutePoints();
 String err = npc.addRoutePoint(pos.above());
 if (!err.isEmpty()) { msg(p, err); return;}
@@ -210,7 +210,7 @@ switch (s.mode.actionFor(WandMode.Target.BLOCK, false, shift)) {
 case "corner2" -> { msg(p, PlaceService.wandCorner2(p, pos)); appliedFx(p);}
 case "clear_spot" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先左鍵選一位 NPC"); return;}
+if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC"); return;}
 BlockPos oldStall = npc.getStallPos(), oldWork = npc.getWorkSpotPos(),
 oldPost = npc.getPostPos();
 String oldName = npc.getStallName();
@@ -223,7 +223,7 @@ msg(p, npc.getNpcName() + " 站位移除了（Shift+L空氣復原）");
 }
 case "route_remove" -> {
 CustomNpc npc = selected(p);
-if (npc == null) { msg(p, "先左鍵選一位 NPC，再右鍵點節點移除"); return;}
+if (npc == null) { msg(p, "先切診斷模式左鍵選一位 NPC，再回路線模式右鍵點節點移除"); return;}
 List<BlockPos> before = npc.getRoutePoints();
 String err = npc.removeRoutePointAt(pos);
 if (!err.isEmpty()) { msg(p, err.replace("左鍵", "右鍵")); return;}
@@ -243,16 +243,17 @@ npc.clearRoute();
 for (BlockPos q: points) npc.addRoutePoint(q);
 }
 
-/** 左鍵 NPC＝主要：選取（綁定模式=派入店）。事件已取消攻擊，不打人。 */
+/** 左鍵 NPC：只有診斷模式選取、綁定模式派入店，其他模式不誤選。 */
 public static void leftClickNpc(ServerPlayer p, CustomNpc npc) {
 if (!op(p)) return;
 Session s = session(p.getUUID());
-if (!"bind".equals(s.mode.actionFor(WandMode.Target.NPC, true, false))) {
-select(p, npc);
+String action = s.mode.actionFor(WandMode.Target.NPC, true, false);
+if ("select".equals(action)) { select(p, npc); return; }
+if (!"bind".equals(action)) {
+msg(p, s.mode.label + "模式點 NPC 不選取（選人請切診斷模式）");
 return;
 }
 if (s.activePlaceId.isBlank()) {
-select(p, npc);
 msg(p, "還沒選店面：先左鍵點店裡任一格選店，再左鍵他入店");
 return;
 }
@@ -268,11 +269,10 @@ if (prev!= null) PlaceService.bindExisting(p.serverLevel(), npc, prev,
 PlaceModel.Role.CLERK);
 }
 });
-select(p, npc);
 msg(p, text + "（R點他解綁）");
 }
 
-/** 右鍵 NPC＝次要：診斷開編輯視窗、綁定解綁、其他選取。裝備不在世界點擊操作。 */
+/** 右鍵 NPC：診斷開編輯、綁定解綁，其他模式不誤選。裝備不在世界點擊操作。 */
 public static void rightClickNpc(ServerPlayer p, CustomNpc npc, boolean shift) {
 if (!op(p)) return;
 Session s = session(p.getUUID());
@@ -295,10 +295,9 @@ PlaceModel.Place prev = PlaceData.get(p.serverLevel()).place(prevPlace);
 if (prev!= null) PlaceService.bindExisting(p.serverLevel(), npc, prev,
 PlaceModel.Role.CLERK);
 });
-select(p, npc);
 msg(p, text);
 }
-default -> select(p, npc);
+default -> msg(p, s.mode.label + "模式點 NPC 不選取（選人請切診斷模式）");
 }
 }
 }
