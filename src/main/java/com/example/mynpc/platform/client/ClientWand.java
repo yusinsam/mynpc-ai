@@ -2,6 +2,7 @@ package com.example.mynpc.platform.client;
 
 import com.example.mynpc.MyNpcMod;
 import com.example.mynpc.core.WandMode;
+import com.example.mynpc.core.HudText;
 import com.example.mynpc.platform.network.PlacePayloads;
 import com.example.mynpc.platform.registry.ModItems;
 import com.google.gson.JsonParser;
@@ -32,6 +33,7 @@ private static long barUntil = 0;
 private static boolean wasHolding = false;
 private static final List<BlockPos> routeNodes = new ArrayList<>();
 private static long tick = 0;
+public static int hudBottom = 24;
 private ClientWand() {}
 
 public static WandMode mode() { return mode;}
@@ -108,10 +110,15 @@ var g = event.getGuiGraphics();
 int w = mc.getWindow().getGuiScaledWidth();
 // 第 1 行：工具狀態
 if (!hud.isBlank()) {
-int tw = mc.font.width(hud);
-g.fill(w / 2 - tw / 2 - 6, 8, w / 2 + tw / 2 + 6, 24, 0xA0000000);
-g.drawString(mc.font, hud, w / 2 - tw / 2, 12, 0xFFE8A0);
-}
+var lines = HudText.wrap(hud, Math.max(80, w - 16));
+int tw = lines.stream().mapToInt(mc.font::width).max().orElse(0);
+tw = Math.min(tw, w - 12);
+int bh = lines.size() * 11 + 5;
+hudBottom = 8 + bh;
+g.fill(w / 2 - tw / 2 - 6, 8, w / 2 + tw / 2 + 6, 8 + bh, 0xA0000000);
+for (int i = 0; i < lines.size(); i++)
+g.drawString(mc.font, lines.get(i), w / 2 - mc.font.width(lines.get(i)) / 2, 11 + i * 11, 0xFFE8A0);
+} else hudBottom = 24;
 // 切換橫條：5 模式白話一排＋當前模式左右鍵說明，閃 1.5 秒
 if (System.currentTimeMillis() <= barUntil) {
 StringBuilder sb = new StringBuilder();
@@ -119,11 +126,12 @@ for (WandMode m: WandMode.values())
 sb.append(m == mode? "【" + m.label + "】": m.label).append(" ");
 String bar = sb.toString().strip();
 String desc = mode.label + "：" + mode.hint;
-int tw = Math.max(mc.font.width(bar), mc.font.width(desc));
+var descLines = HudText.wrap(desc, Math.max(80, w - 16));
+int tw = Math.min(Math.max(mc.font.width(bar), descLines.stream().mapToInt(mc.font::width).max().orElse(0)), w - 12);
 int y = mc.getWindow().getGuiScaledHeight() - 84;
-g.fill(w / 2 - tw / 2 - 8, y - 4, w / 2 + tw / 2 + 8, y + 26, 0xC0000000);
+g.fill(w / 2 - tw / 2 - 8, y - 4, w / 2 + tw / 2 + 8, y + 14 + descLines.size() * 11, 0xC0000000);
 g.drawString(mc.font, bar, w / 2 - mc.font.width(bar) / 2, y, 0xFFFFFF);
-g.drawString(mc.font, desc, w / 2 - mc.font.width(desc) / 2, y + 12, 0xFFE8A0);
+for (int i = 0; i < descLines.size(); i++) g.drawString(mc.font, descLines.get(i), w / 2 - mc.font.width(descLines.get(i)) / 2, y + 12 + i * 11, 0xFFE8A0);
 }
 }
 }

@@ -1,6 +1,7 @@
 package com.example.mynpc.platform.client;
 
 import com.example.mynpc.MyNpcMod;
+import com.example.mynpc.core.HudText;
 import com.example.mynpc.platform.entity.CustomNpc;
 import com.example.mynpc.platform.network.PlacePayloads;
 import com.example.mynpc.platform.registry.ModItems;
@@ -69,8 +70,11 @@ public final class ClientDiagnosis {
         Minecraft mc = Minecraft.getInstance();
         var g = event.getGuiGraphics();
         int w = mc.getWindow().getGuiScaledWidth();
-        int tw = mc.font.width(line);
-        g.fill(w / 2 - tw / 2 - 6, 26, w / 2 + tw / 2 + 6, 42, 0xA0000000);
-        g.drawString(mc.font, line, w / 2 - tw / 2, 30, 0xFFFFFF);
+        var lines = HudText.wrap(line, Math.max(80, w - 16));
+        int tw = Math.min(lines.stream().mapToInt(mc.font::width).max().orElse(0), w - 12);
+        int y = ClientWand.hudBottom + 2;
+        g.fill(w / 2 - tw / 2 - 6, y, w / 2 + tw / 2 + 6, y + lines.size() * 11 + 5, 0xA0000000);
+        for (int i = 0; i < lines.size(); i++)
+            g.drawString(mc.font, lines.get(i), w / 2 - mc.font.width(lines.get(i)) / 2, y + 3 + i * 11, 0xFFFFFF);
     }
 }

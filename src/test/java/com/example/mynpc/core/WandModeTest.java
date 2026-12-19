@@ -52,4 +52,15 @@ class WandModeTest {
                 false, false, false, "工作中", false, PlaceModel.roleShort("", ""));
         assertEquals("aa：工作中", Diagnosis.line(none));
     }
+
+    @org.junit.jupiter.api.Test
+    void hudWrapNeverExceedsScreen() {
+        String hud = WandMode.SPOT.hudLine("阿嬤商人・林好・店員", "aa");
+        for (int w : new int[]{480, 427, 320, 240}) {
+            var lines = HudText.wrap(hud, w - 16);
+            org.junit.jupiter.api.Assertions.assertFalse(lines.isEmpty());
+            for (String l : lines)
+                org.junit.jupiter.api.Assertions.assertTrue(HudText.estWidth(l) <= w - 16, w + ":" + l);
+        }
+    }
 }
