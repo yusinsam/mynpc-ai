@@ -368,6 +368,24 @@ public final class ModCommands {
                             .anyMatch(sl -> "手動站位:CLERK".equals(sl.label())
                                     && sl.pos().x() == manualFeet.getX()
                                     && sl.pos().z() == manualFeet.getZ());
+                    // alpha1.5 魔杖/裝備/職位顯示自檢
+                    worker.clearRoute();
+                    boolean wandRouteOk = worker.addRoutePoint(base.offset(1, 0, 1)).isEmpty()
+                            && worker.addRoutePoint(base.offset(3, 0, 1)).isEmpty()
+                            && worker.getRoutePoints().size() == 2
+                            && worker.removeRoutePointAt(base.offset(1, -1, 1)).isEmpty()
+                            && worker.getRoutePoints().size() == 1;
+                    String equipMsg = worker.equipTemplate("minecraft:iron_sword");
+                    boolean equipOk = equipMsg.contains("穿上")
+                            && worker.getMainHandItem().is(net.minecraft.world.item.Items.IRON_SWORD)
+                            && worker.equipTemplate("minecraft:command_block").contains("黑名單")
+                            && worker.equipTemplate("minecraft:bread").contains("不是可穿戴");
+                    worker.setCustomRoleName("廚師");
+                    boolean roleDisplayOk = "廚師".equals(worker.roleDisplayName());
+                    worker.setHealth(5.0F);
+                    worker.setBaseMaxHealth(60);
+                    boolean maxHealthOk = worker.getMaxHealth() >= 60 && worker.getHealth() < worker.getMaxHealth(); // 調高不補滿（缺血量保留）
+                    worker.setBaseMaxHealth(20);
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
                     boolean oldNpcsOk = allNpcs.stream()
@@ -393,6 +411,8 @@ public final class ModCommands {
                             + " homeKeptOk=" + homeKeptOk + " liveOk=" + liveOk
                             + " manualStandOk=" + manualStandOk + " manualErr=" + manualErr
                             + " workerStall=" + worker.getStallPos()
+                            + " wandRouteOk=" + wandRouteOk + " equipOk=" + equipOk
+                            + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;

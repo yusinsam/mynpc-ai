@@ -20,6 +20,18 @@ public final class PlaceModel {
             case NIGHT_WATCH -> "夜哨（站崗位守夜）";
         };
     }
+    /** 顯示用短職位名（診斷/HUD）：自訂名優先，沒職位回空字串不顯示。 */
+    public static String roleShort(String roleName, String customName) {
+        if (customName != null && !customName.isBlank()) return customName.strip();
+        if (roleName == null || roleName.isBlank()) return "";
+        return switch (roleName) {
+            case "OWNER" -> "店主";
+            case "CLERK" -> "店員";
+            case "WORKER" -> "工匠";
+            case "NIGHT_WATCH" -> "夜哨";
+            default -> roleName.strip();
+        };
+    }
     public static SlotType roleSlot(Role r) {
         return switch (r == null ? Role.CLERK : r) {
             case OWNER, CLERK -> SlotType.COUNTER;

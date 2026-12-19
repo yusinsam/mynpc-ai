@@ -1,0 +1,49 @@
+package com.example.mynpc.core;
+
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+import com.example.mynpc.core.WandMode.Target;
+
+class WandModeTest {
+    @Test void defaultInspectAndCycleWraps() {
+        assertEquals(WandMode.INSPECT, WandMode.fromName(null));
+        assertEquals(WandMode.INSPECT, WandMode.fromName("亂寫"));
+        assertEquals(WandMode.PLACE, WandMode.INSPECT.cycle(1));
+        assertEquals(WandMode.BIND, WandMode.INSPECT.cycle(-1));
+        assertEquals(WandMode.INSPECT, WandMode.BIND.cycle(1));
+    }
+    /** 統一極性：左=主要/設定、右=次要/移除。 */
+    @Test void leftPrimaryRightSecondary() {
+        assertEquals("select", WandMode.INSPECT.actionFor(Target.NPC, true, false));
+        assertEquals("edit", WandMode.INSPECT.actionFor(Target.NPC, false, false));
+        assertEquals("corner1", WandMode.PLACE.actionFor(Target.BLOCK, true, false));
+        assertEquals("corner2", WandMode.PLACE.actionFor(Target.BLOCK, false, false));
+        assertEquals("radius", WandMode.PLACE.actionFor(Target.BLOCK, true, true));
+        assertEquals("set_spot", WandMode.SPOT.actionFor(Target.BLOCK, true, false));
+        assertEquals("clear_spot", WandMode.SPOT.actionFor(Target.BLOCK, false, false));
+        assertEquals("route_add", WandMode.ROUTE.actionFor(Target.BLOCK, true, false));
+        assertEquals("route_remove", WandMode.ROUTE.actionFor(Target.BLOCK, false, false));
+        assertEquals("bind", WandMode.BIND.actionFor(Target.NPC, true, false));
+        assertEquals("unbind", WandMode.BIND.actionFor(Target.NPC, false, false));
+        assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, true, false));
+        assertEquals("none", WandMode.INSPECT.actionFor(Target.BLOCK, false, false));
+    }
+    @Test void panelAndUndo() {
+        assertEquals("panel", WandMode.PLACE.actionFor(Target.AIR, false, true));
+        assertEquals("undo", WandMode.PLACE.actionFor(Target.AIR, true, true));
+        assertEquals("state", WandMode.PLACE.actionFor(Target.AIR, false, false));
+        assertTrue(WandMode.ROUTE.hudLine("米米", "").contains("L加節點 R移除節點"));
+    }
+    @Test void diagnosisShowsRole() {
+        var s = new Diagnosis.State("aa", "我的建築", false, false, false, false,
+                false, false, false, "工作中", false, "店主");
+        assertEquals("aa・店主：工作中（我的建築）", Diagnosis.line(s));
+        var custom = new Diagnosis.State("aa", "我的建築", false, false, false, false,
+                false, false, false, "工作中", false,
+                PlaceModel.roleShort("CLERK", "廚師"));
+        assertTrue(Diagnosis.line(custom).startsWith("aa・廚師："));
+        var none = new Diagnosis.State("aa", "", false, false, false, false,
+                false, false, false, "工作中", false, PlaceModel.roleShort("", ""));
+        assertEquals("aa：工作中", Diagnosis.line(none));
+    }
+}

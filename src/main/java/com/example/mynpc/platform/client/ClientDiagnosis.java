@@ -70,7 +70,7 @@ public final class ClientDiagnosis {
         var g = event.getGuiGraphics();
         int w = mc.getWindow().getGuiScaledWidth();
         int tw = mc.font.width(line);
-        g.fill(w / 2 - tw / 2 - 6, 8, w / 2 + tw / 2 + 6, 24, 0xA0000000);
-        g.drawString(mc.font, line, w / 2 - tw / 2, 12, 0xFFFFFF);
+        g.fill(w / 2 - tw / 2 - 6, 26, w / 2 + tw / 2 + 6, 42, 0xA0000000);
+        g.drawString(mc.font, line, w / 2 - tw / 2, 30, 0xFFFFFF);
     }
 }

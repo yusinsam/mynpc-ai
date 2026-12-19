@@ -63,7 +63,13 @@ public final class ClientPayloadHandlers {
     }
     public static void placeResult(com.example.mynpc.platform.network.PlacePayloads.Result payload) {
         var mc = Minecraft.getInstance();
-        if ("diagnosis".equals(payload.kind())) {
+        if ("wand".equals(payload.kind())) {
+            ClientWand.applyState(payload.json());
+        } else if ("route_nodes".equals(payload.kind())) {
+            ClientWand.applyRouteNodes(payload.json());
+        } else if ("wand_panel".equals(payload.kind())) {
+            mc.setScreen(new WandModeScreen(payload.json()));
+        } else if ("diagnosis".equals(payload.kind())) {
             ClientDiagnosis.apply(payload.json());
         } else if ("my_places".equals(payload.kind())) {
             if (mc.screen instanceof PlaceScreen screen) screen.applyResult(payload);

@@ -70,6 +70,7 @@ public class CreateNpcScreen extends Screen {
     private boolean schedulePage = false;
     private boolean tradePage = false;
     private boolean interactionPage = false; // 1.15 身分互動多選＋血量
+    private boolean equipmentPage = false; // alpha1.5 裝備分頁（只限編輯已選NPC）
     private int initialProfessionIdx = -1; // 編輯時職業沒換就保留原作息/交易
     private String schedulePreset = "profession"; // profession/early/nightowl/guard/custom
     private int workStartHour = 6, workEndHour = 18, sleepStartHour = 22;
@@ -259,9 +260,10 @@ public class CreateNpcScreen extends Screen {
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
         if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 4 * (h + g) - g + g + (h + g) + 2 * (h + g) - g + g + h; // 預設2列+物品4列+手持上架1列+2滑桿+返回
         if (interactionPage) return 11 + 2 * (h + g) - g + g + 11 + (h + g) - g + g + h + g + h; // 互動2列+血量預設1列+滑桿+返回
+        if (equipmentPage) return 11 + 5 * (h + g) - g + g + h; // 裝備範本4列+清除+返回
         if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
-        // 基本頁：3 標籤＋9 列（名字/人設/AI/弱點/外觀職業/行為/作息交易/互動血量/進階）
-        return 33 + 9 * h + 8 * g;
+        // 基本頁：3 標籤＋9 列，編輯時多 1 列裝備分頁入口
+        return 33 + (editUuid == null ? 9 : 10) * h + (editUuid == null ? 8 : 9) * g;
     }
 
     private void computeLayout() {
@@ -290,7 +292,7 @@ public class CreateNpcScreen extends Screen {
     private String pageKey() {
         return skinPage ? "skin" : professionPage ? "prof" : factionPage ? "faction"
                 : behaviorPage ? "behavior" : schedulePage ? "schedule" : tradePage ? "trade"
-                : interactionPage ? "interaction"
+                : interactionPage ? "interaction" : equipmentPage ? "equipment"
                 : advancedPage ? "advanced" : "basic";
     }
 
@@ -328,6 +330,7 @@ public class CreateNpcScreen extends Screen {
         else if (schedulePage) initSchedule();
         else if (tradePage) initTrade();
         else if (interactionPage) initInteraction();
+        else if (equipmentPage) initEquipment();
         else if (!advancedPage) initBasic();
         else initAdvanced();
         for (var child : children()) {
@@ -411,10 +414,52 @@ public class CreateNpcScreen extends Screen {
                     saveBoxes(); interactionPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         y += h + g;
+        if (editUuid != null) {
+            addRenderableWidget(Button.builder(Component.literal("🛡 裝備分頁（範本複製穿上，不耗背包）→"), b -> {
+                        saveBoxes(); equipmentPage = true; rebuildWidgets();
+                    }).bounds(x, y, w, h).build());
+            y += h + g;
+        }
         addRenderableWidget(Button.builder(Component.literal("進階設定（特質/耐心/秘密/勢力）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         setInitialFocus(nameBox);
+    }
+
+    /** alpha1.5 裝備分頁：只限編輯已選 NPC，範本複製穿上不耗背包，
+     * Server 重驗 OP/槽位/黑名單。世界點擊不扒裝。 */
+    private void initEquipment() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = "裝備範本（點了直接穿上，複製的不耗你背包）"; label1Y = y; label2 = ""; y += 11;
+        String[][] templates = {
+                {"minecraft:iron_sword", "鐵劍（主手）"}, {"minecraft:diamond_sword", "鑽石劍（主手）"},
+                {"minecraft:shield", "盾牌（副手）"}, {"minecraft:iron_helmet", "鐵頭盔"},
+                {"minecraft:iron_chestplate", "鐵胸甲"}, {"minecraft:iron_leggings", "鐵護腿"},
+                {"minecraft:iron_boots", "鐵靴子"}, {"minecraft:diamond_chestplate", "鑽石胸甲"}};
+        int half = (w - 6) / 2;
+        for (int i = 0; i < templates.length; i++) {
+            String item = templates[i][0];
+            addRenderableWidget(Button.builder(Component.literal(templates[i][1]), b -> {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new com.example.mynpc.platform.network.PlacePayloads.Action(
+                                "equip_template", "{\"npcUuid\":\"" + editUuid
+                                        + "\",\"item\":\"" + item + "\"}"));
+                statusLine = "已送出穿裝備（看聊天訊息確認）";
+            }).bounds(x + (i % 2) * (half + 6), y + (i / 2) * (h + g), half, h).build());
+        }
+        y += 4 * (h + g);
+        addRenderableWidget(Button.builder(Component.literal("清除全部裝備"), b -> {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    new com.example.mynpc.platform.network.PlacePayloads.Action(
+                            "equip_template", "{\"npcUuid\":\"" + editUuid
+                                    + "\",\"item\":\"clear\"}"));
+            statusLine = "已送出清除裝備";
+        }).bounds(x, y, w, h).build());
+        y += h + g;
+        addRenderableWidget(Button.builder(Component.literal("← 回基本設定"), b -> {
+            equipmentPage = false; rebuildWidgets();
+        }).bounds(x, y, w, h).build());
     }
 
     /** 職業列表頁：全部 9 種一次攤開，點哪個選哪個，選完回基本頁。 */

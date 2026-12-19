@@ -23,7 +23,7 @@ public class PlaceScreen extends Screen {
     private int bindHomeIdx = 0;
     // 下拉選單（alpha1.3 取代循環按鈕）：可捲動、Scale 適配
     private String openDropdown = null;
-    private int dropdownScroll = 0, dropdownX, dropdownY, dropdownW, dropdownVis = 0;
+    private int dropdownScroll = 0, dropdownX, dropdownY, dropdownW, dropdownVis = 0, dropdownSelected = -1;
     private List<String> dropdownOptions = List.of();
     private java.util.function.IntConsumer dropdownPick = i -> {};
     private int step = 0; // 0認領 1身分 2積木 3細項 4生成
@@ -47,6 +47,8 @@ public class PlaceScreen extends Screen {
     private final List<JsonObject> bindNpcs = new ArrayList<>();
     private int bindNpcIdx = 0, bindPlaceIdx = 0;
     private PlaceModel.Role bindRole = PlaceModel.Role.CLERK;
+    private String bindCustomRole = "";
+    private EditBox customRoleBox;
     private final String spawnToken = java.util.UUID.randomUUID().toString();
     private boolean spawnSent = false;
 
@@ -134,13 +136,13 @@ public class PlaceScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal("取消"), b -> onClose())
                     .bounds(x + w - 104, height - 52, 104, rowH()).build());
         } else if (step == 1) {
-            String[] skeletons = {"普通居民（什麼都不勾）", "店主（賣東西＋睡覺）", "工匠（做事＋睡覺）"};
+            String[] skeletons = {"普通居民（什麼都不勾）", "店主（櫃台賣東西）", "工匠（工位做事）"};
             for (int i = 0; i < skeletons.length; i++) {
                 final int idx = i;
                 addRenderableWidget(Button.builder(Component.literal(skeletons[i]), b -> {
                     cards.clear();
-                    if (idx == 1) cards.addAll(EnumSet.of(RoleArchetype.Card.COUNTER, RoleArchetype.Card.NIGHT_REST));
-                    if (idx == 2) cards.addAll(EnumSet.of(RoleArchetype.Card.WORK_SPOT, RoleArchetype.Card.NIGHT_REST));
+                    if (idx == 1) cards.addAll(EnumSet.of(RoleArchetype.Card.COUNTER));
+                    if (idx == 2) cards.addAll(EnumSet.of(RoleArchetype.Card.WORK_SPOT));
                     status = "選好了，下面取名字、寫一句他是誰";
                 }).bounds(x + i * (w / 3), y, w / 3 - 4, rowH()).build());
             }
@@ -184,7 +186,7 @@ public class PlaceScreen extends Screen {
             }).bounds(x, y, w, rowH()).build());
             y += rowH() + 4;
             addRenderableWidget(Button.builder(Component.literal(
-                    (liveAtWork ? "☑ 住店裡（睡商店的床）" : "☐ 住店裡（不勾就不睡商店，晚上回自己家/原地休息）")), b -> {
+                    (liveAtWork ? "☑ 住店裡（睡商店的床）" : "☐ 住店裡（睡覺地點獨立選：不勾預設回自己家睡）")), b -> {
                 liveAtWork = !liveAtWork; init();
             }).bounds(x, y, w, rowH()).build());
             navButtons(x, w, () -> true);
@@ -342,9 +344,15 @@ public class PlaceScreen extends Screen {
                         bindPlaceIdx, i -> bindPlaceIdx = i);
             }
             y += rowH() + 6;
-            addDropdown("role", x, y, w, "分工：" + PlaceModel.roleLabel(bindRole),
+            addDropdown("role", x, y, w, "職位：" + PlaceModel.roleLabel(bindRole),
                     Arrays.stream(PlaceModel.Role.values()).map(PlaceModel::roleLabel).toList(),
                     bindRole.ordinal(), i -> bindRole = PlaceModel.Role.values()[i]);
+            y += rowH() + 6;
+            customRoleBox = new EditBox(font, x, y, w, rowH(), Component.literal("自訂職位名"));
+            customRoleBox.setValue(bindCustomRole); customRoleBox.setMaxLength(16);
+            customRoleBox.setHint(Component.literal("自訂職位名（可空白，例：廚師/保全/接待，顯示用）"));
+            customRoleBox.setResponder(v -> bindCustomRole = v);
+            addRenderableWidget(customRoleBox);
             y += rowH() + 6;
             addDropdown("sleep", x, y, w, "晚上睡哪：" + PlaceModel.sleepLabel(bindSleep),
                     Arrays.stream(PlaceModel.SleepMode.values()).map(PlaceModel::sleepLabel).toList(),
@@ -374,6 +382,7 @@ public class PlaceScreen extends Screen {
                 o.addProperty("npcUuid", bindNpcs.get(bindNpcIdx).get("uuid").getAsString());
                 o.addProperty("placeId", bindPlaces.get(bindPlaceIdx).get("id").getAsString());
                 o.addProperty("role", bindRole.name());
+                o.addProperty("customRole", bindCustomRole.strip());
                 o.addProperty("sleepMode", bindSleep.name());
                 if (bindSleep == PlaceModel.SleepMode.HOME && !bindPlaces.isEmpty())
                     o.addProperty("homePlaceId", bindPlaces.get(
@@ -454,7 +463,7 @@ public class PlaceScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal(label + " ▼"), b -> {
             if (key.equals(openDropdown)) { openDropdown = null; }
             else {
-                openDropdown = key; dropdownOptions = options; dropdownPick = pick;
+                openDropdown = key; dropdownOptions = options; dropdownPick = pick; dropdownSelected = selected;
                 dropdownX = x; dropdownW = w;
                 // alpha1.4：下拉在畫面下半部時往上翻，不超出畫面底部被切掉
                 int step = rowH() + 1;
@@ -684,16 +693,31 @@ public class PlaceScreen extends Screen {
         g.fill(x, 8, x + pw(), height - 8, 0xC0000000);
         super.render(g, mouseX, mouseY, pt);
         if (openDropdown != null) {
+            // alpha1.5：下拉全不透明深色底＋亮邊框＋最高 z 序，
+            // 底下頁面文字完全不透出，選項高對比白字
             int vis = Math.min(dropdownVis, dropdownOptions.size());
-            g.fill(dropdownX - 2, dropdownY - 2, dropdownX + dropdownW + 2,
-                    dropdownY + vis * (rowH() + 1) + 2, 0xE0101010);
-            // 底色蓋住後重畫選項文字（按鈕已在 super.render 畫過，補一層可讀性）
+            int top = dropdownY - 2, bottom = dropdownY + vis * (rowH() + 1) + 2;
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 400);
+            g.fill(dropdownX - 2, top, dropdownX + dropdownW + 2, bottom, 0xFF101418);
+            g.fill(dropdownX - 2, top, dropdownX + dropdownW + 2, top + 1, 0xFFFFD75E);
+            g.fill(dropdownX - 2, bottom - 1, dropdownX + dropdownW + 2, bottom, 0xFFFFD75E);
+            g.fill(dropdownX - 2, top, dropdownX - 1, bottom, 0xFFFFD75E);
+            g.fill(dropdownX + dropdownW + 1, top, dropdownX + dropdownW + 2, bottom, 0xFFFFD75E);
             for (int i = 0; i < vis; i++) {
                 int idx = dropdownScroll + i;
                 if (idx >= dropdownOptions.size()) break;
-                g.drawString(font, font.plainSubstrByWidth(dropdownOptions.get(idx), dropdownW - 16),
-                        dropdownX + 8, dropdownY + i * (rowH() + 1) + (rowH() - 8) / 2, 0xFFFFFF);
+                int ry = dropdownY + i * (rowH() + 1);
+                boolean hover = mouseX >= dropdownX && mouseX < dropdownX + dropdownW
+                        && mouseY >= ry && mouseY < ry + rowH();
+                if (hover) g.fill(dropdownX, ry, dropdownX + dropdownW, ry + rowH(), 0xFF2A4A7F);
+                if (idx == dropdownSelected)
+                    g.fill(dropdownX, ry, dropdownX + 3, ry + rowH(), 0xFFFFD75E);
+                String text = (idx == dropdownSelected ? "✔ " : "   ") + dropdownOptions.get(idx);
+                g.drawString(font, font.plainSubstrByWidth(text, dropdownW - 16),
+                        dropdownX + 8, ry + (rowH() - 8) / 2, 0xFFFFFFFF);
             }
+            g.pose().popPose();
         }
         String title = switch (step) {
             case 0 -> "第1步：存好這間店（先不用派人）";

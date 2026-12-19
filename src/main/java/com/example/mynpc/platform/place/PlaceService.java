@@ -88,6 +88,35 @@ public final class PlaceService {
         return "圈好了（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
     }
     public static Bounds pending(UUID player) { return PENDING.get(player); }
+    /** alpha1.5 建築模式左鍵=角1（統一極性，左設定右完成）。 */
+    public static String wandCorner1(ServerPlayer player, BlockPos pos) {
+        CORNER1.put(player.getUUID(), pos.immutable());
+        PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
+        return "角1記好了（金色標記），右鍵點建築對角完成圈選"
+                + (saved == null ? "" : "（這裡已存店面「" + saved.name() + "」，不用重圈）");
+    }
+    /** alpha1.5 建築模式右鍵=角2完成圈選。 */
+    public static String wandCorner2(ServerPlayer player, BlockPos pos) {
+        BlockPos first = CORNER1.remove(player.getUUID());
+        if (first == null) return "還沒記角1：先左鍵點建築第一個角，再右鍵點對角";
+        Bounds b = new Bounds(
+                new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
+                        Math.min(first.getZ(), pos.getZ())),
+                new BlockPos(Math.max(first.getX(), pos.getX()), Math.max(first.getY(), pos.getY()),
+                        Math.max(first.getZ(), pos.getZ())));
+        if (b.max().getX() - b.min().getX() + 1 > PlaceModel.MAX_X
+                || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
+                || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
+            return "圈太大了（最多寬32、高16、深32格），左鍵重新記角1";
+        PENDING.put(player.getUUID(), b);
+        return "圈好了（藍色框就是範圍），按 N「繼續認領剛圈的建築」掃描存店";
+    }
+    /** alpha1.5 建築模式 Shift+左鍵=中心半徑 8。 */
+    public static String wandRadius(ServerPlayer player, BlockPos pos) {
+        PENDING.put(player.getUUID(),
+                new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8)));
+        return "已用中心半徑 8 格圈好（藍色框），按 N「繼續認領剛圈的建築」掃描存店";
+    }
     public static void setPending(UUID player, Bounds b) { PENDING.put(player, b); }
 
     /** 掃描結果：候選＋因區塊未載入略過的格數（不強載，略過要明講不假裝掃完）。 */

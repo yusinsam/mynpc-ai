@@ -256,6 +256,8 @@ public final class ModNetworking {
                         try { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.valueOf(
                                 o.has("sleepMode") ? o.get("sleepMode").getAsString() : "NONE"); }
                         catch (Exception e) { sleepMode = com.example.mynpc.core.PlaceModel.SleepMode.NONE; }
+                        npc.setCustomRoleName(o.has("customRole")
+                                ? o.get("customRole").getAsString() : "");
                         String msg = com.example.mynpc.platform.place.PlaceService
                                 .bindExisting(level, npc, place, role, sleepMode,
                                         o.has("homePlaceId") ? o.get("homePlaceId").getAsString() : "");
@@ -278,6 +280,26 @@ public final class ModNetworking {
                                 new PlacePayloads.Result("bindable",
                                         com.example.mynpc.platform.place.PlaceService.bindableJson(level)));
                     }
+                    case "equip_template" -> {
+                        // alpha1.5 裝備只限編輯視窗分頁：OP 已在入口重驗，
+                        // 這裡再驗 NPC 存在，槽位/黑名單由 equipTemplate 重驗
+                        var ent = level.getEntity(java.util.UUID.fromString(
+                                o.has("npcUuid") ? o.get("npcUuid").getAsString() : ""));
+                        if (!(ent instanceof CustomNpc npc)) {
+                            sendPlaceError(player, "找不到這位 NPC（可能不在附近或未載入）"); return;
+                        }
+                        String item = o.has("item") ? o.get("item").getAsString() : "";
+                        String text = "clear".equals(item) ? npc.clearEquipment()
+                                : npc.equipTemplate(item);
+                        player.sendSystemMessage(Component.literal("【裝備分頁】" + text));
+                    }
+                    case "wand_cycle" -> com.example.mynpc.platform.place.WandService
+                            .cycle(player, o.has("dir") ? o.get("dir").getAsInt() : 1);
+                    case "wand_mode" -> com.example.mynpc.platform.place.WandService
+                            .setMode(player, o.has("mode") ? o.get("mode").getAsString() : "");
+                    case "wand_undo" -> com.example.mynpc.platform.place.WandService.undo(player);
+                    case "wand_state" -> com.example.mynpc.platform.place.WandService
+                            .sendState(player);
                     case "diagnose" -> {
                         String line = diagnose(player, o);
                         net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
@@ -341,7 +363,7 @@ public final class ModNetworking {
                 return com.example.mynpc.core.Diagnosis.line(new com.example.mynpc.core.Diagnosis.State(
                         npc.getNpcName(), placeName, npc.isSleeping(), npc.isTradingNow(),
                         counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase,
-                        badStand));
+                        badStand, npc.roleDisplayName()));
             }
         } catch (Exception ignored) { }
         return "";

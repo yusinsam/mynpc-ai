@@ -1,0 +1,68 @@
+package com.example.mynpc.core;
+
+/** alpha1.5 魔杖 5 模式（借 Taterzens「先選 NPC 再編輯」＋投影模組木棒手感，
+* 操作邏輯自創、不抄程式碼）：預設診斷唯讀防誤觸，蹲下滾輪切換。
+* 統一極性（組長審查）：左鍵 L＝主要/設定、右鍵 R＝次要/移除。
+* 注意：與 alpha1.3「右鍵點地面設站位」相反，站位改左鍵設定、右鍵移除。
+* 純邏輯：模式循環＋點擊分流，Server 與 Client 共用同一份判定。 */
+public enum WandMode {
+INSPECT("診斷", "L選NPC R開編輯"),
+PLACE("建築", "L角1 R角2（Shift+L半徑8）"),
+SPOT("點位", "L設站位 R移除站位"),
+ROUTE("路線", "L加節點 R移除節點"),
+BIND("綁定", "L綁定 R解綁");
+
+public final String label;
+public final String hint;
+WandMode(String label, String hint) { this.label = label; this.hint = hint;}
+
+public static WandMode fromName(String name) {
+if (name!= null) for (WandMode m: values()) if (m.name().equals(name)) return m;
+return INSPECT;
+}
+/** 蹲下滾輪切換：dir>0 下一個、dir<0 上一個，循環。 */
+public WandMode cycle(int dir) {
+int n = values().length;
+return values()[Math.floorMod(ordinal() + (dir >= 0? 1: -1), n)];
+}
+public enum Target { BLOCK, NPC, AIR}
+/** 點擊分流：左=主要/設定、右=次要/移除（回傳動作代號）。 */
+public String actionFor(Target target, boolean leftClick, boolean shift) {
+if (target == Target.AIR) {
+if (shift && leftClick) return "undo";
+if (shift) return "panel";
+return "state";
+}
+if (target == Target.NPC) {
+if (leftClick) return this == BIND? "bind": "select";
+return switch (this) {
+case INSPECT -> "edit";
+case BIND -> "unbind";
+default -> "select";
+};
+}
+// BLOCK
+if (leftClick) return switch (this) {
+case PLACE -> shift? "radius": "corner1";
+case SPOT -> "set_spot";
+case ROUTE -> "route_add";
+case BIND -> "pick_place";
+case INSPECT -> "none";
+};
+return switch (this) {
+case PLACE -> "corner2";
+case SPOT -> "clear_spot";
+case ROUTE -> "route_remove";
+case BIND -> "clear_place";
+case INSPECT -> "none";
+};
+}
+/** HUD 第一行：模式＋選取對象＋L/R 操作提示。 */
+public String hudLine(String selectedNpc, String activePlace) {
+StringBuilder sb = new StringBuilder("");
+if (selectedNpc!= null &&!selectedNpc.isBlank()) sb.append("選取：").append(selectedNpc).append(" ");
+if (activePlace!= null &&!activePlace.isBlank()) sb.append("店面：").append(activePlace).append(" ");
+sb.append(hint).append("（蹲下滾輪切模式）");
+return sb.toString();
+}
+}

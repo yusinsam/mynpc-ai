@@ -225,6 +225,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String archetypeId = "";
     private String dangerMode = "FLEE";
     private String placeRole = ""; // 店主/店員/工匠/夜哨（PlaceModel.Role 名稱，舊存檔空）
+    private String customRoleName = ""; // alpha1.5 自訂職位顯示名（廚師/保全…），空=用預設職位名
     private boolean freeAiChat = true;
     private BlockPos workSpotPos;
     private BlockPos postPos;
@@ -321,6 +322,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return "";
     }
     public void clearRoute() { routePoints.clear(); routeIndex = 0; routeDirection = 1; routeDwellUntilTick = -1; routeNavTarget = null; }
+    /** alpha1.5 魔杖路線編輯：左鍵點節點（腳下格或其下方地板）移除該節點。 */
+    public String removeRoutePointAt(BlockPos pos) {
+        if (pos == null) return "座標無效";
+        int idx = routePoints.indexOf(pos);
+        if (idx < 0) idx = routePoints.indexOf(pos.above());
+        if (idx < 0) return "這格沒有路線節點（左鍵點發光的節點格移除）";
+        routePoints.remove(idx);
+        routeIndex = Math.min(routeIndex, Math.max(0, routePoints.size() - 1));
+        routeNavTarget = null;
+        LOGGER.info("[MyNPC] route remove npc={} points={}", data.name, routePoints.size());
+        return "";
+    }
     public void setRoutePingPong(boolean pingPong) { routePingPong = pingPong; routeDirection = 1; }
     public String routeInfo() {
         if (routePoints.isEmpty()) return "路線=無（用 /mynpc route \"<名>\" add 站在定點加點）";
@@ -419,10 +432,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         freeAiChat = freeAi;
     }
     public String getPlaceRole() { return placeRole; }
+    public String getCustomRoleName() { return customRoleName; }
+    public void setCustomRoleName(String name) {
+        customRoleName = name == null ? "" : name.strip();
+        if (customRoleName.length() > 16) customRoleName = customRoleName.substring(0, 16);
+    }
+    /** 顯示用職位名（診斷/HUD）：自訂優先，沒職位回空。 */
+    public String roleDisplayName() {
+        return com.example.mynpc.core.PlaceModel.roleShort(placeRole, customRoleName);
+    }
     public void setPlaceRole(String role) { placeRole = role == null ? "" : role; }
     /** 解綁場所：清場所指派與站位，NPC 本人/記憶/交易表保留。 */
     public void clearPlaceAssignment() {
-        placeId = ""; archetypeId = ""; placeRole = "";
+        placeId = ""; archetypeId = ""; placeRole = ""; customRoleName = "";
         workSpotPos = null; postPos = null; clearStall();
         // 離開商店只清工作；住家綁定保留，住店裡則改不指定
         if ("WORK".equals(sleepMode)) { sleepMode = "NONE"; sleepPos = null; }
@@ -693,6 +715,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     public NpcData getData() { return data; }
     public int getSkinId() { return this.entityData.get(SKIN_ID); }
+    public String getPersonaPrompt() { return data.personaPrompt; }
     /** 1.13a：classic/slim，SynchedEntityData 同步，多人一致。 */
     public String getSkinModel() { return this.entityData.get(SKIN_MODEL); }
     public boolean isSlimSkin() { return "slim".equals(getSkinModel()); }
@@ -1910,6 +1933,32 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return old;
     }
 
+    /** alpha1.5 編輯視窗裝備分頁：複製範本穿上（不耗玩家背包、dropChance 0）。
+     * Server 重驗：黑名單、槽位合法（武器主手/盾副手/盔甲對應欄），不合法回錯誤不動。 */
+    public String equipTemplate(String itemId) {
+        if (this.level().isClientSide) return "只能在 Server 操作";
+        String id = com.example.mynpc.core.TradeItemPolicy.normalize(itemId);
+        if (id.isEmpty() || com.example.mynpc.core.TradeItemPolicy.isBlacklisted(id))
+            return "這個物品不能當裝備範本（黑名單）";
+        var item = BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(id));
+        if (item == net.minecraft.world.item.Items.AIR) return "找不到這個物品";
+        ItemStack copy = new ItemStack(item);
+        net.minecraft.world.entity.EquipmentSlot slot = equipmentSlotFor(copy);
+        if (slot == null) return copy.getHoverName().getString() + " 不是可穿戴裝備";
+        this.setItemSlot(slot, copy);
+        this.setDropChance(slot, 0.0F);
+        LOGGER.info("[MyNPC] equip template npc={} slot={} item={}", data.name, slot.getName(), id);
+        return data.name + " 穿上 " + copy.getHoverName().getString() + "（範本複製，不耗背包）";
+    }
+    /** alpha1.5 裝備分頁清除全部裝備（範本複製的直接移除，不掉落）。 */
+    public String clearEquipment() {
+        if (this.level().isClientSide) return "只能在 Server 操作";
+        for (net.minecraft.world.entity.EquipmentSlot slot
+                : net.minecraft.world.entity.EquipmentSlot.values())
+            this.setItemSlot(slot, ItemStack.EMPTY);
+        return data.name + " 裝備全部清除了";
+    }
+
     /** 玩家蹲下手持裝備右鍵換裝：舊裝備還玩家（背包滿就掉地上），私訊告知。 */
     public String giveEquipment(ServerPlayer player) {
         ItemStack held = player.getMainHandItem();
@@ -2568,23 +2617,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 ChatService.replyPrivate(serverPlayer, this, ChatService.sanitize(msg, 300));
                 return InteractionResult.SUCCESS;
             }
-            // 玩家給裝備：蹲下＋手持武器/盔甲/盾右鍵 = 換裝（舊裝備還玩家）。
-            // 空手或拿其他東西蹲下右鍵仍是編輯介面，不衝突。
-            if (player.isShiftKeyDown()
-                    && (equipmentSlotFor(player.getMainHandItem()) != null
-                        || isRangedWeapon(player.getMainHandItem()))) {
-                if (!serverPlayer.hasPermissions(2)
-                        && !(isHired() && serverPlayer.getUUID().equals(getEmployerUuid()))) {
-                    serverPlayer.sendSystemMessage(Component.literal(
-                            "只有 OP 或他的雇主能幫他換裝備"));
-                    return InteractionResult.SUCCESS;
-                }
-                String msg = giveEquipment(serverPlayer);
-                if (!msg.isBlank()) {
-                    serverPlayer.sendSystemMessage(Component.literal(ChatService.sanitize(msg, 300)));
-                }
-                return InteractionResult.SUCCESS;
-            }
+            // alpha1.5 裝備穿脫只限編輯視窗裝備分頁，世界點擊不扒裝/不換裝。
             // 1.0 編輯：Shift+右鍵開編輯介面（需 OP 2）；一般右鍵聊天。
             if (player.isShiftKeyDown()) {
                 if (serverPlayer.hasPermissions(2)) {
@@ -3705,6 +3738,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             tag.putString("ArchetypeId", archetypeId);
             tag.putString("DangerMode", dangerMode);
             tag.putString("PlaceRole", placeRole);
+            tag.putString("CustomRoleName", customRoleName);
             tag.putBoolean("FreeAiChat", freeAiChat);
             if (workSpotPos != null) tag.putLong("WorkSpotPos", workSpotPos.asLong());
             if (postPos != null) tag.putLong("PostPos", postPos.asLong());
@@ -3997,6 +4031,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         archetypeId = tag.getString("ArchetypeId");
         dangerMode = tag.contains("DangerMode") ? tag.getString("DangerMode") : "FLEE";
         placeRole = tag.getString("PlaceRole");
+        customRoleName = tag.getString("CustomRoleName");
         freeAiChat = !tag.contains("FreeAiChat") || tag.getBoolean("FreeAiChat");
         workSpotPos = tag.contains("WorkSpotPos") ? BlockPos.of(tag.getLong("WorkSpotPos")) : null;
         postPos = tag.contains("PostPos") ? BlockPos.of(tag.getLong("PostPos")) : null;
