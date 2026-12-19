@@ -477,12 +477,29 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 工作時間回攤位：走回站位、站好面向櫃台外（有玩家靠近就看玩家）。 */
     private boolean stallBehavior(ServerLevel level) {
         if (stallPos == null) return false;
-        // alpha1.6：水平距離算到站（舊 2.25 含 Y 差，偏一格就停）；站那格中心 0.6 內才算到
+        // alpha1.7 到站精準但不僵硬：偏離超過1格才拉回格中心；
+        // 1格內允許小幅自然晃動/偶爾挪步再回中心附近、轉頭看人，不釘死
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
-        if (sdx * sdx + sdz * sdz > 0.36D || Math.abs(this.getY() - stallPos.getY()) > 0.6D) {
+        double distSq = sdx * sdx + sdz * sdz;
+        if (distSq > 1.0D || Math.abs(this.getY() - stallPos.getY()) > 0.6D) {
             this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 1.0D);
+        } else if (distSq > 0.09D) {
+            // 0.3~1格：不急著拉回，偶爾（約每8秒一小段）慢慢挪回中心附近
+            long phase = Math.floorMod(level.getGameTime() + Math.floorMod(getUUID().hashCode(), 160), 160);
+            if (phase < 30) this.getNavigation().moveTo(
+                    stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 0.4D);
+            else this.getNavigation().stop();
+            Player near0 = level.getNearestPlayer(this, 6.0D);
+            if (near0 != null && !near0.isSpectator())
+                this.getLookControl().setLookAt(near0, 30.0F, 30.0F);
         } else {
-            this.getNavigation().stop();
+            // 到站後偶爾小挪步晃一下（中心±0.25格），比較真實不僵硬
+            long swayPhase = Math.floorMod(level.getGameTime() + Math.floorMod(getUUID().hashCode(), 200), 200);
+            if (swayPhase == 0) {
+                double ang = Math.floorMod(getUUID().hashCode() / 7 + level.getGameTime() / 200, 8) * Math.PI / 4;
+                this.getNavigation().moveTo(stallPos.getX() + 0.5D + Math.cos(ang) * 0.25D,
+                        stallPos.getY(), stallPos.getZ() + 0.5D + Math.sin(ang) * 0.25D, 0.35D);
+            } else if (swayPhase > 20) this.getNavigation().stop();
             Player near = level.getNearestPlayer(this, 6.0D);
             if (near != null && !near.isSpectator()) {
                 this.getLookControl().setLookAt(near, 30.0F, 30.0F);
@@ -2882,6 +2899,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (gt % 100 == offset) RelationService.syncRegistry(serverLevel, this);
         if (gt % 20 == offset % 20) RelationService.socialTick(serverLevel, this);
         if (serverLevel.getGameTime() % 20 == 0) contractTick(serverLevel);
+        // alpha1.7：同店站位同格自癒（舊存檔擠櫃台），10秒節流+UUID錯峰
+        if (serverLevel.getGameTime() % 200 == Math.floorMod(getUUID().hashCode(), 200))
+            com.example.mynpc.platform.place.PlaceService.rebalanceIfDuplicate(serverLevel, this);
         // 審查第 4/6 項：交易中狀態變化關介面（死亡/打烊/好感拒絕/走遠/玩家已關介面清鎖）
         if (tradingPlayer != null) {
             // 開介面後 1 秒寬限：封包/選單同步未完成時 menuGone 不誤關（閃退主因之一）
@@ -3030,9 +3050,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
                 if (spot != null) {
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
-                    if (pdx * pdx + pdz * pdz > 0.36D || Math.abs(this.getY() - spot.getY()) > 0.6D) {
+                    double pdSq = pdx * pdx + pdz * pdz;
+                    if (pdSq > 1.0D || Math.abs(this.getY() - spot.getY()) > 0.6D) {
                         this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
                                 spot.getZ() + 0.5D, 1.0D);
+                    } else if (pdSq > 0.09D
+                            && Math.floorMod(level.getGameTime()
+                                    + Math.floorMod(getUUID().hashCode(), 160), 160) < 30) {
+                        // 1格內偶爾慢慢挪回中心附近，其餘時間自然站著晃
+                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                                spot.getZ() + 0.5D, 0.4D);
                     } else {
                         this.getNavigation().stop();
                     }

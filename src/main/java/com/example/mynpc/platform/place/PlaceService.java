@@ -268,10 +268,7 @@ public final class PlaceService {
             boundSlot = counter.get().id();
         } else if (arch.cards().contains(RoleArchetype.Card.COUNTER))
             LOGGER.warn("[MyNPC] resident no counter place={} npc={}", fresh.id(), arch.name());
-        fresh.firstSlot(PlaceModel.SlotType.WORK_SPOT).ifPresent(
-                slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setWorkSpot(w); });
-        fresh.firstSlot(PlaceModel.SlotType.POST).ifPresent(
-                slot -> { BlockPos w = standPos(level, fresh, slot, occupied); occupied.add(w); npc.setPost(w); });
+        // alpha1.7：一人只佔自己分工那一格，不再同時佔工位+崗位擠掉同店其他人
         // 睡覺解耦：預設不睡商店；明確住店裡才綁商店床
         if (liveAtWork) {
             var bed = fresh.firstSlot(PlaceModel.SlotType.BED);
@@ -321,6 +318,7 @@ public final class PlaceService {
         PlaceData.get(level).assign(npc.getUUID(),
                 new PlaceModel.Binding(fresh.id(), arch.id(), PlaceModel.Role.OWNER, boundSlot,
                         "", liveAtWork ? PlaceModel.SleepMode.WORK : PlaceModel.SleepMode.NONE));
+        rebalanceStands(level, fresh);
         LOGGER.info("[MyNPC] resident spawned npc={} place={} archetype={} cards={}",
                 arch.name(), fresh.id(), arch.id(), arch.cards());
         return npc;
@@ -349,19 +347,8 @@ public final class PlaceService {
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(),
                 place.dimension(), place.min(), place.max(), slots, place.noRandomEvents());
         PlaceData.get(level).put(updated);
-        Set<BlockPos> occupied = new HashSet<>();
-        for (CustomNpc n : allNpcs(level)) {
-            if (!place.id().equals(n.getPlaceId())
-                    || !role.name().equals(n.getPlaceRole())) continue;
-            BlockPos stand = occupied.isEmpty() ? feet
-                    : standPos(level, updated, slots.get(0), occupied);
-            occupied.add(stand);
-            switch (role) {
-                case OWNER, CLERK -> n.setStall(stand, place.name(), standYaw(place, slots.get(0), stand));
-                case WORKER -> n.setWorkSpot(stand);
-                case NIGHT_WATCH -> n.setPost(stand);
-            }
-        }
+        // 手動格給該分工第一位（UUID序穩定），同分工其他人依序分配旁邊格不重疊
+        rebalanceStands(level, updated, true);
         LOGGER.info("[MyNPC] manual stand place={} role={} feet={}", place.id(), role, feet);
         return null;
     }
@@ -563,11 +550,103 @@ public final class PlaceService {
         npc.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         PlaceData.get(level).assign(npc.getUUID(),
                 new PlaceModel.Binding(fresh.id(), npc.getArchetypeId(), r, slotId, homeId, sm));
+        rebalanceStands(level, fresh);
         LOGGER.info("[MyNPC] npc bound npc={} place={} role={} slot={} sleep={} home={}",
                 npc.getNpcName(), fresh.id(), r, slotId, sm, homeId);
         return npc.getNpcName() + " 已加入「" + fresh.name() + "」當"
                 + PlaceModel.roleLabel(r) + (slot.isEmpty() ? "（這裡還沒有對應位置，先在店裡待著）" : "")
                 + sleepNote;
+    }
+    /** 主站位（依分工）：店主/店員=櫃台攤位、工匠=工位、夜哨=崗位。 */
+    public static BlockPos primaryStand(CustomNpc n) {
+        return switch (n.getPlaceRole() == null ? "" : n.getPlaceRole()) {
+            case "WORKER" -> n.getWorkSpotPos();
+            case "NIGHT_WATCH" -> n.getPostPos();
+            default -> n.getStallPos();
+        };
+    }
+    private static PlaceModel.Role roleOf(CustomNpc n) {
+        try { return PlaceModel.Role.valueOf(n.getPlaceRole()); }
+        catch (Exception e) { return PlaceModel.Role.CLERK; }
+    }
+    private static void applyStand(PlaceModel.Place place, CustomNpc n, BlockPos stand) {
+        // 一人一格：清掉非分工的舊站位，避免一人佔多格擠掉別人
+        switch (roleOf(n)) {
+            case OWNER, CLERK -> {
+                var slot = preferredSlot(place, roleOf(n));
+                n.setStall(stand, place.name(),
+                        slot.map(sl -> standYaw(place, sl, stand)).orElse(Float.NaN));
+                n.setWorkSpot(null); n.setPost(null);
+            }
+            case WORKER -> { n.setWorkSpot(stand); n.setPost(null); n.clearStall(); }
+            case NIGHT_WATCH -> { n.setPost(stand); n.setWorkSpot(null); n.clearStall(); }
+        }
+    }
+    public static void rebalanceStands(ServerLevel level, PlaceModel.Place place) {
+        rebalanceStands(level, place, false);
+    }
+    /** alpha1.7 同場所站位分配：每人不同站格、櫃台相鄰格依序分配不重疊、保持間距。
+     * UUID 排序決定先後（重啟穩定）；已站穩且不撞格不貼鄰的保留原格不亂搬，
+     * 舊存檔同格擠一起的只留第一位、其他人改分配旁邊合格格。
+     * forceManual=true（剛設手動站位）時該分工第一位強制站手動格。 */
+    /** 站位優先權：店長 > 店員 > 工匠 > 夜哨，同級 UUID 序（重啟穩定）。 */
+    private static int rolePriority(CustomNpc n) {
+        return switch (roleOf(n)) {
+            case OWNER -> 0;
+            case CLERK -> 1;
+            case WORKER -> 2;
+            case NIGHT_WATCH -> 3;
+        };
+    }
+    public static void rebalanceStands(ServerLevel level, PlaceModel.Place place, boolean forceManual) {
+        if (place == null) return;
+        PlaceModel.Place fresh = refreshStatus(level, place);
+        List<CustomNpc> residents = allNpcs(level).stream()
+                .filter(n -> fresh.id().equals(n.getPlaceId()))
+                .sorted(java.util.Comparator.comparingInt(PlaceService::rolePriority)
+                        .thenComparing(n -> n.getUUID().toString()))
+                .toList();
+        if (residents.isEmpty()) return;
+        Set<BlockPos> taken = new HashSet<>();
+        Set<CustomNpc> done = new HashSet<>();
+        // 手動站位格先保留給該分工第一位（玩家明確指定，不被優先權搶走）
+        for (CustomNpc n : residents) {
+            var slot = preferredSlot(fresh, roleOf(n));
+            if (slot.isEmpty() || slot.get().label() == null
+                    || !slot.get().label().startsWith("手動站位:")) continue;
+            if (residents.stream().filter(m -> roleOf(m) == roleOf(n)).findFirst()
+                    .map(m -> m != n).orElse(true)) continue;
+            BlockPos exact = new BlockPos(slot.get().pos().x(), slot.get().pos().y(), slot.get().pos().z());
+            if (!taken.contains(exact) && isFlatStand(level, exact)) {
+                taken.add(exact); done.add(n); applyStand(fresh, n, exact);
+            }
+        }
+        // 依優先權依序分配：櫃台最佳格先店長、再店員，工匠次之，夜哨最後；
+        // standPos 候選排序確定性，同成員同地形重啟分配一致；有人離開釋放後自動遞補
+        for (CustomNpc n : residents) {
+            if (done.contains(n)) continue;
+            var slot = preferredSlot(fresh, roleOf(n));
+            if (slot.isEmpty()) continue;
+            BlockPos stand = standPos(level, fresh, slot.get(), taken);
+            taken.add(stand);
+            applyStand(fresh, n, stand);
+            LOGGER.info("[MyNPC] stand assigned place={} npc={} role={} stand={}",
+                    fresh.id(), n.getNpcName(), roleOf(n), stand.toShortString());
+        }
+    }
+    /** 舊存檔同格自癒：與同店其他人主站位完全同格才觸發重排（tick 節流呼叫）。 */
+    public static void rebalanceIfDuplicate(ServerLevel level, CustomNpc npc) {
+        if (npc.getPlaceId() == null || npc.getPlaceId().isBlank()) return;
+        BlockPos mine = primaryStand(npc);
+        if (mine == null) return;
+        boolean dup = allNpcs(level).stream().anyMatch(o -> o != npc
+                && npc.getPlaceId().equals(o.getPlaceId()) && mine.equals(primaryStand(o)));
+        if (!dup) return;
+        PlaceModel.Place pl = PlaceData.get(level).place(npc.getPlaceId());
+        if (pl != null) {
+            LOGGER.info("[MyNPC] duplicate stand healed place={} stand={}", pl.id(), mine.toShortString());
+            rebalanceStands(level, pl);
+        }
     }
     /** 場所內挑一張床（一人一張優先，沒有就共用第一張；沒有床回 null）。 */
     private static BlockPos pickBed(ServerLevel level, PlaceModel.Place place, CustomNpc npc) {
@@ -589,6 +668,10 @@ public final class PlaceService {
         String placeId = npc.getPlaceId();
         PlaceData.get(level).unassign(npc.getUUID());
         npc.clearPlaceAssignment();
+        // 有人離開釋放站格，同店其他人重排（已站穩的不亂搬）
+        PlaceModel.Place pl = placeId == null || placeId.isBlank() ? null
+                : PlaceData.get(level).place(placeId);
+        if (pl != null) rebalanceStands(level, pl);
         LOGGER.info("[MyNPC] npc unbound npc={} wasPlace={}", npc.getNpcName(), placeId);
         return npc.getNpcName() + " 已離開場所，之後不會再回店裡站崗";
     }

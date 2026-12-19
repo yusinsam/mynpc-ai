@@ -451,6 +451,30 @@ public final class ModCommands {
                             com.example.mynpc.core.PlaceModel.Role.OWNER, manualCell);
                     boolean manualExactOk = manualStairErr == null
                             && manualCell.equals(worker.getStallPos());
+                    // alpha1.7 同店多人站位：3人同櫃台站格互異；強制同格自癒；離開釋放後新人可用
+                    var stairNow = com.example.mynpc.platform.place.PlaceData.get(level)
+                            .place("slice1_stair_shop");
+                    var mate1 = com.example.mynpc.platform.place.PlaceService.spawnResident(
+                            level, 0, stairNow, clerkArch, false);
+                    var mate2 = com.example.mynpc.platform.place.PlaceService.spawnResident(
+                            level, 0, stairNow, clerkArch, false);
+                    var trio = new java.util.HashSet<>(java.util.List.of(
+                            worker.getStallPos(), mate1.getStallPos(), mate2.getStallPos()));
+                    boolean trioOk = trio.size() == 3;
+                    // 模擬舊存檔兩人同格 -> 自癒重排互異
+                    mate2.setStall(mate1.getStallPos(), stairNow.name(), Float.NaN);
+                    com.example.mynpc.platform.place.PlaceService.rebalanceIfDuplicate(level, mate2);
+                    boolean dupHealOk = !mate2.getStallPos().equals(mate1.getStallPos())
+                            && !mate2.getStallPos().equals(worker.getStallPos());
+                    // 一人離開釋放站格，新人綁入站格仍互異
+                    var freed = mate1.getStallPos();
+                    com.example.mynpc.platform.place.PlaceService.unbind(level, mate1);
+                    com.example.mynpc.platform.place.PlaceService.bindExisting(level, mate1,
+                            stairNow, com.example.mynpc.core.PlaceModel.Role.CLERK);
+                    boolean releaseOk = mate1.getStallPos() != null
+                            && !mate1.getStallPos().equals(worker.getStallPos())
+                            && !mate1.getStallPos().equals(mate2.getStallPos());
+                    boolean multiStandOk = trioOk && dupHealOk && releaseOk;
                     com.example.mynpc.platform.place.PlaceService.deletePlace(level, "slice1_stair_shop");
                     var allNpcs = level.getEntities(
                             com.example.mynpc.platform.registry.ModEntities.NPC.get(), e -> true);
@@ -480,6 +504,7 @@ public final class ModCommands {
                             + " wandRouteOk=" + wandRouteOk + " equipOk=" + equipOk
                             + " roleDisplayOk=" + roleDisplayOk + " maxHealthOk=" + maxHealthOk + " scheduleOk=" + scheduleOk + " stairStandOk=" + stairStandOk + " autoStand=" + autoStand
                             + " stallYaw=" + autoYaw + " manualExactOk=" + manualExactOk
+                            + " multiStandOk=" + multiStandOk + " trioStands=" + trio
                             + " npcs=" + allNpcs.size() + " oldNpcsOk=" + oldNpcsOk;
                     ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
                     return 1;
