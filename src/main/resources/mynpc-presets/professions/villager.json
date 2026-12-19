@@ -59,5 +59,6 @@
     }
   ],
   "hire": null,
-  "hireLines": null
+  "hireLines": null,
+  "canFight": false
 }

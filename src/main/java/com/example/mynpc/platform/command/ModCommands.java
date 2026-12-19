@@ -475,11 +475,22 @@ public final class ModCommands {
                             && !mate1.getStallPos().equals(worker.getStallPos())
                             && !mate1.getStallPos().equals(mate2.getStallPos());
                     boolean multiStandOk = trioOk && dupHealOk && releaseOk;
+                    // alpha1.10 夜哨只派戰鬥標籤：非戰鬥被擋不改狀態，雇傭兵放行
+                    String roleBeforeNight = worker.getPlaceRole();
+                    String rejectMsg = com.example.mynpc.platform.place.PlaceService.bindExisting(
+                            level, worker, stairNow,
+                            com.example.mynpc.core.PlaceModel.Role.NIGHT_WATCH,
+                            com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
+                    boolean nightRejectOk = !worker.canFight()
+                            && rejectMsg.contains("夜哨要能打的人")
+                            && roleBeforeNight.equals(worker.getPlaceRole())
+                            && !worker.isNightWatch();
+                    worker.setProfession("雇傭兵");
                     // alpha1.8 夜哨晚上站崗不睡白天休息；住家選「無」清住家就近休息不崩
                     com.example.mynpc.platform.place.PlaceService.bindExisting(level, worker,
                             stairNow, com.example.mynpc.core.PlaceModel.Role.NIGHT_WATCH,
                             com.example.mynpc.core.PlaceModel.SleepMode.HOME, "slice1_home");
-                    boolean nightWatchOk = worker.isNightWatch()
+                    boolean nightWatchOk = nightRejectOk && worker.canFight() && worker.isNightWatch()
                             && worker.effectivePhaseAt(18000) == com.example.mynpc.core.Depth.Phase.WORK
                             && worker.effectivePhaseAt(6000) == com.example.mynpc.core.Depth.Phase.REST
                             && worker.getPostPos() != null;

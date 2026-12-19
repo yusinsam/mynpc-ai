@@ -80,5 +80,6 @@
     "dismiss": "好，自己小心。",
     "refuse": "今天不行。",
     "busy": "我已經答應別人了。"
-  }
+  },
+  "canFight": false
 }

@@ -307,6 +307,8 @@ public final class PresetStore {
             com.google.gson.JsonObject o = new com.google.gson.JsonObject();
             o.addProperty("id", pr.id());
             o.addProperty("name", pr.name() == null || pr.name().isBlank() ? pr.id() : pr.name());
+            o.addProperty("canFight", com.example.mynpc.core.PlaceModel
+                    .canFightProfession(pr.id(), pr.name(), pr.canFight()));
             arr.add(o); seen.add(id);
         }
         professions.values().stream()
@@ -316,6 +318,8 @@ public final class PresetStore {
                     com.google.gson.JsonObject o = new com.google.gson.JsonObject();
                     o.addProperty("id", pr.id());
                     o.addProperty("name", (pr.name() == null || pr.name().isBlank() ? pr.id() : pr.name()) + "（自訂）");
+                    o.addProperty("canFight", com.example.mynpc.core.PlaceModel
+                            .canFightProfession(pr.id(), pr.name(), pr.canFight()));
                     arr.add(o);
                 });
         return arr.toString();
@@ -484,7 +488,22 @@ public final class PresetStore {
                 trades, parseQuests(root, id), hire,
                 parseHireLines(root), parseEquipment(root), source,
                 boolOrNull(root, "canTrade"), boolOrNull(root, "canHire"),
-                boolOrNull(root, "canRevive"), parseParticleSkills(root, id)).clamped();
+                boolOrNull(root, "canRevive"), parseCanFight(root),
+                parseParticleSkills(root, id)).clamped();
+    }
+
+    /** 戰鬥標籤：canFight 明寫優先；或 tags 含 combat/fight。都沒寫回 null 用內建分類推導。 */
+    private static Boolean parseCanFight(JsonObject root) {
+        Boolean v = boolOrNull(root, "canFight");
+        if (v != null) return v;
+        try {
+            if (root.has("tags") && root.get("tags").isJsonArray())
+                for (JsonElement el : root.getAsJsonArray("tags")) {
+                    String t = el.getAsString().strip().toLowerCase();
+                    if (t.equals("combat") || t.equals("fight") || t.equals("canfight")) return true;
+                }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private static Boolean boolOrNull(JsonObject root, String key) {

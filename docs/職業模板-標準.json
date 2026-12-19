@@ -1,6 +1,6 @@
 {
-    "_defaultBehavior\u53ea\u80fd": "STAY\u5f85\u8457 / PATROL\u5de1\u908f / WANDER\u904a\u8d70 / HOME\u5b88\u5bb6 / SCHEDULE\u7167\u4f5c\u606f",
-    "_hire\u7bc4\u4f8b": {
+    "_defaultBehavior只能": "STAY待著 / PATROL巡邏 / WANDER遊走 / HOME守家 / SCHEDULE照作息",
+    "_hire範例": {
         "combat": true,
         "durationMinutes": 10,
         "followDistance": 4,
@@ -14,14 +14,14 @@
         "renewable": true,
         "teleportCatchUp": false
     },
-    "_\u8aaa\u660e": "\u8907\u88fd\u9019\u4efd\u6539\u540d\u70ba <id>.json\uff0c\u7167 docs/\u8077\u696d\u8a2d\u8a08SOP.md \u586b\u3002\u5e95\u7dda\u958b\u982d\u7684\u6b04\u4f4d\u904a\u6232\u6703\u5ffd\u7565\uff0c\u586b\u5b8c\u53ef\u522a\u3002",
+    "_說明": "複製這份改名為 <id>.json，照 docs/職業設計SOP.md 填。底線開頭的欄位遊戲會忽略，填完可刪。",
     "activityRadius": 16,
     "canHire": false,
     "canRevive": false,
     "canTrade": true,
     "defaultBehavior": "HOME",
     "depth": {
-        "_temperament": "0~4\uff0c3\u4ee5\u4e0a\u58de\u813e\u6c23\uff08\u8010\u5fc3\u6b78\u96f6\u53ef\u80fd\u653b\u64ca\u60f9\u4ed6\u7684\u4eba\uff09",
+        "_temperament": "0~4，3以上壞脾氣（耐心歸零可能攻擊惹他的人）",
         "patienceMax": 60,
         "temperament": 2
     },
@@ -33,13 +33,13 @@
     "hireLines": null,
     "id": "my_profession",
     "idleLines": [
-        "\u9592\u7f6e\u53f0\u8a5e\u4e00\u53e5\u3002",
-        "\u6700\u591a\u75598\u53e5\uff0c\u77ed\u53e5\u53e3\u8a9e\u3002"
+        "閒置台詞一句。",
+        "最多留8句，短句口語。"
     ],
-    "name": "\u6211\u7684\u8077\u696d",
+    "name": "我的職業",
     "particleSkills": [
         {
-            "_\u767d\u540d\u55ae": "particle/trigger\u53ea\u80fd\u7528SOP\u7b2c6\u7bc0\u6e05\u55ae\uff0c\u6700\u591a4\u689d\uff0c\u7c92\u5b50\u53ea\u662f\u7279\u6548\u6c92\u50b7\u5bb3",
+            "_白名單": "particle/trigger只能用SOP第6節清單，最多4條，粒子只是特效沒傷害",
             "count": 6,
             "intervalTicks": 40,
             "particle": "enchant",
@@ -62,11 +62,11 @@
                 "count": 2,
                 "item": "minecraft:emerald"
             },
-            "title": "\u4efb\u52d9\u6a19\u984c"
+            "title": "任務標題"
         }
     ],
     "schedule": {
-        "_\u6642\u9593": "tick\u5236 0=\u65e9\u4e0a6\u9ede 6000=\u4e2d\u5348 12000=\u508d\u665a6\u9ede 18000=\u534a\u591c\uff0c\u4e09\u6bb5\u5404\u81f3\u5c111000",
+        "_時間": "tick制 0=早上6點 6000=中午 12000=傍晚6點 18000=半夜，三段各至少1000",
         "homePos": "spawn",
         "restEnd": 13000,
         "restStart": 11000,
@@ -88,5 +88,6 @@
                 "item": "minecraft:bread"
             }
         }
-    ]
+    ],
+    "canFight": false
 }

@@ -225,4 +225,22 @@ class Slice1CoreTest {
         assertFalse(PlaceModel.sanitizePositionName("a|b").contains("|"));
         assertNull(PlaceModel.Position.decode(""));
     }
+
+    @Test void nightWatchOnlyCombatProfession() {
+        // 內建戰鬥分類
+        assertTrue(PlaceModel.canFightProfession("mercenary", "雇傭兵", null));
+        assertTrue(PlaceModel.canFightProfession("guard", "守衛", null));
+        assertTrue(PlaceModel.canFightProfession("mage", "魔法師", null));
+        assertTrue(PlaceModel.canFightProfession("", "士兵", null));
+        assertFalse(PlaceModel.canFightProfession("merchant", "商人", null));
+        assertFalse(PlaceModel.canFightProfession("priest", "牧師", null));
+        assertFalse(PlaceModel.canFightProfession("", "", null));
+        // 自訂職業明寫優先
+        assertTrue(PlaceModel.canFightProfession("chef", "廚師", true));
+        assertFalse(PlaceModel.canFightProfession("mercenary", "雇傭兵", false));
+        // 夜哨資格
+        assertFalse(PlaceModel.nightWatchAllowed(PlaceModel.Role.NIGHT_WATCH, false));
+        assertTrue(PlaceModel.nightWatchAllowed(PlaceModel.Role.NIGHT_WATCH, true));
+        assertTrue(PlaceModel.nightWatchAllowed(PlaceModel.Role.CLERK, false));
+    }
 }

@@ -17,11 +17,11 @@
     "hireLines": null,
     "id": "mage",
     "idleLines": [
-        "\u9b54\u529b\u4e0d\u662f\u62ff\u4f86\u70ab\u8000\u7684\uff0c\u662f\u62ff\u4f86\u89e3\u6c7a\u554f\u984c\u7684\u3002",
-        "\u60f3\u5b78\u6cd5\u8853\uff1f\u5148\u5b78\u6703\u8010\u5fc3\u3002",
-        "\u4eca\u5929\u7684\u661f\u8c61\u4e0d\u932f\uff0c\u9069\u5408\u505a\u5be6\u9a57\u3002"
+        "魔力不是拿來炫耀的，是拿來解決問題的。",
+        "想學法術？先學會耐心。",
+        "今天的星象不錯，適合做實驗。"
     ],
-    "name": "\u9b54\u6cd5\u5e2b",
+    "name": "魔法師",
     "particleSkills": [
         {
             "count": 6,
@@ -73,7 +73,7 @@
                 "count": 3,
                 "item": "minecraft:emerald"
             },
-            "title": "\u6536\u96c6\u9752\u91d1\u77f3"
+            "title": "收集青金石"
         }
     ],
     "schedule": {
@@ -110,5 +110,6 @@
                 "item": "minecraft:glowstone_dust"
             }
         }
-    ]
+    ],
+    "canFight": true
 }

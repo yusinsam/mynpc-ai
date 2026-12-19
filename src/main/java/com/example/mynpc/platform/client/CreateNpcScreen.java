@@ -144,6 +144,7 @@ public class CreateNpcScreen extends Screen {
                     var o = el.getAsJsonObject();
                     String id = o.get("id").getAsString();
                     String nm = o.has("name") ? o.get("name").getAsString() : id;
+                    if (o.has("canFight") && o.get("canFight").getAsBoolean()) nm += " ⚔戰鬥";
                     if (!id.isBlank()) professions.add(new String[]{id, nm});
                 }
             }

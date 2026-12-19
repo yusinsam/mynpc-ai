@@ -74,5 +74,6 @@
   "hireLines": null,
   "equipment": {
     "mainhand": "minecraft:iron_pickaxe"
-  }
+  },
+  "canFight": false
 }

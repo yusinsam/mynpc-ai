@@ -94,6 +94,32 @@ public final class PlaceModel {
     public static final String NO_HOME = "__none__";
     /** 夜哨晚上站崗不睡，派人介面不顯示晚上睡哪/住家選單。 */
     public static boolean needsSleepMenu(Role r) { return r != Role.NIGHT_WATCH; }
+    /** 戰鬥標籤（alpha1.10）：夜哨只派具攻擊能力的 NPC。
+     * 內建戰鬥職業：雇傭兵/守衛/士兵/魔法師/騎士/弓箭手/獵人等；
+     * 自訂職業在 JSON 寫 "canFight": true（或 "tags":["combat"]）即具戰鬥標籤，
+     * 明寫 canFight=false 則即使名稱像戰鬥職業也不算（尊重作者設定）。 */
+    public static final java.util.Set<String> FIGHT_PROFESSION_IDS = java.util.Set.of(
+            "mercenary", "guard", "soldier", "mage", "wizard", "knight",
+            "archer", "hunter", "paladin", "warrior", "fighter", "ranger");
+    public static final java.util.List<String> FIGHT_PROFESSION_NAMES = java.util.List.of(
+            "雇傭兵", "傭兵", "守衛", "士兵", "魔法師", "法師", "騎士", "聖騎士",
+            "弓箭手", "獵人", "戰士", "遊俠", "保全", "護衛");
+    public static boolean canFightProfession(String professionId, String professionName,
+                                             Boolean explicitCanFight) {
+        if (explicitCanFight != null) return explicitCanFight;
+        if (professionId != null && FIGHT_PROFESSION_IDS.contains(professionId.strip().toLowerCase()))
+            return true;
+        if (professionName != null)
+            for (String n : FIGHT_PROFESSION_NAMES)
+                if (professionName.contains(n)) return true;
+        return false;
+    }
+    /** 夜哨改派資格：非夜哨不限；夜哨必須具戰鬥標籤。 */
+    public static boolean nightWatchAllowed(Role r, boolean canFight) {
+        return r != Role.NIGHT_WATCH || canFight;
+    }
+    public static final String NIGHT_WATCH_REJECT =
+            "夜哨要能打的人（雇傭兵/士兵/魔法師這類有戰鬥標籤的職業），這位不行，換一位或改派其他職位";
     public static String sleepLabel(SleepMode m) {
         return switch (m == null ? SleepMode.NONE : m) {
             case HOME -> "回自己家睡（晚上回家、早上來上班）";

@@ -55,5 +55,6 @@
   },
   "equipment": {
     "mainhand": "minecraft:stone_sword"
-  }
+  },
+  "canFight": true
 }

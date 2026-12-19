@@ -2017,6 +2017,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public long getPaidUntilGameTime() { return paidUntilGameTime; }
     public EconomyPreset.HireDef getHireDef() { return hireDef; }
     public String getProfessionId() { return professionId; }
+    public String getProfessionName() { return data == null ? "" : data.profession; }
+    /** 戰鬥標籤（alpha1.10）：職業 JSON canFight/tags 優先，其次內建分類（雇傭兵/守衛/士兵/魔法師…），
+     * 守崗行為模塊也算能打。夜哨改派只限具此標籤者。 */
+    public boolean canFight() {
+        if (hasModule("guard_post")) return true;
+        Boolean explicit = null;
+        try {
+            var pr = com.example.mynpc.platform.config.PresetStore.profession(professionId);
+            if (pr != null) explicit = pr.canFight();
+        } catch (Exception ignored) {}
+        return com.example.mynpc.core.PlaceModel.canFightProfession(
+                professionId, getProfessionName(), explicit);
+    }
     public String getTemplateId() { return templateId; }
     public void setTemplateId(String id) { this.templateId = id == null ? "" : id; }
     public java.util.List<Relations.Edge> getRelations() { return java.util.List.copyOf(relations); }

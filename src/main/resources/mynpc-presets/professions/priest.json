@@ -7,6 +7,7 @@
  "canRevive": true,
  "canTrade": false,
  "canHire": false,
+ "canFight": false,
  "depth": {
   "patienceMax": 85,
   "temperament": 1,

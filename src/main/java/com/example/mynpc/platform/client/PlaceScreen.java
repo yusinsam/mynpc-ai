@@ -475,12 +475,28 @@ public class PlaceScreen extends Screen {
                         .bounds(x, y, w, rowH()).build());
             } else {
                 bindNpcIdx = Math.min(bindNpcIdx, bindNpcs.size() - 1);
+                boolean nightWatch = bindRole == PlaceModel.Role.NIGHT_WATCH;
+                var npcDisabled = new java.util.HashSet<Integer>();
+                var npcOpts = new ArrayList<String>();
+                for (int i = 0; i < bindNpcs.size(); i++) {
+                    var n = bindNpcs.get(i);
+                    boolean fight = n.has("canFight") && n.get("canFight").getAsBoolean();
+                    String prof = n.has("profession") ? n.get("profession").getAsString() : "";
+                    String label = n.get("name").getAsString()
+                            + (prof.isBlank() ? "" : "・" + prof)
+                            + (fight ? " ⚔戰鬥" : "")
+                            + (n.get("placeId").getAsString().isBlank()
+                                ? "（還沒派店）" : "（已在別間店，派來會換店）");
+                    if (nightWatch && !fight) {
+                        label += "（不能當夜哨：非戰鬥職業）";
+                        npcDisabled.add(i);
+                    }
+                    npcOpts.add(label);
+                }
                 addDropdown("npc", x, y, w,
-                        "人：" + bindNpcs.get(bindNpcIdx).get("name").getAsString(),
-                        bindNpcs.stream().map(n -> n.get("name").getAsString()
-                                + (n.get("placeId").getAsString().isBlank()
-                                    ? "（還沒派店）" : "（已在別間店，派來會換店）")).toList(),
-                        bindNpcIdx, i -> bindNpcIdx = i);
+                        "人：" + bindNpcs.get(bindNpcIdx).get("name").getAsString()
+                                + (nightWatch ? "（夜哨只派 ⚔戰鬥 的人）" : ""),
+                        npcOpts, bindNpcIdx, i -> bindNpcIdx = i, npcDisabled);
             }
             y += rowH() + 6;
             if (bindPlaces.isEmpty()) {
@@ -562,6 +578,11 @@ public class PlaceScreen extends Screen {
             addRenderableWidget(Button.builder(Component.literal("派他來這間店上班"), b -> {
                 if (bindNpcs.isEmpty() || bindPlaces.isEmpty()) {
                     status = "還沒選好人或店"; init(); return;
+                }
+                if (bindRole == PlaceModel.Role.NIGHT_WATCH
+                        && !(bindNpcs.get(bindNpcIdx).has("canFight")
+                             && bindNpcs.get(bindNpcIdx).get("canFight").getAsBoolean())) {
+                    status = PlaceModel.NIGHT_WATCH_REJECT; init(); return;
                 }
                 JsonObject o = new JsonObject();
                 o.addProperty("npcUuid", bindNpcs.get(bindNpcIdx).get("uuid").getAsString());
@@ -650,6 +671,12 @@ public class PlaceScreen extends Screen {
     private void addDropdown(String key, int x, int y, int w, String label,
                              List<String> options, int selected,
                              java.util.function.IntConsumer pick) {
+        addDropdown(key, x, y, w, label, options, selected, pick, java.util.Set.of());
+    }
+    private void addDropdown(String key, int x, int y, int w, String label,
+                             List<String> options, int selected,
+                             java.util.function.IntConsumer pick,
+                             java.util.Set<Integer> disabled) {
         addRenderableWidget(Button.builder(Component.literal(label + " ▼"), b -> {
             dropdown.toggle(key, x, y, w, rowH(), height, options, selected, pick);
             init();
@@ -659,10 +686,12 @@ public class PlaceScreen extends Screen {
             for (int i = 0; i < vis; i++) {
                 final int idx = dropdown.scroll + i;
                 if (idx >= options.size()) break;
-                addRenderableWidget(Button.builder(Component.literal(
+                var optBtn = Button.builder(Component.literal(
                         (idx == selected ? "✔ " : "   ") + options.get(idx)), b -> {
                     dropdown.close(); pick.accept(idx); init();
-                }).bounds(x, dropdown.y + i * (rowH() + 1), w, rowH()).build());
+                }).bounds(x, dropdown.y + i * (rowH() + 1), w, rowH()).build();
+                if (disabled.contains(idx)) optBtn.active = false; // 灰化不可選（如非戰鬥派夜哨）
+                addRenderableWidget(optBtn);
             }
         }
     }

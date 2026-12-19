@@ -533,8 +533,11 @@ public final class PlaceService {
     public static String bindExisting(ServerLevel level, CustomNpc npc,
                                       PlaceModel.Place place, PlaceModel.Role role,
                                       PlaceModel.SleepMode sleepMode, String homePlaceId) {
-        PlaceModel.Place fresh = refreshStatus(level, place);
         PlaceModel.Role r = role == null ? PlaceModel.Role.CLERK : role;
+        // alpha1.10 夜哨只派具攻擊能力 NPC（戰鬥標籤），server 攔截不改任何狀態
+        if (!PlaceModel.nightWatchAllowed(r, npc.canFight()))
+            return npc.getNpcName() + "（" + npc.getProfessionName() + "）" + PlaceModel.NIGHT_WATCH_REJECT;
+        PlaceModel.Place fresh = refreshStatus(level, place);
         Set<BlockPos> occupied = occupiedStands(level, fresh.id(), npc.getUUID());
         var slot = preferredSlot(fresh, r, npc.getCustomRoleName());
         npc.setPlaceAssignment(fresh.id(), npc.getArchetypeId(), "FLEE", npc.isFreeAiChat());
@@ -855,6 +858,8 @@ public final class PlaceService {
         PlaceModel.DutyMode dutyMode = PlaceModel.dutyModeFor(role);
         o.addProperty("uuid", n.getUUID().toString());
         o.addProperty("name", n.getNpcName());
+        o.addProperty("profession", n.getProfessionName());
+        o.addProperty("canFight", n.canFight());
         o.addProperty("placeId", n.getPlaceId());
         o.addProperty("role", n.getPlaceRole());
         o.addProperty("customRole", n.getCustomRoleName());

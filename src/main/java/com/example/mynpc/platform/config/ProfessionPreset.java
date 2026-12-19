@@ -18,7 +18,7 @@ public record ProfessionPreset(String id, String name, String defaultBehavior, i
                                List<EconomyPreset.QuestDef> quests, EconomyPreset.HireDef hire,
                                Map<String, String> hireLines, Map<String, String> equipment,
                                String sourceFile,
-                               Boolean canTrade, Boolean canHire, Boolean canRevive,
+                               Boolean canTrade, Boolean canHire, Boolean canRevive, Boolean canFight,
                                List<ParticleSkills.ParticleSkill> particleSkills) {
 
     public ProfessionPreset clamped() {
@@ -38,7 +38,7 @@ public record ProfessionPreset(String id, String name, String defaultBehavior, i
                 hireLines == null ? Map.of() : Map.copyOf(hireLines),
                 equipment == null ? Map.of() : Map.copyOf(equipment),
                 sourceFile == null ? "" : sourceFile,
-                canTrade, canHire, canRevive,
+                canTrade, canHire, canRevive, canFight,
                 ParticleSkills.normalize(particleSkills));
     }
 }
