@@ -3422,6 +3422,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     private String sayLine(ServerLevel level, String line) {
+        // 2.0.0-alpha0.1：睡著/作息睡眠時段不主動講話（閒置/社交/怕火怕水台詞全擋）；
+        // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
+        if (this.isSleeping() || isSleepPhase()) {
+            nextIdleTick = level.getGameTime() + 1200;
+            return "";
+        }
         // 私人台詞：只給 16 格內最近的一位玩家，不再附近廣播；對話中不插話。
         // 台詞過濾換行防冒充。
         if (!isConversing()) {
