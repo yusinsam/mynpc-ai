@@ -58,6 +58,17 @@ public final class ClientPayloadHandlers {
         }
     }
 
+    public static void openPlace(com.example.mynpc.platform.network.PlacePayloads.Open payload) {
+        Minecraft.getInstance().setScreen(new PlaceScreen(payload));
+    }
+    public static void placeResult(com.example.mynpc.platform.network.PlacePayloads.Result payload) {
+        var mc = Minecraft.getInstance();
+        if ("diagnosis".equals(payload.kind())) {
+            ClientDiagnosis.apply(payload.json());
+        } else if (mc.screen instanceof PlaceScreen screen) {
+            screen.applyResult(payload);
+        }
+    }
     public static void openEditGui(com.example.mynpc.platform.network.OpenEditGuiPayload payload) {
         Minecraft.getInstance().setScreen(new CreateNpcScreen(
                 payload.npcUuid(), payload.name(), payload.persona(), payload.skinId(),

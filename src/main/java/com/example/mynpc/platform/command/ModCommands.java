@@ -63,6 +63,70 @@ public final class ModCommands {
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("mynpc")
+                .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    ServerLevel level = ctx.getSource().getLevel() != null
+                            ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                    var base = ctx.getSource().getEntity() != null
+                            ? net.minecraft.core.BlockPos.containing(ctx.getSource().getPosition()).offset(2, 0, 2)
+                            : level.getSharedSpawnPos().offset(2, 0, 2);
+                    // 測試建築（僅此指令明確搭建）：地板+櫃台柵欄+鐵砧+床
+                    for (int dx = -2; dx <= 4; dx++) for (int dz = -2; dz <= 4; dz++)
+                        level.setBlock(base.offset(dx, -1, dz),
+                                net.minecraft.world.level.block.Blocks.OAK_PLANKS.defaultBlockState(), 3);
+                    level.setBlock(base, net.minecraft.world.level.block.Blocks.OAK_FENCE.defaultBlockState(), 3);
+                    level.setBlock(base.offset(2, 0, 0),
+                            net.minecraft.world.level.block.Blocks.ANVIL.defaultBlockState(), 3);
+                    var bedHead = base.offset(0, 0, 3);
+                    level.setBlock(bedHead, net.minecraft.world.level.block.Blocks.RED_BED.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.HEAD)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    level.setBlock(bedHead.south(), net.minecraft.world.level.block.Blocks.RED_BED.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.BedBlock.PART,
+                                    net.minecraft.world.level.block.state.properties.BedPart.FOOT)
+                            .setValue(net.minecraft.world.level.block.BedBlock.FACING,
+                                    net.minecraft.core.Direction.SOUTH), 3);
+                    var bounds = new com.example.mynpc.platform.place.PlaceService.Bounds(
+                            base.offset(-2, -1, -2), base.offset(4, 3, 5));
+                    long hashBefore = 0;
+                    for (var pos : net.minecraft.core.BlockPos.betweenClosed(bounds.min(), bounds.max()))
+                        hashBefore = hashBefore * 31 + level.getBlockState(pos).hashCode();
+                    var candidates = com.example.mynpc.platform.place.PlaceService.scan(level, bounds);
+                    long hashAfter = 0;
+                    for (var pos : net.minecraft.core.BlockPos.betweenClosed(bounds.min(), bounds.max()))
+                        hashAfter = hashAfter * 31 + level.getBlockState(pos).hashCode();
+                    java.util.List<com.example.mynpc.core.PlaceModel.Slot> slots = new java.util.ArrayList<>();
+                    int i = 0;
+                    for (var c : candidates) if (c.defaultChecked())
+                        slots.add(new com.example.mynpc.core.PlaceModel.Slot("slot" + (i++), c.type(),
+                                c.pos(), c.label(), com.example.mynpc.core.PlaceModel.SlotStatus.OK));
+                    var place = com.example.mynpc.core.PlaceModel.create("slice1_test_shop", "測試小店",
+                            level.dimension().location().toString(),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.min().getX(), bounds.min().getY(), bounds.min().getZ()),
+                            new com.example.mynpc.core.PlaceModel.Pos(bounds.max().getX(), bounds.max().getY(), bounds.max().getZ()),
+                            slots);
+                    com.example.mynpc.platform.place.PlaceData.get(level).put(place);
+                    var arch = com.example.mynpc.core.RoleArchetype.fromJson(
+                            "{\"id\":\"slice1_shopkeeper\",\"name\":\"測試店主\",\"cards\":[\"COUNTER\",\"WORK_SPOT\",\"NIGHT_REST\",\"DANGER\"],\"dangerMode\":\"FLEE\",\"freeAiChat\":true,\"trades\":[{\"item\":\"minecraft:bread\",\"price\":1,\"count\":1},{\"item\":\"nope:missing_food\",\"price\":1,\"count\":1}]}");
+                    String saveErr = com.example.mynpc.platform.place.PlaceService.saveArchetype(arch);
+                    var npc = com.example.mynpc.platform.place.PlaceService.spawnResident(level, 0, place, arch);
+                    // 敲掉櫃台 -> MISSING，資料不失
+                    level.setBlock(base, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                    var fresh = com.example.mynpc.platform.place.PlaceService.refreshStatus(level, place);
+                    boolean missing = fresh.slots().stream().anyMatch(sl ->
+                            sl.type() == com.example.mynpc.core.PlaceModel.SlotType.COUNTER
+                            && sl.status() == com.example.mynpc.core.PlaceModel.SlotStatus.MISSING);
+                    String msg = "[MyNPC] slice1test hashSame=" + (hashBefore == hashAfter)
+                            + " candidates=" + candidates.size() + " slots=" + slots.size()
+                            + " saveErr=" + saveErr + " npc=" + npc.getNpcName()
+                            + " placeId=" + npc.getPlaceId() + " trades=" + npc.tradeCount()
+                            + " canTrade=" + npc.canTrade() + " counterMissing=" + missing
+                            + " placeKept=" + (com.example.mynpc.platform.place.PlaceData.get(level)
+                                    .place("slice1_test_shop") != null);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                }))
                 .then(Commands.literal("kai").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel();
                     CustomNpc npc = ModEntities.NPC.get().create(level);

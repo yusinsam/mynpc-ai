@@ -53,7 +53,7 @@ public final class PlaceModel {
     /** 中心半徑圈選（預設 8、上限 16）；半徑夾限，體積仍受 create 上限管。 */
     public static Place createRadius(String id, String name, String dimension, Pos center, int radius,
                                      List<Slot> slots) {
-        int r = Math.max(1, Math.min(16, radius));
+        int r = Math.max(1, Math.min(15, radius)); // 半徑16直徑33超32上限，夾15
         return create(id, name, dimension,
                 new Pos(center.x() - r, center.y() - 3, center.z() - r),
                 new Pos(center.x() + r, center.y() + 5, center.z() + r), slots);

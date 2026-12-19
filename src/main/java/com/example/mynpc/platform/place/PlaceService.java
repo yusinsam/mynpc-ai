@@ -160,7 +160,10 @@ public final class PlaceService {
     /** 依藍圖＋場所生成 1 隻居民：櫃台->Stall、床->home、工位/崗位->站點，缺件降級 WARN。 */
     public static CustomNpc spawnResident(ServerPlayer player, PlaceModel.Place place,
                                           RoleArchetype.Archetype arch) {
-        ServerLevel level = player.serverLevel();
+        return spawnResident(player.serverLevel(), player.getYRot(), place, arch);
+    }
+    public static CustomNpc spawnResident(ServerLevel level, float yaw, PlaceModel.Place place,
+                                          RoleArchetype.Archetype arch) {
         PlaceModel.Place fresh = refreshStatus(level, place);
         BlockPos spawn = fresh.firstSlot(PlaceModel.SlotType.COUNTER)
                 .map(s -> new BlockPos(s.pos().x(), s.pos().y() + 1, s.pos().z()))
@@ -169,7 +172,7 @@ public final class PlaceService {
         String persona = arch.persona().isBlank()
                 ? "我是" + arch.name() + "，住在" + fresh.name() + "。" : arch.persona();
         CustomNpc npc = NpcSpawner.spawn(level, Vec3.atBottomCenterOf(spawn),
-                player.getYRot(), arch.name(), persona, arch.skinId());
+                yaw, arch.name(), persona, arch.skinId());
         npc.setPlaceAssignment(fresh.id(), arch.id(), arch.dangerMode().name(), arch.freeAiChat());
         // 積木落地：櫃台營業=攤位站位＋交易；工位=工作站點；夜晚休息=床邊 home；遇險=模塊
         fresh.firstSlot(PlaceModel.SlotType.COUNTER).ifPresentOrElse(
