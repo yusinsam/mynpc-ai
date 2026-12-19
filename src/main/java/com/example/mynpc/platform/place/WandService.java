@@ -59,6 +59,14 @@ return false;
 }
 public static void sendState(ServerPlayer p) {
 Session s = session(p.getUUID());
+// 選取人改名/換職位/消失時刷新顯示，不殘留舊名舊職位
+if (s.selectedNpc != null) {
+var e = p.serverLevel().getEntity(s.selectedNpc);
+if (e instanceof CustomNpc npc)
+s.selectedName = npc.roleDisplayName().isBlank() ? npc.getNpcName()
+        : npc.getNpcName() + "・" + npc.roleDisplayName();
+else { s.selectedNpc = null; s.selectedName = ""; }
+}
 JsonObject o = new JsonObject();
 o.addProperty("mode", s.mode.name());
 o.addProperty("label", s.mode.label);
@@ -73,15 +81,38 @@ sendState(p);
 }
 public static void cycle(ServerPlayer p, int dir) {
 if (!op(p)) return;
-session(p.getUUID()).mode = session(p.getUUID()).mode.cycle(dir);
+Session s = session(p.getUUID());
+s.mode = s.mode.cycle(dir);
+if (!s.mode.keepsSelection()) { s.selectedNpc = null; s.selectedName = ""; }
 sendState(p);
 sendRouteNodes(p);
 }
 public static void setMode(ServerPlayer p, String name) {
 if (!op(p)) return;
-session(p.getUUID()).mode = WandMode.fromName(name);
+Session s = session(p.getUUID());
+s.mode = WandMode.fromName(name);
+if (!s.mode.keepsSelection()) { s.selectedNpc = null; s.selectedName = ""; }
 sendState(p);
 sendRouteNodes(p);
+}
+/** alpha1.14 成員表點站位：選取對象同步成該成員（無成員清選取），HUD 不殘留舊人。 */
+public static void syncStandTarget(ServerPlayer p, String placeId, String placeName, String npcUuid) {
+Session s = session(p.getUUID());
+s.mode = WandMode.SPOT;
+s.activePlaceId = placeId == null ? "" : placeId;
+s.activePlaceName = placeName == null ? "" : placeName;
+s.selectedNpc = null; s.selectedName = "";
+try {
+if (npcUuid != null && !npcUuid.isBlank()) {
+var e = p.serverLevel().getEntity(UUID.fromString(npcUuid.strip()));
+if (e instanceof CustomNpc npc) {
+s.selectedNpc = npc.getUUID();
+s.selectedName = npc.roleDisplayName().isBlank() ? npc.getNpcName()
+        : npc.getNpcName() + "・" + npc.roleDisplayName();
+}
+}
+} catch (Exception ignored) {}
+sendState(p);
 }
 private static CustomNpc selected(ServerPlayer p) {
 Session s = session(p.getUUID());

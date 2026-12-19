@@ -63,4 +63,16 @@ class WandModeTest {
                 org.junit.jupiter.api.Assertions.assertTrue(HudText.estWidth(l) <= w - 16, w + ":" + l);
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void selectionNotStaleAcrossModes() {
+        org.junit.jupiter.api.Assertions.assertTrue(WandMode.INSPECT.hudLine("林好・店員", "aa").startsWith("選取：林好"));
+        String spot = WandMode.SPOT.hudLine("林好・店員", "aa");
+        org.junit.jupiter.api.Assertions.assertTrue(spot.startsWith("對象：林好"), spot);
+        org.junit.jupiter.api.Assertions.assertFalse(spot.contains("店面：aa"), spot);
+        org.junit.jupiter.api.Assertions.assertFalse(WandMode.PLACE.hudLine("林好・店員", "aa").contains("林好"));
+        org.junit.jupiter.api.Assertions.assertFalse(WandMode.BIND.hudLine("林好・店員", "aa").contains("林好"));
+        org.junit.jupiter.api.Assertions.assertFalse(WandMode.PLACE.keepsSelection());
+        org.junit.jupiter.api.Assertions.assertTrue(WandMode.SPOT.keepsSelection());
+    }
 }

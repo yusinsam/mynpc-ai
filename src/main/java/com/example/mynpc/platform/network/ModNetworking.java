@@ -208,6 +208,9 @@ public final class ModNetworking {
                         com.example.mynpc.platform.place.PlaceService
                                 .setStandMode(player.getUUID(), pl.id(), srole, customStand,
                                         o.has("npcUuid") ? o.get("npcUuid").getAsString() : "");
+                        com.example.mynpc.platform.place.WandService.syncStandTarget(player,
+                                pl.id(), pl.name(),
+                                o.has("npcUuid") ? o.get("npcUuid").getAsString() : "");
                         if (player.getInventory().items.stream().noneMatch(st -> st.is(
                                 com.example.mynpc.platform.registry.ModItems.PLACE_WAND.get())))
                             player.getInventory().add(new net.minecraft.world.item.ItemStack(

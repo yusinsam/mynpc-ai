@@ -65,9 +65,16 @@ case INSPECT -> "none";
 /** HUD 第一行：模式＋選取對象＋L/R 操作提示。 */
 public String hudLine(String selectedNpc, String activePlace) {
 StringBuilder sb = new StringBuilder("");
-if (selectedNpc!= null &&!selectedNpc.isBlank()) sb.append("選取：").append(selectedNpc).append(" ");
-if (activePlace!= null &&!activePlace.isBlank()) sb.append("店面：").append(activePlace).append(" ");
+// alpha1.14 選取不殘留混淆：看狀態顯示選取、設站位/路線顯示對象、圈房子/派人上班不顯示舊選取
+if (selectedNpc!= null &&!selectedNpc.isBlank()) {
+if (this == INSPECT) sb.append("選取：").append(selectedNpc).append(" ");
+else if (this == SPOT || this == ROUTE) sb.append("對象：").append(selectedNpc).append(" ");
+}
+if (this == BIND && activePlace!= null &&!activePlace.isBlank())
+sb.append("店面：").append(activePlace).append(" ");
 sb.append(label).append("：").append(hint).append("（Ctrl+滾輪切模式）");
 return sb.toString();
 }
+/** 切到圈房子/派人上班清舊選取，避免殘留選錯人；設站位/路線保留對象。 */
+public boolean keepsSelection() { return this == INSPECT || this == SPOT || this == ROUTE; }
 }
