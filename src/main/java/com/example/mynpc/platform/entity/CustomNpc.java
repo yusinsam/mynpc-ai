@@ -259,27 +259,20 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** alpha5.6 新一晚偵測：上次作息時段＋夜序號，進新一晚重置找床狀態。 */
     private Depth.Phase lastSleepPhaseSeen;
     private long sleepNightSeq = 0; private long sleepStartTod = -1; private long sleepStartGameTime = -1;
-    private String lastBedDiag = "none";
-    private BlockPos nearestOccupiedBed; // 無空床時室內休息錨點（床被占滿≠附近沒床）
-    public String lastBedDiag() { return lastBedDiag; }
-    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */
-    public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return "";
-        return lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; }
-    public long sleepStartTod() { return sleepStartTod; }
+    private String lastBedDiag = "none"; private BlockPos nearestOccupiedBed; // 無空床時室內休息錨點（床被占滿≠附近沒床）
+    public String lastBedDiag() { return lastBedDiag; } public long sleepStartTod() { return sleepStartTod; }
+    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */ public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return ""; return lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; }
     public long sleepStableTicks() { return isSleeping() && sleepStartGameTime >= 0 && level() instanceof ServerLevel sl ? Math.max(0, sl.getGameTime() - sleepStartGameTime) : 0; }
     // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
-    private BlockPos sleepBedTarget, sleepApproachCell;
-    public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
+    private BlockPos sleepBedTarget, sleepApproachCell; public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
     public String navDiag() { return BedNav.diag(this); }
     /** alpha5.6 起床/新一晚兜底釋放：清認領、快取、節流、錨點、移動計時。 */
     private void resetBedSearch(String why) {
         releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
-        cachedBed = null; nextBedSearchTick = -1;
-        noBedSleepAnchor = null; sleepMoveSinceTick = -1; nearestOccupiedBed = null;
+        cachedBed = null; nextBedSearchTick = -1; noBedSleepAnchor = null; sleepMoveSinceTick = -1; nearestOccupiedBed = null;
         lastBedDiag = "reset:" + why + ":night=" + sleepNightSeq;
     }
-    private String homePlaceId = "";
-    // Slice2 Org/Squad/Rank/Tier
+    private String homePlaceId = ""; // Slice2 Org/Squad/Rank/Tier
     private String orgId=""; private String squadId=""; private int rankValue=0;
     private String rankTitle=""; private String tier="HERO"; private long nextMagicTick=-1; private long poseUntilTick=-1;
     // Slice3 隨機事件臨時 NPC：不存檔/不進名冊/不可復活/裝備零掉落，升格才轉具名
