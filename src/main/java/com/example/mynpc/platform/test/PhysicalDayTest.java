@@ -40,6 +40,7 @@ public final class PhysicalDayTest {
         BlockPos stand = base;
         BlockPos bedHead = base.offset(10, 0, 0);
         CustomNpc owner = null, watch = null, clerk = null;
+        java.util.List<CustomNpc> extra = new java.util.ArrayList<>();
         try {
             // 測試場：地板 20x9、櫃台柵欄、床（床頭朝南）
             for (int dx = -3; dx <= 16; dx++) for (int dz = -4; dz <= 4; dz++)
@@ -214,6 +215,96 @@ public final class PhysicalDayTest {
             int watchGesture = 0;
             for (long t = 0; t < 960; t++) if (watch.computePose(t) == 3) watchGesture++;
             check(c, d, "nightWatchNoGesture", watchGesture == 0);
+
+            // ===== T2 多人階梯 M0-M3（組長順序，停損不跳層）=====
+            // M0 3人基線：老王+阿強+夜哨同時存在互不干擾
+            int failBefore = c[1];
+            owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+            owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+            owner.getNavigation().stop(); owner.runBehaviorOnce(level);
+            clerk.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+            clerk.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 2.5);
+            clerk.getNavigation().stop(); clerk.runBehaviorOnce(level);
+            check(c, d, "M0_ownerAtStand", owner.isOnDutyAtStand());
+            check(c, d, "M0_clerkAtStand", clerk.isOnDutyAtStand());
+            check(c, d, "M0_watchNoGesture", watchGesture == 0);
+            boolean t2StopLoss = c[1] > failBefore;
+            if (t2StopLoss) d.append("t2StopLoss=M0 ");
+
+            // M1 4人搶床：老王+新人同時找床，目標床必須不同
+            CustomNpc s1 = null;
+            if (!t2StopLoss) {
+                failBefore = c[1];
+                s1 = spawnSleeper(level, base, 3, "M1新人"); extra.add(s1);
+                owner.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+                owner.getNavigation().stop(); owner.runBehaviorOnce(level);
+                s1.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                s1.getNavigation().stop(); s1.runBehaviorOnce(level);
+                BlockPos ob = owner.getNavigation().getTargetPos();
+                BlockPos sb = s1.getNavigation().getTargetPos();
+                check(c, d, "M1_ownerHasBed", bedHead.equals(ob) || bed2Head.equals(ob));
+                check(c, d, "M1_distinctBeds", ob != null && sb != null && !ob.equals(sb)
+                        && (bedHead.equals(sb) || bed2Head.equals(sb)));
+                t2StopLoss = c[1] > failBefore;
+                if (t2StopLoss) d.append("t2StopLoss=M1 ");
+            }
+
+            // M2 6人溢位：5睡者爭2床，床目標至多2個且不重複、無人假睡
+            java.util.List<CustomNpc> sleepers = new java.util.ArrayList<>(
+                    java.util.List.of(owner, clerk));
+            if (s1 != null) sleepers.add(s1);
+            if (!t2StopLoss) {
+                failBefore = c[1];
+                for (int i = 2; i <= 3; i++) {
+                    CustomNpc s = spawnSleeper(level, base, 3 + i, "M2睡者" + i);
+                    extra.add(s); sleepers.add(s);
+                }
+                java.util.Set<BlockPos> bedTargets = new java.util.HashSet<>();
+                int bedNav = 0; boolean falseSleep = false;
+                for (CustomNpc s : sleepers) {
+                    s.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                    s.getNavigation().stop(); s.runBehaviorOnce(level);
+                    BlockPos tp = s.getNavigation().getTargetPos();
+                    if (bedHead.equals(tp) || bed2Head.equals(tp)) {
+                        bedNav++; bedTargets.add(tp);
+                    }
+                    if (s.isSleeping()) falseSleep = true;
+                }
+                check(c, d, "M2_bedTargetsUnique", bedNav == bedTargets.size() && bedNav <= 2);
+                check(c, d, "M2_noFalseSleep", !falseSleep);
+                check(c, d, "M2_overflowExists", sleepers.size() == 5 && bedNav < 5);
+                t2StopLoss = c[1] > failBefore;
+                if (t2StopLoss) d.append("t2StopLoss=M2 ");
+            }
+
+            // M3 8人干擾：+2夜哨全不招手、推離睡者能重導向、門仍關
+            if (!t2StopLoss) {
+                failBefore = c[1];
+                int m3Gesture = 0;
+                for (int i = 2; i <= 3; i++) {
+                    CustomNpc w = NpcSpawner.spawn(level,
+                            Vec3.atCenterOf(base.offset(2, 0, i)), 0, "M3夜哨" + i, "物理測試", 0);
+                    extra.add(w);
+                    w.setPlaceAssignment("daytest-place", "", "FLEE", true);
+                    w.setPlaceRole("NIGHT_WATCH");
+                    w.setPost(base.offset(2, 0, i));
+                    w.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
+                    w.getNavigation().stop();
+                    for (long t = 0; t < 960; t++) if (w.computePose(t) == 3) m3Gesture++;
+                }
+                check(c, d, "M3_allWatchesNoGesture", m3Gesture == 0 && watchGesture == 0);
+                owner.teleportTo(base.getX() + 4.5, base.getY(), base.getZ() + 0.5);
+                owner.getNavigation().stop(); owner.runBehaviorOnce(level);
+                BlockPos ob2 = owner.getNavigation().getTargetPos();
+                check(c, d, "M3_pushedSleeperRecovers",
+                        bedHead.equals(ob2) || bed2Head.equals(ob2));
+                check(c, d, "M3_doorStillClosed", !level.getBlockState(door)
+                        .getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+                check(c, d, "M3_eightNpcs", 3 + extra.size() == 8);
+                if (c[1] > failBefore) d.append("t2StopLoss=M3 ");
+                else d.append("t2StopLoss=none ");
+            }
         } catch (Exception e) {
             c[1]++;
             d.append("exception=").append(e.getClass().getSimpleName())
@@ -223,6 +314,7 @@ public final class PhysicalDayTest {
             if (owner != null) { owner.stopSleeping(); owner.discard(); }
             if (watch != null) watch.discard();
             if (clerk != null) { clerk.stopSleeping(); clerk.discard(); }
+            for (CustomNpc s : extra) { s.stopSleeping(); s.discard(); }
             for (int dx = -3; dx <= 16; dx++) for (int dz = -4; dz <= 5; dz++) {
                 level.setBlock(base.offset(dx, -1, dz), Blocks.AIR.defaultBlockState(), 3);
                 for (int dy = 0; dy <= 2; dy++)
@@ -233,6 +325,18 @@ public final class PhysicalDayTest {
         LOGGER.info("[MyNPC] physical daytest ok={} passed={} failed={} {}",
                 r.ok(), r.passed(), r.failed(), r.detail());
         return r;
+    }
+
+    private static CustomNpc spawnSleeper(ServerLevel level, BlockPos base, int dz, String name) {
+        CustomNpc s = NpcSpawner.spawn(level, Vec3.atCenterOf(base.offset(4, 0, dz)), 0,
+                name, "物理測試", 0);
+        s.setPlaceAssignment("daytest-place", "", "FLEE", true);
+        s.setPlaceRole("CLERK");
+        s.setWorkSpot(base.offset(0, 0, dz));
+        s.setSleepAssignment("NONE", "", null);
+        s.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
+        s.setHomePos(base);
+        return s;
     }
 
     private static void check(int[] c, StringBuilder d, String name, boolean ok) {
