@@ -552,6 +552,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
     }
+    public String standDiag() { BlockPos s = assignedStandSpot(); return s == null ? "none" : String.format("%.2f", Math.hypot(getX() - s.getX() - 0.5D, getZ() - s.getZ() - 0.5D)) + "/" + StandNav.diag(this); }
     /** alpha5.2 指派站位（攤位優先，其次工位/崗位）；沒指派回 null。 */
     private BlockPos assignedStandSpot() {
         return stallPos != null ? stallPos : workSpotPos != null ? workSpotPos : postPos;
@@ -573,8 +574,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
         double distSq = sdx * sdx + sdz * sdz;
         if (!com.example.mynpc.core.PlaceModel.atStandSpot(distSq, getY() - stallPos.getY())) {
-            brainMoveTo(stallPos.getX() + 0.5D, stallPos.getY(),
-                    stallPos.getZ() + 0.5D, distSq > 1.0D ? 1.0D : 0.6D);
+            StandNav.moveToStand(this, level, stallPos, distSq > 1.0D ? 1.0D : 0.6D);
             return true;
         }
         this.getNavigation().stop();
@@ -3501,8 +3501,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
                     double pdSq = pdx * pdx + pdz * pdz;
                     if (!com.example.mynpc.core.PlaceModel.atStandSpot(pdSq, getY() - spot.getY())) {
-                        brainMoveTo(spot.getX() + 0.5D, spot.getY(),
-                                spot.getZ() + 0.5D, pdSq > 1.0D ? 1.0D : 0.6D);
+                        StandNav.moveToStand(this, level, spot, pdSq > 1.0D ? 1.0D : 0.6D);
                     } else {
                         this.getNavigation().stop();
                     }
@@ -3689,8 +3688,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 回傳 true 表示本輪已傳送就位、不用再下移動令。站位本身不安全（空中/流體）不傳。
      */
     private boolean workCommuteTimeout(ServerLevel level, BlockPos spot) {
-        if (spot == null || (this.distanceToSqr(Vec3.atCenterOf(spot)) <= 4.0D
-                && Math.abs(this.getY() - spot.getY()) <= 1.0D)) {
+        double cdx = this.getX() - (spot == null ? 0 : spot.getX() + 0.5D);
+        double cdz = this.getZ() - (spot == null ? 0 : spot.getZ() + 0.5D);
+        if (spot == null || com.example.mynpc.core.PlaceModel.standCommuteExempt(
+                cdx * cdx + cdz * cdz, this.getY() - spot.getY())) {
             workMoveSinceTick = -1; workMoveTarget = null;
             return false;
         }

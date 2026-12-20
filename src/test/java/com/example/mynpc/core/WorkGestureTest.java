@@ -26,6 +26,22 @@ class WorkGestureTest{
   assertFalse(PlaceModel.atStandSpot(0.26,0.0)); // 貼櫃台旁 0.51 格不算站好
   assertFalse(PlaceModel.atStandSpot(1.0,0.0));  // 以前 1 格內算到站
   assertFalse(PlaceModel.atStandSpot(0.0,1.0));}
+ @Test void standOffsetRecoveryNotExempt()throws Exception{
+  // 林好實測：離站位中心約1.5格、navDone=true，舊版2格內通勤豁免永不修
+  double distSq=1.5*1.5;
+  assertFalse(PlaceModel.atStandSpot(distSq,0.0));
+  assertTrue(PlaceModel.standRecoveryNeeded(distSq,0.0,true));
+  assertFalse(PlaceModel.standRecoveryNeeded(distSq,0.0,false)); // 導航進行中不插手
+  assertFalse(PlaceModel.standCommuteExempt(distSq,0.0)); // 1.5格不是到崗
+  assertTrue(PlaceModel.standCommuteExempt(0.25,0.0));
+  assertFalse(PlaceModel.standRecoveryNeeded(0.25,0.0,true)); // 已站好不恢復
+  String npc=java.nio.file.Files.readString(java.nio.file.Path.of(
+   "src/main/java/com/example/mynpc/platform/entity/CustomNpc.java"));
+  assertTrue(npc.contains("StandNav.moveToStand(this, level, stallPos"));
+  assertTrue(npc.contains("standCommuteExempt("));
+  String nav=java.nio.file.Files.readString(java.nio.file.Path.of(
+   "src/main/java/com/example/mynpc/platform/entity/StandNav.java"));
+  assertTrue(nav.contains("final-approach")&&nav.contains("waypoint="));}
  @Test void nightIdleTalkBlocked(){
   assertTrue(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,false)); // 阿嬤半夜不講話
   assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,true,false)); // 夜哨站崗可講

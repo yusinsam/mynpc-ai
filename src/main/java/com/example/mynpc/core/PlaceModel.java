@@ -93,6 +93,18 @@ public final class PlaceModel {
     public static boolean atStandSpot(double distSq, double dy) {
         return distSq <= STAND_ARRIVE_DIST_SQ && Math.abs(dy) <= 0.6D;
     }
+    /** alpha6.7 站位偏移修：導航宣稱完成（navDone）但人還在 0.5 格外
+     *  （林好隔櫃台 1.5 格、navTarget 正確卻 done）不是到崗，必須進
+     *  最後接近/繞行恢復；通勤保底也只准 atStandSpot 豁免，舊版
+     *  2 格內豁免讓偏移永遠沒人修、招手恆不觸發。 */
+    public static final double STAND_RECOVERY_DIST_SQ = 12.25D; // 3.5 格
+    public static boolean standRecoveryNeeded(double distSq, double dy, boolean navDone) {
+        return navDone && !atStandSpot(distSq, dy) && distSq <= STAND_RECOVERY_DIST_SQ
+                && Math.abs(dy) <= 1.0D;
+    }
+    public static boolean standCommuteExempt(double distSq, double dy) {
+        return atStandSpot(distSq, dy);
+    }
     /** alpha5.2 工作招手/擺臂：以前 WORK+綁場所就整天連續大擺（夜哨也擺、
      *  沒到站位也擺、像人機）。現在：夜哨永不招手；店主/店員/工匠（舊存檔
      *  空職位視同店員）必須先站到點位、沒在忙（對話/交易/僱傭/戰鬥/移動中）
