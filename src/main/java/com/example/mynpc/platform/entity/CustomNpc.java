@@ -1558,7 +1558,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** alpha5.4 姿勢判定抽出（daytest 物理斷言直接驗，不等真 tick）：
      *  施法>舉盾>對話點頭>夜裡打瞌睡>站穩偶爾招手（夜哨永不）。 */
     public int computePose(long now) {
-      boolean gesture = com.example.mynpc.core.PlaceModel.workGestureActive(placeRole, currentPhase()==Depth.Phase.WORK && !placeId.isBlank(), atAssignedStandSpot(), tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping() || !getNavigation().isDone(), now, getUUID().hashCode()) && brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.WAVE);
+      boolean gesture = com.example.mynpc.core.PlaceModel.workGestureActive(placeRole, currentPhase()==Depth.Phase.WORK && !placeId.isBlank(), atAssignedStandSpot(), tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping() || !getNavigation().isDone(), now, getUUID().hashCode()); // 不重查 brain WAVE 冷卻：brain 每秒 tick 會先吃掉 lastWaveTick，玩家≤6格招手恆被自己擋（workGestureActive 已管職位/站位/忙碌/480週期）
       return BrainAdapter.pose(now<poseUntilTick, getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null, (conversingWith!=null && (now/20)%4==0) || (currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired() && !ephemeral), gesture);
     }
     /** daytest 物理斷言用：立刻跑一輪行為（與 BehaviorGoal 同一路徑）。 */

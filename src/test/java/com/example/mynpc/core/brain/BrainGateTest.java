@@ -30,6 +30,8 @@ class BrainGateTest {
         assertEquals("NOT_AT_SPOT", o.blockCode(PrimaryState.WORK, NpcBrain.ActionPhase.MOVING, NpcBrain.Act.WAVE, 0));
         var d1 = o.decide(snap(1000, 10, true, false, true));
         assertEquals(NpcBrain.IntentKind.WAVE, d1.intents().get(0).kind());
+        // decide 已吃掉 WAVE 冷卻：pose 層若再查 canDoNow(WAVE) 會恆 false（玩家≤6格招手被自己擋），pose 只准用 workGestureActive 週期
+        assertFalse(o.canDoNow(PrimaryState.WORK, NpcBrain.ActionPhase.AT_SPOT, NpcBrain.Act.WAVE, 1000));
         var d2 = o.decide(snap(1100, 10, true, false, true)); // 冷卻內不連招
         assertNotEquals(NpcBrain.IntentKind.WAVE, d2.intents().get(0).kind());
         var d3 = o.decide(snap(1500, 10, true, false, true)); // 480 tick 後可再招
