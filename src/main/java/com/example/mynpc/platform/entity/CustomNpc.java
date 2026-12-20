@@ -3274,7 +3274,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         stateAuditTick(serverLevel);
-        DoorCoordinator.tick(this, serverLevel);
+        DoorCoordinator.tick(this, serverLevel); BedNav.sleepAnchorTick(this); // alpha6.5 睡偏拉回床心
         brainTick(serverLevel);
         chaseLeashTick(serverLevel);
         nightWatchLeashTick(serverLevel);
@@ -4027,7 +4027,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         long now = level.getGameTime();
         if (now % 10 != Math.floorMod(this.getUUID().hashCode(), 10)) return;
         // 受傷逃跑：往遠離攻擊者方向跑，持續到 fleeUntilTick
-        if (now < fleeUntilTick && fleeFromUuid != null && !isConversing()) {
+        if (now < fleeUntilTick && fleeFromUuid != null && !isConversing()) { if (isSleeping()) stopSleeping(); // alpha6.5 受傷逃跑先醒來，不躺著被拉走
             Entity from = level.getEntity(fleeFromUuid);
             if (from != null && from.isAlive()) {
                 // 1.16 逃跑上限：拉開威脅 20 格、或從起點跑滿 24 格就停，不無限跑遠

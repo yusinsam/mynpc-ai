@@ -153,6 +153,13 @@ public final class PhysicalDayTest {
             owner.runBehaviorOnce(level);
             check(c, d, "inBed", owner.isSleeping()
                     && owner.getSleepingPos().filter(bedHead::equals).isPresent());
+            // alpha6.5 躺床拒絕移動令＋位置在床心（真機米米躺床旁地板回歸）
+            boolean sleepMoveRefused = !owner.brainMoveTo(bedHead.getX() - 2.5,
+                    bedHead.getY(), bedHead.getZ() + 0.5, 1.0D);
+            double bedDx = owner.getX() - (bedHead.getX() + 0.5);
+            double bedDz = owner.getZ() - (bedHead.getZ() + 0.5);
+            check(c, d, "sleepMoveRefused", sleepMoveRefused && owner.isSleeping());
+            check(c, d, "sleepPosAtBedCenter", bedDx * bedDx + bedDz * bedDz <= 0.1225D);
 
             // 9) 早上：切工作時段 -> 起床、導航回站位
             owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
