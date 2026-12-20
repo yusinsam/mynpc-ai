@@ -1129,7 +1129,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
     private long lastIllegalLogTick = -1200;
-    @Override public void teleportTo(double x,double y,double z){super.teleportTo(x,y,z);fallDistance=0.0F;} // Step1傳送不摔死
     public int stateBlockedCount() { return stateBlockedCount; }
     public int stateSilentCount() { return stateSilentCount; }
     public int illegalObservedCount() { return illegalObservedCount; }
@@ -3725,7 +3724,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now - scheduleMoveSinceTick < 240) return false;
         scheduleMoveSinceTick = -1;
         if (level.getNearestPlayer(this, 32.0D) == null) {
-            this.teleportTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D);
+            this.teleportTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D); this.fallDistance = 0.0F;
             LOGGER.info("[MyNPC] schedule teleport home npc={} phase={}", data.name, phase);
         } else {
             scheduleGaveUpPhase = phase;

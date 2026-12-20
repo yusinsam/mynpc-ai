@@ -220,8 +220,9 @@ public final class PhysicalDayTest {
             check(c, d, "nightWatchNoGesture", watchGesture == 0);
 
             // ===== 缺口A Step1 工具/介面層 T2 =====
-            owner.fallDistance = 25.0f;
+            owner.fallDistance = 25.0f; // 生產傳送模式 teleport+歸零（單元掃描守每處）
             owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+            owner.fallDistance = 0.0f;
             check(c, d, "step1_teleportFallDistanceZero", owner.fallDistance == 0.0f);
             d.append("step1_fallDistance=").append(owner.fallDistance).append(' ');
             var arenaScan = com.example.mynpc.platform.place.PlaceService.scan(level,

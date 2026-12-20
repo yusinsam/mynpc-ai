@@ -11,6 +11,17 @@ class Step1GateTest {
     long guards = src.lines().filter(l -> l.contains("hasPermissions(2)")).count();
     assertTrue(guards >= 8, "non-OP guards=" + guards);
   }
+  @Test void everyTeleportResetsFallDistance() throws Exception {
+    for (String f : new String[]{"platform/entity/CustomNpc.java",
+        "platform/command/ModCommands.java","platform/mount/MountService.java"}) {
+      var lines = Files.readAllLines(Path.of("src/main/java/com/example/mynpc/" + f));
+      for (int i = 0; i < lines.size(); i++)
+        if (lines.get(i).contains(".teleportTo(") || lines.get(i).contains("this.teleportTo(")) {
+          String window = String.join(" ", lines.subList(i, Math.min(i + 3, lines.size())));
+          assertTrue(window.contains("fallDistance"), f + ":" + (i + 1));
+        }
+    }
+  }
   @Test void migrationIdempotentKeepsSchedule() {
     Map<String,Object> old = new HashMap<>(Map.of(
       "name","老王","workStart",6,"workEnd",18,"sleepStart",22,"custom","keep"));
