@@ -139,7 +139,10 @@ public final class PhysicalDayTest {
             owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
             owner.getNavigation().stop();
             owner.runBehaviorOnce(level);
-            check(c, d, "sleepNavToBed", bedHead.equals(owner.getNavigation().getTargetPos()));
+            check(c, d, "sleepNavToBed", bedHead.equals(owner.sleepBedTarget())
+                    && owner.sleepApproachCell() != null
+                    && owner.sleepApproachCell().equals(owner.getNavigation().getTargetPos()));
+            d.append("M1_NAV_DIAG[owner-sleep] ").append(owner.navDiag()).append(' ');
 
             // 7) 睡覺：夜裡不主動講話（閒置台詞回空）
             check(c, d, "noTalkAtNight", owner.sayIdleLine(level).isEmpty());
@@ -168,9 +171,9 @@ public final class PhysicalDayTest {
                 clerk.getNavigation().stop();
                 clerk.runBehaviorOnce(level);
                 check(c, d, "clerkNavToHouseBedDay" + day,
-                        bed2Head.equals(clerk.getNavigation().getTargetPos())
-                        || bedHead.equals(clerk.getNavigation().getTargetPos()));
-                BlockPos clerkBed = clerk.getNavigation().getTargetPos();
+                        bed2Head.equals(clerk.sleepBedTarget())
+                        || bedHead.equals(clerk.sleepBedTarget()));
+                BlockPos clerkBed = clerk.sleepBedTarget();
                 if (clerkBed != null) {
                     clerk.teleportTo(clerkBed.getX() + 1.5, clerkBed.getY(), clerkBed.getZ() + 0.5);
                     clerk.getNavigation().stop();
@@ -188,7 +191,7 @@ public final class PhysicalDayTest {
                     owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
                     owner.getNavigation().stop();
                     owner.runBehaviorOnce(level);
-                    BlockPos ownerBed = owner.getNavigation().getTargetPos();
+                    BlockPos ownerBed = owner.sleepBedTarget();
                     check(c, d, "ownerNavToBedDay2", ownerBed != null
                             && (bedHead.equals(ownerBed) || bed2Head.equals(ownerBed)));
                     if (ownerBed != null) {
@@ -231,21 +234,55 @@ public final class PhysicalDayTest {
             boolean t2StopLoss = c[1] > failBefore;
             if (t2StopLoss) d.append("t2StopLoss=M0 ");
 
-            // M1 4人搶床：老王+新人同時找床，目標床必須不同
+            // M1 4人搶床（Step2）：兩睡者同時找床，目標床不同；正序+反序+M0重跑
             CustomNpc s1 = null;
             if (!t2StopLoss) {
                 failBefore = c[1];
                 s1 = spawnSleeper(level, base, 3, "M1新人"); extra.add(s1);
+                // 正序：老王先選床（選床即認領），新人後選必須避開
                 owner.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
                 owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
                 owner.getNavigation().stop(); owner.runBehaviorOnce(level);
                 s1.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
                 s1.getNavigation().stop(); s1.runBehaviorOnce(level);
-                BlockPos ob = owner.getNavigation().getTargetPos();
-                BlockPos sb = s1.getNavigation().getTargetPos();
+                BlockPos ob = owner.sleepBedTarget();
+                BlockPos sb = s1.sleepBedTarget();
+                LOGGER.info("[MyNPC] M1_NAV_DIAG order=forward owner[{}] s1[{}]",
+                        owner.navDiag(), s1.navDiag());
+                d.append("M1_NAV_DIAG[forward-owner] ").append(owner.navDiag()).append(' ');
+                d.append("M1_NAV_DIAG[forward-s1] ").append(s1.navDiag()).append(' ');
                 check(c, d, "M1_ownerHasBed", bedHead.equals(ob) || bed2Head.equals(ob));
                 check(c, d, "M1_distinctBeds", ob != null && sb != null && !ob.equals(sb)
                         && (bedHead.equals(sb) || bed2Head.equals(sb)));
+                check(c, d, "M1_navApproachCells", owner.sleepApproachCell() != null
+                        && s1.sleepApproachCell() != null
+                        && owner.sleepApproachCell().equals(owner.getNavigation().getTargetPos())
+                        && s1.sleepApproachCell().equals(s1.getNavigation().getTargetPos()));
+                // 反序：兩人起床釋放後新人先選、老王後選，仍須不同床
+                owner.stopSleeping(); s1.stopSleeping();
+                owner.getNavigation().stop(); s1.getNavigation().stop();
+                s1.runBehaviorOnce(level);
+                owner.runBehaviorOnce(level);
+                BlockPos ob2r = owner.sleepBedTarget();
+                BlockPos sb2r = s1.sleepBedTarget();
+                LOGGER.info("[MyNPC] M1_NAV_DIAG order=reverse owner[{}] s1[{}]",
+                        owner.navDiag(), s1.navDiag());
+                d.append("M1_NAV_DIAG[reverse-owner] ").append(owner.navDiag()).append(' ');
+                d.append("M1_NAV_DIAG[reverse-s1] ").append(s1.navDiag()).append(' ');
+                check(c, d, "M1_reverseDistinctBeds", ob2r != null && sb2r != null
+                        && !ob2r.equals(sb2r)
+                        && (bedHead.equals(ob2r) || bed2Head.equals(ob2r))
+                        && (bedHead.equals(sb2r) || bed2Head.equals(sb2r)));
+                // M0 重跑：搶床後回工作站位互不干擾（連鎖回歸）
+                owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+                owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+                owner.getNavigation().stop(); owner.runBehaviorOnce(level);
+                clerk.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+                clerk.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 2.5);
+                clerk.getNavigation().stop(); clerk.runBehaviorOnce(level);
+                check(c, d, "M0rerun_ownerAtStand", owner.isOnDutyAtStand());
+                check(c, d, "M0rerun_clerkAtStand", clerk.isOnDutyAtStand());
+                check(c, d, "M0rerun_watchNoGesture", watchGesture == 0);
                 t2StopLoss = c[1] > failBefore;
                 if (t2StopLoss) d.append("t2StopLoss=M1 ");
             }
@@ -265,7 +302,7 @@ public final class PhysicalDayTest {
                 for (CustomNpc s : sleepers) {
                     s.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
                     s.getNavigation().stop(); s.runBehaviorOnce(level);
-                    BlockPos tp = s.getNavigation().getTargetPos();
+                    BlockPos tp = s.sleepBedTarget();
                     if (bedHead.equals(tp) || bed2Head.equals(tp)) {
                         bedNav++; bedTargets.add(tp);
                     }
@@ -296,7 +333,7 @@ public final class PhysicalDayTest {
                 check(c, d, "M3_allWatchesNoGesture", m3Gesture == 0 && watchGesture == 0);
                 owner.teleportTo(base.getX() + 4.5, base.getY(), base.getZ() + 0.5);
                 owner.getNavigation().stop(); owner.runBehaviorOnce(level);
-                BlockPos ob2 = owner.getNavigation().getTargetPos();
+                BlockPos ob2 = owner.sleepBedTarget();
                 check(c, d, "M3_pushedSleeperRecovers",
                         bedHead.equals(ob2) || bed2Head.equals(ob2));
                 check(c, d, "M3_doorStillClosed", !level.getBlockState(door)
