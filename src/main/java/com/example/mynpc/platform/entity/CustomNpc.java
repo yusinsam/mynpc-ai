@@ -545,9 +545,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void setHomePos(BlockPos pos) { if (pos != null) homePos = pos.immutable(); }
     public boolean isTradingNow() { return tradingPlayer != null; }
     /** 工作時段站在指派點位上（社交迴避不該把店員拖離櫃台）。 */
-    public boolean isOnDutyAtStand() {
-        return currentPhase() == Depth.Phase.WORK && atAssignedStandSpot();
-    }
+    public boolean isOnDutyAtStand() { BlockPos spot = assignedStandSpot();
+        if (currentPhase() != Depth.Phase.WORK || spot == null) return false;
+        double dx = getX() - (spot.getX() + 0.5D), dz = getZ() - (spot.getZ() + 0.5D);
+        return com.example.mynpc.core.PlaceModel.onDutyStandGuard(dx * dx + dz * dz, getY() - spot.getY()); }
     public String stallInfo() {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();

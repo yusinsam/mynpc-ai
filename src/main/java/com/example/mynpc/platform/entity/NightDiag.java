@@ -22,7 +22,9 @@ final class NightDiag {
             + " navDone=" + nav.isDone() + " door=" + npc.doorDiag() + " bedDiag=" + npc.lastBedDiag()
             + " placeId=" + npc.getPlaceId()
             + " placeHint=" + (com.example.mynpc.core.PlaceModel.unboundPlaceHint(
-                    npc.getPlaceRole(), npc.getCustomRoleName(), npc.getPlaceId()).isEmpty()
+                    npc.getPlaceRole(), npc.getCustomRoleName(), npc.getPlaceId(),
+                    npc.getStallPos() != null || npc.getWorkSpotPos() != null
+                            || npc.getPostPos() != null).isEmpty()
                     ? "none" : "unbound-place")
             + " sleepMode=" + npc.getSleepMode()
             + " homePlaceId=" + npc.getHomePlaceId() + " stall=" + (npc.getStallPos() == null ? "null" : npc.getStallPos().toShortString())

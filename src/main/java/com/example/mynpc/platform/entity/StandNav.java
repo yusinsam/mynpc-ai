@@ -53,7 +53,7 @@ final class StandNav {
         if (PlaceModel.atStandSpot(distSq, dy) && nav.isDone()) {
             Vec3 c = new Vec3(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
             if (lineClear(level, npc, npc.position(), c)) {
-                npc.getMoveControl().setWantedPosition(c.x, c.y, c.z, 0.25D);
+                npc.getMoveControl().setWantedPosition(c.x, c.y, c.z, 0.5D);
                 DIAG.put(npc.getUUID(), "settle dist=" + fmt(Math.sqrt(distSq)));
             } else {
                 npc.getNavigation().stop();
@@ -74,7 +74,7 @@ final class StandNav {
             if (lineClear(level, npc, npc.position(), center)) {
                 // ② 直線通暢：最後直行，導航完成判定不再把人丟在門檻外。
                 // 近站位降速防衝過頭在 0.35 門檻外來回晃（舊下限 0.7 太快）
-                double approach = distSq <= 0.36D ? 0.25D : Math.max(speed, 0.7D);
+                double approach = distSq <= 0.36D ? 0.5D : Math.max(speed, 0.7D);
                 npc.getMoveControl().setWantedPosition(center.x, center.y, center.z, approach);
                 DIAG.put(npc.getUUID(), "final-approach dist=" + fmt(Math.sqrt(distSq)));
                 return true;

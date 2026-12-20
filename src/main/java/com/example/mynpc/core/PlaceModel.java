@@ -116,11 +116,23 @@ public final class PlaceModel {
      *  靜默不觸發（placeId 空），玩家誤判壞掉。回白話原因，已綁或
      *  無職位（自由 NPC）回空字串不吵人。 */
     public static String unboundPlaceHint(String roleName, String customName, String placeId) {
+        return unboundPlaceHint(roleName, customName, placeId, false);
+    }
+    /** 正常解綁會清職位（提示不該吵已離店的人）；真正靜默失效的是
+     *  有站位/職位卻沒綁場所的不一致狀態（林好 placeId 空站櫃台不招手）。 */
+    public static String unboundPlaceHint(String roleName, String customName,
+                                          String placeId, boolean hasStand) {
         if (placeId != null && !placeId.isBlank()) return "";
         String role = roleShort(roleName, customName);
-        if (role.isBlank()) return "";
-        return "還沒綁場所：有職位（" + role + "）但沒派到店/建築，"
-                + "所以不會站櫃台招手。去「我的場所」派他上班。";
+        if (role.isBlank() && !hasStand) return "";
+        return "還沒綁場所：有" + (role.isBlank() ? "站位" : "職位（" + role + "）")
+                + "但沒派到店/建築，所以不會站櫃台招手。去「我的場所」派他上班。";
+    }
+    /** 站崗保護範圍：工作時段在站位恢復範圍內（還沒站準也算站崗中），
+     *  社交迴避不准拖離櫃台——舊版只認 0.35 內，Day2 停在 0.42 就被
+     *  社交拖到 0.55，越修越遠。 */
+    public static boolean onDutyStandGuard(double distSq, double dy) {
+        return distSq <= STAND_RECOVERY_DIST_SQ && Math.abs(dy) <= 1.0D;
     }
     /** alpha5.2 工作招手/擺臂：以前 WORK+綁場所就整天連續大擺（夜哨也擺、
      *  沒到站位也擺、像人機）。現在：夜哨永不招手；店主/店員/工匠（舊存檔

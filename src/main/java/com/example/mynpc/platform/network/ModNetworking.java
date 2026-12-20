@@ -517,7 +517,9 @@ public final class ModNetworking {
                 return com.example.mynpc.core.Diagnosis.line(new com.example.mynpc.core.Diagnosis.State(
                         npc.getNpcName(), placeName, npc.isSleeping(), npc.isTradingNow(),
                         counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase,
-                        badStand, npc.roleDisplayName()));
+                        badStand, npc.roleDisplayName(),
+                        npc.getStallPos() != null || npc.getWorkSpotPos() != null
+                                || npc.getPostPos() != null));
             }
         } catch (Exception ignored) { }
         return "";

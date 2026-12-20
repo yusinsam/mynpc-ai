@@ -62,7 +62,16 @@ class WorkGestureTest{
   assertTrue(line.contains("還沒綁場所"),line);
   String bound=Diagnosis.line(new Diagnosis.State("林好","雜貨店",false,false,
    false,false,false,false,false,"工作中",false,"店主"));
-  assertEquals("林好・店主：工作中（雜貨店）",bound);}
+  assertEquals("林好・店主：工作中（雜貨店）",bound);
+  // 正常解綁清職位且無站位=自由人，不提示；有站位沒綁場所才提示
+  assertEquals("",PlaceModel.unboundPlaceHint("","","",false));
+  assertTrue(PlaceModel.unboundPlaceHint("","","",true).contains("還沒綁場所"));
+  String standOnly=Diagnosis.line(new Diagnosis.State("林好","",false,false,
+   false,false,false,false,false,"工作中",false,"",true));
+  assertTrue(standOnly.contains("還沒綁場所"),standOnly);
+  // 站崗保護：0.42/0.55 還沒站準也算站崗，社交不准拖離
+  assertTrue(PlaceModel.onDutyStandGuard(0.55*0.55,0.0));
+  assertFalse(PlaceModel.onDutyStandGuard(4.0*4.0,0.0));}
  @Test void nightIdleTalkBlocked(){
   assertTrue(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,false)); // 阿嬤半夜不講話
   assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,true,false)); // 夜哨站崗可講
