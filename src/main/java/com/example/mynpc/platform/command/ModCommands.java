@@ -291,12 +291,12 @@ public final class ModCommands {
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.HEAD)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     level.setBlock(bedHead.south(), net.minecraft.world.level.block.Blocks.RED_BED.defaultBlockState()
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.FOOT)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     var bounds = new com.example.mynpc.platform.place.PlaceService.Bounds(
                             base.offset(-2, -1, -2), base.offset(4, 3, 5));
                     long hashBefore = 0;
@@ -512,12 +512,12 @@ public final class ModCommands {
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.HEAD)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     level.setBlock(hb.south(), net.minecraft.world.level.block.Blocks.BLUE_BED.defaultBlockState()
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.FOOT)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     var homePlace = com.example.mynpc.core.PlaceModel.create(
                             "slice1_home", "測試住家", level.dimension().location().toString(),
                             new com.example.mynpc.core.PlaceModel.Pos(hb.getX() - 2, hb.getY() - 1, hb.getZ() - 2),
@@ -783,13 +783,13 @@ public final class ModCommands {
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.HEAD)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     level.setBlock(nearBed.south(), net.minecraft.world.level.block.Blocks.BLUE_BED
                             .defaultBlockState()
                             .setValue(net.minecraft.world.level.block.BedBlock.PART,
                                     net.minecraft.world.level.block.state.properties.BedPart.FOOT)
                             .setValue(net.minecraft.world.level.block.BedBlock.FACING,
-                                    net.minecraft.core.Direction.SOUTH), 3);
+                                    net.minecraft.core.Direction.NORTH), 3);
                     boolean nearbyBedOk = worker.isPlaceBound()
                             && nearBed.equals(worker.findSleepBed(level));
                     // alpha1.15：夜哨白天休息不來回（漫步對角<回錨門檻）＋

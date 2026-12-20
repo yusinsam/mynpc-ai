@@ -48,19 +48,19 @@ public final class PhysicalDayTest {
             level.setBlock(base.offset(0, 0, -1), Blocks.OAK_FENCE.defaultBlockState(), 3);
             level.setBlock(bedHead, Blocks.RED_BED.defaultBlockState()
                     .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.HEAD)
-                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH), 3);
             level.setBlock(bedHead.south(), Blocks.RED_BED.defaultBlockState()
                     .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.FOOT)
-                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH), 3);
 
             // 關門屋：床在牆內、門關著（x+8 牆面、門朝東），找床要穿牆掃到
             BlockPos bed2Head = base.offset(10, 0, 3);
             level.setBlock(bed2Head, Blocks.BLUE_BED.defaultBlockState()
                     .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.HEAD)
-                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH), 3);
             level.setBlock(bed2Head.south(), Blocks.BLUE_BED.defaultBlockState()
                     .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.FOOT)
-                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.NORTH), 3);
             for (int dx = 8; dx <= 13; dx++) for (int dz = -4; dz <= 5; dz++) {
                 if (dx != 8 && dx != 13 && dz != -4 && dz != 5) continue;
                 for (int dy = 0; dy <= 2; dy++)

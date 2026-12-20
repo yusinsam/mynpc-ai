@@ -11,7 +11,7 @@ final class BedNav {
     /** 床邊接近格：床頭/床尾四鄰中可安全站立、離自己最近者；優先可達路徑。 */
     static BlockPos approachCell(ServerLevel level, CustomNpc npc, BlockPos bed) {
         BlockState st = level.getBlockState(bed);
-        BlockPos foot = st.is(BlockTags.BEDS) ? bed.relative(st.getValue(BedBlock.FACING)) : bed;
+        BlockPos foot = st.is(BlockTags.BEDS) ? bed.relative(st.getValue(BedBlock.FACING).getOpposite()) : bed; // 原版 FACING=床尾->床頭
         BlockPos best = null; double bestScore = Double.MAX_VALUE;
         for (BlockPos part : new BlockPos[]{bed, foot})
             for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
