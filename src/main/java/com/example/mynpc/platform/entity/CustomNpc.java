@@ -1049,7 +1049,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!(this.level() instanceof ServerLevel sl)) return Depth.Phase.WORK;
         if (!RelationService.rule(sl, "schedule")) return Depth.Phase.WORK; // 法則：作息關閉不睡
         if (sl.getGameTime() < awakenedUntilTick) return Depth.Phase.REST;
-        return effectivePhaseAt(sl.getDayTime());
+        return effectivePhaseAt(dayTimeOf(sl));
     }
 
     /** 夜哨晚上站崗不睡、白天休息；其餘照作息表。 */
@@ -1113,54 +1113,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean canDoNow(com.example.mynpc.core.NpcStateMachine.Action a) {
         return com.example.mynpc.core.NpcStateMachine.canDo(primaryState(), a);
     }
-    // Phase3 Brain接線：每隻NPC一份決策核心，Snapshot進、Decision出，執行層只查閘門。
-    private com.example.mynpc.core.brain.NpcBrain brain;
-    private com.example.mynpc.core.brain.NpcBrain.Decision lastBrainDecision;
-    private com.example.mynpc.core.brain.NpcBrain brain() {
-        var want = com.example.mynpc.core.brain.BrainWiring.archetype(isNightWatch(), isHired(), ephemeral);
-        if (brain == null || brain.profile().archetype() != want) brain = new com.example.mynpc.core.brain.NpcBrain(
-            com.example.mynpc.core.brain.BrainWiring.profile(
-                data.name, isNightWatch(), isHired(), ephemeral,
-                schedule.workStart(), schedule.workEnd(), schedule.sleepStart(),
-                !ephemeral, 1));
-        return brain;
-    }
-    /** 3A/3C：每秒把物理真值餵Brain對帳（atSpot/inBed），決策存診斷。 */
-    public void brainTick(ServerLevel level) {
-        long now = level.getGameTime();
-        if (now % 20 != Math.floorMod(getUUID().hashCode(), 20)) return;
-        boolean crisis = getTarget() != null && getTarget().isAlive();
-        var snap = com.example.mynpc.core.brain.BrainWiring.snapshot(now, level.getDayTime(),
-            isAlive(), crisis, isConversing() || tradingPlayer != null,
-            routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(),
-            level.getNearestPlayer(this, 6.0D) != null);
-        lastBrainDecision = brain().decide(snap);
-    }
-    /** 3C 單點動作閘門（真行為）：狀態×階段×身分，夜哨/沒站到點位不招手。 */
-    public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) {
-        long now = level() instanceof ServerLevel sl ? sl.getGameTime() : 0L;
-        return com.example.mynpc.core.brain.BrainWiring.canDo(brain(), primaryState(),
-            atAssignedStandSpot(), isSleeping(), act, now);
-    }
-
-    /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門（睡/互動/死不移動）。 */
-    public boolean brainMoveTo(double x, double y, double z, double speed) {
-        if (!brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)) return false;
-        return getNavigation().moveTo(x, y, z, speed);
-    }
-    public boolean brainMoveTo(net.minecraft.world.entity.Entity target, double speed) {
-        if (!brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)) return false;
-        return getNavigation().moveTo(target, speed);
-    }
-    /** 3D 診斷：daytest/指令讀Brain決策與受阻原因，永不靜默。 */
-    public String brainDecisionSummary() {
-        if (lastBrainDecision == null) return "brain=pending";
-        var d = lastBrainDecision;
-        return "brain=" + d.state() + "/" + d.phase()
-            + " intent=" + (d.intents().isEmpty() ? "none" : d.intents().get(0).kind())
-            + " blocked=" + (d.blockedReasonCode().isEmpty() ? "none" : d.blockedReasonCode())
-            + " sleepCycle=" + d.sleepCycleId();
-    }
+    // Phase3 Brain接線（適配器持有決策核心，實體只傳物理真值）
+    private final BrainAdapter brainAdapter = new BrainAdapter();
+    public void brainTick(ServerLevel level) { long now = level.getGameTime();
+        if (now % 20 == Math.floorMod(getUUID().hashCode(), 20)) brainAdapter.tick(now, dayTimeOf(level), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), level.getNearestPlayer(this, 6.0D) != null); }
+    public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) { return brainAdapter.canDo(data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), primaryState(), atAssignedStandSpot(), isSleeping(), act, level() instanceof ServerLevel sl ? sl.getGameTime() : 0L); }
+    /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門。 */
+    public boolean brainMoveTo(double x, double y, double z, double speed) { return brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE) && getNavigation().moveTo(x, y, z, speed); }
+    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE) && getNavigation().moveTo(t, speed); }
+    public String brainDecisionSummary() { return brainAdapter.summary(); }
+    static long dayTimeOf(ServerLevel level) { return level.getDayTime(); }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
     private long lastIllegalLogTick = -1200;
@@ -1179,24 +1141,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         LOGGER.info("[MyNPC] state blocked npc={} what={} state={} reason={} blocked={} silent={}",
                 data.name, what, primaryState(), reason, stateBlockedCount, stateSilentCount);
     }
-    /** 每秒稽核真行為違規組合（躺床僱傭/站崗躺床/躺著交易或鎖目標等）：
-     *  計數＋節流 log，夜哨站崗躺床直接叫醒自癒，其餘交既有 tick 收尾。 */
+    /** 每秒稽核違規組合：計數＋節流log，夜哨站崗躺床叫醒自癒。 */
     private void stateAuditTick(ServerLevel level) {
         long now = level.getGameTime();
-        if (now % 20 != Math.floorMod(this.getUUID().hashCode(), 20)) return;
+        if (now % 20 != Math.floorMod(getUUID().hashCode(), 20)) return;
         var st = primaryState();
-        boolean illegal = com.example.mynpc.core.NpcStateMachine.illegalObserved(st,
-                isNightWatch(), isHired(), this.isSleeping(), tradingPlayer != null,
-                getTarget() != null && getTarget().isAlive());
-        if (!illegal) return;
+        if (!BrainAdapter.illegal(st, isNightWatch(), isHired(), isSleeping(),
+                tradingPlayer != null, getTarget() != null && getTarget().isAlive())) return;
         illegalObservedCount++;
-        if (now - lastIllegalLogTick >= 1200) {
-            lastIllegalLogTick = now;
-            LOGGER.warn("[MyNPC] state illegal npc={} state={} nightWatch={} hired={} sleeping={} trading={} target={} count={}",
-                    data.name, st, isNightWatch(), isHired(), this.isSleeping(),
-                    tradingPlayer != null, getTarget() != null, illegalObservedCount);
-        }
-        if (this.isSleeping() && isNightWatch() && nightWatchDutyActive()) this.stopSleeping();
+        if (now - lastIllegalLogTick >= 1200) { lastIllegalLogTick = now;
+            LOGGER.warn("[MyNPC] state illegal npc={} state={} count={} {}", data.name, st,
+                    illegalObservedCount, brainDecisionSummary()); }
+        if (isSleeping() && isNightWatch() && nightWatchDutyActive()) stopSleeping();
     }
 
     /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
@@ -1430,7 +1386,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public String wakeCheck(UUID playerId) {
         if (!isSleepPhase()) return null;
         if (!(this.level() instanceof ServerLevel sl)) return null;
-        long day = sl.getDayTime() / 24000L;
+        long day = dayTimeOf(sl) / 24000L;
         if (day != wakeDay) {
             wakeDay = day;
             wakeCountToday = 0;
@@ -1479,7 +1435,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         Depth.Phase phase = currentPhase();
         if (phase != lastPhase) {
             LOGGER.info("[MyNPC] schedule phase npc={} phase={} dayTime={}",
-                    data.name, phase, level.getDayTime() % 24000L);
+                    data.name, phase, dayTimeOf(level) % 24000L);
             lastPhase = phase;
             // 1.13 防呆：交易/對話開著不切作息（不吵醒、不走開關窗）；結束後下一輪自然切
             boolean interacting = tradingPlayer != null || conversingWith != null;
@@ -1488,7 +1444,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 弱點情緒觸發：打雷怕雷者、夜晚怕黑者（設計第 5 節）
         if (level.isThundering() && weaknessThunder >= 2) {
             setEmotion(Depth.Emotion.SCARED, Math.min(3, weaknessThunder), "thunder");
-        } else if (level.getDayTime() % 24000L >= 13000L && weaknessDark >= 2
+        } else if (dayTimeOf(level) % 24000L >= 13000L && weaknessDark >= 2
                 && phase != Depth.Phase.SLEEP) {
             setEmotion(Depth.Emotion.SCARED, Math.min(2, weaknessDark), "dark");
         }
@@ -1586,19 +1542,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** alpha5.4 姿勢判定抽出（daytest 物理斷言直接驗，不等真 tick）：
      *  施法>舉盾>對話點頭>夜裡打瞌睡>站穩偶爾招手（夜哨永不）。 */
     public int computePose(long now) {
-      if(now<poseUntilTick) return com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
-      if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) return 2;
-      if(conversingWith!=null && (now/20)%4==0) return 4;
-      if(currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired()
-              && !ephemeral) return 4;
-      if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
-              currentPhase()==Depth.Phase.WORK && !placeId.isBlank(),
-              atAssignedStandSpot(),
-              tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping()
-                      || !getNavigation().isDone(),
-              now, getUUID().hashCode())
-              && brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.WAVE)) return 3; // 3C Brain閘門
-      return 0;
+      boolean gesture = com.example.mynpc.core.PlaceModel.workGestureActive(placeRole, currentPhase()==Depth.Phase.WORK && !placeId.isBlank(), atAssignedStandSpot(), tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping() || !getNavigation().isDone(), now, getUUID().hashCode()) && brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.WAVE);
+      return BrainAdapter.pose(now<poseUntilTick, getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null, (conversingWith!=null && (now/20)%4==0) || (currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired() && !ephemeral), gesture);
     }
     /** daytest 物理斷言用：立刻跑一輪行為（與 BehaviorGoal 同一路徑）。 */
     public void runBehaviorOnce(ServerLevel level) { runBehavior(level); }
@@ -1652,7 +1597,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         nextParticleSkillTick = now + 10; // 最快每 0.5 秒檢查一輪
         if (level.getNearestPlayer(this, 32.0D) == null) return;
         boolean sleeping = currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW;
-        long dayTime = level.getDayTime() % 24000L;
+        long dayTime = dayTimeOf(level) % 24000L;
         for (ParticleSkills.ParticleSkill sk : particleSkills) {
             // 錯開：用實體 id 當相位，避免同職業一群人同 tick 一起噴
             if ((now + this.getId()) % sk.intervalTicks() >= 10) continue;
@@ -1722,7 +1667,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     ? "" : com.example.mynpc.core.NpcStateMachine.blockReason(st,
                             com.example.mynpc.core.NpcStateMachine.Action.TRADE);
         }
-        Depth.Phase phase = effectivePhaseAt(sl.getDayTime());
+        Depth.Phase phase = effectivePhaseAt(dayTimeOf(sl));
         if (phase == Depth.Phase.WORK) {
             // 狀態機真管交易：上班時段但僱傭中/危機/站崗/已死照樣不開店
             // （以前只看時段，僱傭中的商人跟著僱主還能開交易、打架中也能賣）。
@@ -1734,7 +1679,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                             com.example.mynpc.core.NpcStateMachine.Action.TRADE);
         }
         // 往後掃作息表找下次進入工作時段的時間（休息後可能直接接睡覺，不能只看 workStart）
-        long t = Math.floorMod(sl.getDayTime(), 24000L);
+        long t = Math.floorMod(dayTimeOf(sl), 24000L);
         long reopen = t + 24000L;
         for (long off = 0; off <= 24000L; off += 100L) {
             if (effectivePhaseAt(t + off) == Depth.Phase.WORK) { reopen = t + off; break; }
@@ -1929,7 +1874,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public java.util.List<EconomyPreset.SecretDef> getSecrets() { return secrets; }
 
     private long gameDay() {
-        return this.level() instanceof ServerLevel sl ? sl.getDayTime() / 24000L : 0L;
+        return this.level() instanceof ServerLevel sl ? dayTimeOf(sl) / 24000L : 0L;
     }
 
     private int dailyCount(UUID playerId, String kind) {
@@ -3525,7 +3470,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         Behavior b = getBehavior();
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
-            long dayTime = level.getDayTime() % 24000L;
+            long dayTime = dayTimeOf(level) % 24000L;
             // alpha5.2 優先站點位：工作時間有指派站位（攤位/工位/崗位）就先
             // 站到點位再做其他事，排在回家模塊/路線/跟隨/巡邏之前；
             // 危機（有目標）與僱傭仍優先（外層已擋），對話/交易由 Goal 層擋。
@@ -3647,7 +3592,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (this.isSleeping()) this.stopSleeping();
         }
         if (b == Behavior.SCHEDULE) {
-            long dayTime = level.getDayTime() % 24000L;
+            long dayTime = dayTimeOf(level) % 24000L;
             boolean night = dayTime >= 12000L;
             if (isNightWatch()) {
                 // 夜哨晚上站崗不回家；沒崗位槽就原地附近待著
