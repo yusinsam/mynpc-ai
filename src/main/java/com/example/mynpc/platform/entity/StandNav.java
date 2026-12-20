@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * alpha6.7 站位最後接近（不長上帝類）：林好隔著原木櫃台站在顧客側，
  * navTarget=站位正確、navDone=true、人卻離站位中心約 1.5 格，招手
- * 門檻（0.5 格）恆不成立。舊行為每 10 tick 重下同一條 moveTo，
+ * 門檻恆不成立；到站判定收緊 0.35 格後 0.45 格也要修進中心。舊行為每 10 tick 重下同一條 moveTo，
  * 路徑跟隨被反覆重置、永遠繞不過櫃台端點；通勤保底又在 2 格內
  * 豁免，偏移沒人修。
  *
@@ -59,8 +59,9 @@ final class StandNav {
             Vec3 center = new Vec3(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
             if (lineClear(level, npc, npc.position(), center)) {
                 // ② 直線通暢：最後直行，導航完成判定不再把人丟在門檻外。
-                npc.getMoveControl().setWantedPosition(center.x, center.y, center.z,
-                        Math.max(speed, 0.7D));
+                // 近站位降速防衝過頭在 0.35 門檻外來回晃（舊下限 0.7 太快）
+                double approach = distSq <= 0.36D ? 0.35D : Math.max(speed, 0.7D);
+                npc.getMoveControl().setWantedPosition(center.x, center.y, center.z, approach);
                 DIAG.put(npc.getUUID(), "final-approach dist=" + fmt(Math.sqrt(distSq)));
                 return true;
             }

@@ -19,7 +19,7 @@ class Layer0OldBehaviorRedTest{
   // 新：錨點鎖定，目標固定（物理測試驗導航目標）
   double oldTarget1=0+1.75, oldTarget2=1.0+1.75; assertNotEquals(oldTarget1,oldTarget2);}
  @Test void oldStandToleranceRed(){
-  // 舊：1 格內算到站（貼櫃台不挪）；新：0.5 格
+  // 舊：1 格內算到站（貼櫃台不挪）；新：0.35 格（0.45 實測也要修）
   assertFalse(PlaceModel.atStandSpot(0.81,0));}
  @Test void oldNightTalkRed(){
   // 舊：住家無+行為NONE 狀態 OFF_DUTY 可講閒置台詞；新：睡覺時段全擋

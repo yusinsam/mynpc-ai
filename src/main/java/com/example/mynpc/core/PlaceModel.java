@@ -87,15 +87,15 @@ public final class PlaceModel {
             case OWNER -> 3; case CLERK -> 2; case WORKER -> 1; case NIGHT_WATCH -> 0;
         };
     }
-    /** alpha5.2 站位到達判定：水平 0.5 格內才算站到點位（以前 1 格內就算到，
-     *  店長貼著櫃台旁邊也算到崗、不再往點位挪）。 */
-    public static final double STAND_ARRIVE_DIST_SQ = 0.25D;
+    /** alpha6.7 站位到達判定：水平 0.35 格內才算站到點位（舊 0.5 格讓
+     *  林好 standDist=0.45/0.47 就停步，組長門檻 ≤0.35 恆不過）。 */
+    public static final double STAND_ARRIVE_DIST_SQ = 0.1225D; // 0.35^2
     public static boolean atStandSpot(double distSq, double dy) {
         return distSq <= STAND_ARRIVE_DIST_SQ && Math.abs(dy) <= 0.6D;
     }
     /** alpha6.7 站位偏移修：導航宣稱完成（navDone）但人還在 0.5 格外
      *  （林好隔櫃台 1.5 格、navTarget 正確卻 done）不是到崗，必須進
-     *  最後接近/繞行恢復；通勤保底也只准 atStandSpot 豁免，舊版
+     *  最後接近/繞行恢復（0.45 格同樣要修進 0.35 內）；通勤保底只准 atStandSpot 豁免，舊版
      *  2 格內豁免讓偏移永遠沒人修、招手恆不觸發。 */
     public static final double STAND_RECOVERY_DIST_SQ = 12.25D; // 3.5 格
     public static boolean standRecoveryNeeded(double distSq, double dy, boolean navDone) {

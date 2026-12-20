@@ -557,7 +557,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private BlockPos assignedStandSpot() {
         return stallPos != null ? stallPos : workSpotPos != null ? workSpotPos : postPos;
     }
-    /** 是否已站到指派點位（水平 0.5 格內）；沒點位=沒站好，不招手不做其他事。 */
+    /** 是否已站到指派點位（水平 0.35 格內）；沒點位=沒站好，不招手不做其他事。 */
     private boolean atAssignedStandSpot() {
         BlockPos spot = assignedStandSpot();
         if (spot == null) return false;
@@ -568,7 +568,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 工作時間回攤位：走回站位、站好面向櫃台外（有玩家靠近就看玩家）。 */
     private boolean stallBehavior(ServerLevel level) {
         if (stallPos == null) return false;
-        // alpha5.2 優先站點位：偏離超過 0.5 格就先回點位中心（以前 1 格內
+        // alpha6.7 優先站點位：偏離超過 0.35 格就先回點位中心（以前 1 格內
         // 算到站、只偶爾挪，店長貼櫃台旁邊就不動了）；站穩不再小挪步晃出點位，
         // 只轉頭看人。近距離放慢避免衝過頭撞櫃台。
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);

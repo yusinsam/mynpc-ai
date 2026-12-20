@@ -21,9 +21,11 @@ class WorkGestureTest{
   int together=0;for(int h=0;h<20;h++)if(PlaceModel.workGestureActive("OWNER",true,true,false,0,h*97))together++;
   assertTrue(together<20);}
  @Test void standSpotTolerance(){
-  assertTrue(PlaceModel.atStandSpot(0.25,0.0));
+  assertTrue(PlaceModel.atStandSpot(0.1225,0.0)); // 0.35 格整算站好
   assertTrue(PlaceModel.atStandSpot(0.0,0.6));
-  assertFalse(PlaceModel.atStandSpot(0.26,0.0)); // 貼櫃台旁 0.51 格不算站好
+  assertFalse(PlaceModel.atStandSpot(0.45*0.45,0.0)); // 林好實測 0.45 不算站好，須修進 0.35
+  assertTrue(PlaceModel.standRecoveryNeeded(0.45*0.45,0.0,true)); // navDone 在 0.45 要最後接近
+  assertFalse(PlaceModel.standCommuteExempt(0.45*0.45,0.0));
   assertFalse(PlaceModel.atStandSpot(1.0,0.0));  // 以前 1 格內算到站
   assertFalse(PlaceModel.atStandSpot(0.0,1.0));}
  @Test void standOffsetRecoveryNotExempt()throws Exception{
@@ -33,8 +35,8 @@ class WorkGestureTest{
   assertTrue(PlaceModel.standRecoveryNeeded(distSq,0.0,true));
   assertFalse(PlaceModel.standRecoveryNeeded(distSq,0.0,false)); // 導航進行中不插手
   assertFalse(PlaceModel.standCommuteExempt(distSq,0.0)); // 1.5格不是到崗
-  assertTrue(PlaceModel.standCommuteExempt(0.25,0.0));
-  assertFalse(PlaceModel.standRecoveryNeeded(0.25,0.0,true)); // 已站好不恢復
+  assertTrue(PlaceModel.standCommuteExempt(0.1225,0.0));
+  assertFalse(PlaceModel.standRecoveryNeeded(0.1225,0.0,true)); // 已站好不恢復
   String npc=java.nio.file.Files.readString(java.nio.file.Path.of(
    "src/main/java/com/example/mynpc/platform/entity/CustomNpc.java"));
   assertTrue(npc.contains("StandNav.moveToStand(this, level, stallPos"));

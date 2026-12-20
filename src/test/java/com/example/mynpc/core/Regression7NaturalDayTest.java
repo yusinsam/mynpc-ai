@@ -103,8 +103,9 @@ class Regression7NaturalDayTest {
         assertFalse(cands.contains(counter), "站位候選含櫃台本身會站上櫃台");
         assertEquals(1, Math.abs(cands.get(0).x() - counter.x())
                 + Math.abs(cands.get(0).z() - counter.z()));
-        // 到站判定 0.5 格內；貼櫃台旁 1 格不算站好
-        assertTrue(PlaceModel.atStandSpot(0.25, 0.0));
+        // 到站判定 0.35 格內（組長門檻）；0.45 格與貼櫃台旁 1 格不算站好
+        assertTrue(PlaceModel.atStandSpot(0.1225, 0.0));
+        assertFalse(PlaceModel.atStandSpot(0.45 * 0.45, 0.0));
         assertFalse(PlaceModel.atStandSpot(1.0, 0.0));
         // Brain：上班沒到點位只准走去站位（不招手不交易）；到點位才營業/招手
         var owner = new NpcBrain(new NpcBrain.Profile("店長", NpcBrain.Archetype.SCHEDULED,
