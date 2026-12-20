@@ -344,7 +344,7 @@ public class PlaceScreen extends Screen {
             List<JsonObject> members = new ArrayList<>();
             if (current != null && current.has("members"))
                 current.getAsJsonArray("members").forEach(e -> members.add(e.getAsJsonObject()));
-            memberVis = Math.max(1, Math.min(5, (height - y - 118) / (rowH() * 2 + 4)));
+            memberVis = Math.max(1, Math.min(5, (height - y - 132) / (rowH() * 2 + 4)));
             memberScroll.clamp(members.size(), memberVis);
             memberListX = x; memberListY = y; memberListW = w;
             memberListH = memberVis * (rowH() * 2 + 4); memberTotal = members.size();
@@ -402,7 +402,7 @@ public class PlaceScreen extends Screen {
                 JsonObject o = new JsonObject();
                 o.addProperty("placeId", placeId);
                 send("delete_place", o); status = "刪除中…";
-            }).bounds(x, height - 82, w, rowH()).build());
+            }).bounds(x, height - 96, w, rowH()).build()); // alpha5.1: 上移避開 height-68 狀態字
             addRenderableWidget(Button.builder(Component.literal("回場所列表"), b -> {
                 step = 7; confirmDelete = false;
                 send("list_places", new JsonObject()); init();
@@ -437,7 +437,7 @@ public class PlaceScreen extends Screen {
                         .bounds(x, y, w, rowH()).build());
                 y += rowH() + 4;
             }
-            int posBottom = selectedPosName.isBlank() ? height - 82 : height - 96;
+            int posBottom = selectedPosName.isBlank() ? height - 82 : height - 110; // 選取時下方改名/刪除鈕在 height-96
             posVis = Math.max(1, (posBottom - y) / (rowH() + 4));
             posScroll.clamp(poss.size(), posVis);
             posListX = x; posListY = y; posListW = w;
@@ -475,7 +475,7 @@ public class PlaceScreen extends Screen {
                     o.addProperty("newName", newPosName.strip());
                     send("rename_position", o); selectedPosName = newPosName.strip();
                     status = "改名中…派人下拉與點站位清單會一起更新";
-                }).bounds(x, height - 82, w / 2 - 4, rowH()).build());
+                }).bounds(x, height - 96, w / 2 - 4, rowH()).build());
                 addRenderableWidget(Button.builder(Component.literal(
                         "刪除職位「" + selectedPosName + "」"), b -> {
                     JsonObject o = new JsonObject();
@@ -483,7 +483,7 @@ public class PlaceScreen extends Screen {
                     o.addProperty("name", selectedPosName);
                     send("delete_position", o); selectedPosName = "";
                     status = "刪除中…兩邊清單一起更新，人還在";
-                }).bounds(x + w / 2, height - 82, w / 2, rowH()).build());
+                }).bounds(x + w / 2, height - 96, w / 2, rowH()).build());
             }
             addRenderableWidget(Button.builder(Component.literal("回管理頁"), b -> { step = 8; init(); })
                     .bounds(x, height - 52, 120, rowH()).build());
@@ -1053,7 +1053,7 @@ public class PlaceScreen extends Screen {
                     memberListY, memberListY + memberListH, memberTotal, memberVis);
             g.drawString(font, "成員表可滾輪捲動（" + (memberScroll.offset + 1) + "-"
                     + Math.min(memberTotal, memberScroll.offset + memberVis)
-                    + "/" + memberTotal + "）", x + 10, height - 96, 0xA0A0A0);
+                    + "/" + memberTotal + "）", x + 10, height - 110, 0xA0A0A0);
         }
         if (step == 9 && posTotal > posVis) {
             posScroll.renderScrollbar(g, posListX + posListW + 3,

@@ -523,6 +523,7 @@ public class GodScreen extends Screen {
         orgBoxTargets.clear();
         int px = centerX();
         int pw = centerW() - 4;
+        int tw = pw - 10; // alpha5.1: 預留捲軸寬(px+pw-4)＋間隙，文字不被捲軸切
         int top = 34, bottom = height - 48; // 留下令對象行＋三鈕
         g.drawString(font, trunc("組織樹（點組織/小隊選下令對象，滾輪捲動）", pw), px, top, 0xFFFFAA);
         if (!data.has("orgTree")) {
@@ -549,7 +550,7 @@ public class GodScreen extends Screen {
                 factions.append(str(f, "name")).append("×").append(f.get("count").getAsInt());
             }
             boolean orgSel = orgId.equals(orgTargetOrg) && orgTargetSquad.isBlank();
-            y = orgRow(g, px, y, pw, top + 14, bottom,
+            y = orgRow(g, px, y, tw, top + 14, bottom,
                     "🏰 " + str(o, "name") + "（" + o.get("memberCount").getAsInt() + " 人"
                             + (factions.isEmpty() ? "" : "・勢力：" + factions) + "）",
                     orgSel ? 0xFFFFCC44 : 0xFFFFFF, mouseX, mouseY,
@@ -557,19 +558,19 @@ public class GodScreen extends Screen {
             for (JsonElement se : o.getAsJsonArray("squads")) {
                 JsonObject sq = se.getAsJsonObject();
                 boolean sqSel = orgId.equals(orgTargetOrg) && str(sq, "id").equals(orgTargetSquad);
-                y = orgRow(g, px + 12, y, pw - 12, top + 14, bottom,
+                y = orgRow(g, px + 12, y, tw - 12, top + 14, bottom,
                         "⚔ " + str(sq, "name") + "（" + sq.get("memberCount").getAsInt()
                                 + " 人・命令：" + str(sq, "orderLabel") + "）",
                         sqSel ? 0xFFFFCC44 : 0xFFCCDDFF, mouseX, mouseY,
                         new String[]{orgId, str(sq, "id"),
                                 "小隊「" + str(o, "name") + "／" + str(sq, "name") + "」"});
-                y = renderOrgTiers(g, px + 24, y, pw - 24, sq.getAsJsonArray("tiers"));
+                y = renderOrgTiers(g, px + 24, y, tw - 24, sq.getAsJsonArray("tiers"));
             }
             JsonArray unassigned = o.getAsJsonArray("unassigned");
             if (!unassigned.isEmpty()) {
-                g.drawString(font, trunc("未編隊：", pw - 12), px + 12, y, 0xFFAAAAAA);
+                g.drawString(font, trunc("未編隊：", tw - 12), px + 12, y, 0xFFAAAAAA);
                 y += 12;
-                y = renderOrgTiers(g, px + 24, y, pw - 24, unassigned);
+                y = renderOrgTiers(g, px + 24, y, tw - 24, unassigned);
             }
             y += 6;
         }

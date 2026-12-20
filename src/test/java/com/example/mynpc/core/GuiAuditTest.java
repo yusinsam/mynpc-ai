@@ -124,4 +124,26 @@ class GuiAuditTest {
         long n = src.lines().filter(l -> l.contains("Math.min(360, Math.max(160, this.width - 16))")).count();
         assertEquals(2, n, "computeLayout/render 面板寬公式不一致");
     }
+
+    @Test void alpha51BottomButtonsNotUnderStatusText() throws Exception {
+        // alpha5 截圖抓到：刪除鈕 height-82 高20 蓋住 height-68 狀態字；組織樹文字被捲軸切。
+        String place = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/PlaceScreen.java"));
+        assertFalse(place.contains("bounds(x, height - 82"), "底部鈕又壓回狀態字區");
+        assertFalse(place.contains("bounds(x + w / 2, height - 82"), "自訂職位刪除鈕又壓狀態字");
+        assertTrue(place.contains("bounds(x, height - 96, w, rowH())"), "刪除場所鈕應在 height-96");
+        assertTrue(place.contains("height - y - 132"), "成員表預留高度未同步加大");
+        assertTrue(place.contains("height - 110, 0xA0A0A0"), "成員捲動提示應移 height-110");
+        // 幾何：鈕底 height-96+20=height-76 < 狀態字頂 height-68；提示底 height-101 < 鈕頂
+        for (int h : new int[]{540, 360, 270, 220}) {
+            assertTrue(h - 96 + 20 <= h - 68 - 4, "h=" + h);
+            assertTrue(h - 110 + 9 <= h - 96 - 4, "h=" + h);
+        }
+        String god = Files.readString(Path.of(
+                "src/main/java/com/example/mynpc/platform/client/GodScreen.java"));
+        assertTrue(god.contains("int tw = pw - 10"), "組織樹未預留捲軸寬");
+        assertTrue(god.contains("orgRow(g, px, y, tw,"), "組織列寬未扣捲軸");
+        assertTrue(god.contains("renderOrgTiers(g, px + 24, y, tw - 24,"), "階級層寬未扣捲軸");
+        assertFalse(god.contains("renderOrgTiers(g, px + 24, y, pw - 24,"), "階級層又算到捲軸下");
+    }
 }
