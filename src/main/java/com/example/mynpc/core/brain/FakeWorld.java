@@ -69,12 +69,14 @@ public final class FakeWorld {
             int hour = (int) ((tick / ticksPerHour) % 24);
             for (Agent a : agents.values()) {
                 String id = a.cfg.profile().id();
-                double targetX = switch (a.state) {
-                    case WORK -> a.cfg.standX();
-                    case GO_HOME, SLEEPING -> a.cfg.bedX();
-                    case GUARD_POST, GUARD_PATROL -> a.cfg.postX();
-                    default -> a.x;
-                };
+                // atSpot 以「當前勤務目標」算，不用舊狀態：剛上班人在床邊
+                // 不算到點位，否則會沒站到櫃台就招手（CI 抓到的真 bug）。
+                var prof = a.cfg.profile();
+                boolean sleepHour = prof.seeksBed()
+                        && (hour >= prof.sleepStartHour() || hour < prof.workStartHour());
+                double targetX = prof.archetype() == NpcBrain.Archetype.NIGHT_WATCH
+                        ? a.cfg.postX()
+                        : sleepHour ? a.cfg.bedX() : a.cfg.standX();
                 boolean atSpot = near(a.x, targetX);
                 var snap = new NpcBrain.Snapshot(tick, hour, true, false, false, false,
                         atSpot, a.inBed, playerNear, false);
