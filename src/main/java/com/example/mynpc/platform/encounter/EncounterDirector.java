@@ -467,7 +467,7 @@ Vec3 away = owner == null? ev.anchor.add(56, 0, 0)
 : ev.anchor.add(ev.anchor.subtract(owner.position()).normalize().scale(56));
 for (CustomNpc npc: actors) {
 npc.setTarget(null);
-if (now % 40 == 0) npc.getNavigation().moveTo(away.x, away.y, away.z, 1.0);
+if (now % 40 == 0) npc.brainMoveTo(away.x, away.y, away.z, 1.0);
 }
 } else if (ev.skeleton == EncounterPolicy.Skeleton.DISPUTE && actors.size() >= 2) {
 actors.get(0).getLookControl().setLookAt(actors.get(1), 30f, 30f);
@@ -496,7 +496,7 @@ robber.setTarget(owner);
 robber.setTarget(victim);
 }
 }
-if (victim.distanceToSqr(ev.anchor) > 36.0) victim.getNavigation().moveTo(ev.anchor.x, ev.anchor.y, ev.anchor.z, 0.8);
+if (victim.distanceToSqr(ev.anchor) > 36.0) victim.brainMoveTo(ev.anchor.x, ev.anchor.y, ev.anchor.z, 0.8);
 }
 
 private static void finish(ServerLevel level, Event ev) {

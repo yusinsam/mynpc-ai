@@ -5,7 +5,7 @@
  "R3 getDayTime (non-monotonic clock)": 10,
  "R3 %24000 without floorMod": 7,
  "R4 teleportTo (bypass navigation)": 8,
- "R4 navigation.moveTo direct (bypass arbiter)": 5,
+ "R4 navigation.moveTo direct (bypass arbiter)": 3,
  "R5 competing vanilla goals": 8,
  "R6 Depth.Phase refs (2nd authority)": 43,
  "R6 PrimaryState refs (authority)": 96,

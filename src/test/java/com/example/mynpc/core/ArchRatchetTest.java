@@ -34,7 +34,7 @@ class ArchRatchetTest {
         RULES.put("R3 %24000 without floorMod", Pattern.compile("% ?24000"));
         RULES.put("R4 teleportTo (bypass navigation)", Pattern.compile("teleportTo\\("));
         RULES.put("R4 navigation.moveTo direct (bypass arbiter)",
-                Pattern.compile("getNavigation\\(\\)\\.moveTo"));
+                Pattern.compile("getNavigation\\(\\)\\s*\\.\\s*moveTo"));
         RULES.put("R5 competing vanilla goals",
                 Pattern.compile("goalSelector\\.addGoal|targetSelector\\.addGoal"));
         RULES.put("R6 Depth.Phase refs (2nd authority)", Pattern.compile("Depth\\.Phase"));
@@ -57,9 +57,14 @@ class ArchRatchetTest {
                 godLoc = Math.max(godLoc, lines.size());
                 for (String line : lines) {
                     RULES.forEach((name, pattern) -> {
-                        if (pattern.matcher(line).find()) counts.merge(name, 1, Integer::sum);
+                        if (!name.contains("navigation.moveTo") && pattern.matcher(line).find())
+                            counts.merge(name, 1, Integer::sum);
                     });
                 }
+                // moveTo 全文掃描，換行躲不掉（馬匹那處曾被換行藏住）
+                int mv = (int) RULES.get("R4 navigation.moveTo direct (bypass arbiter)")
+                        .matcher(String.join("\n", lines)).results().count();
+                counts.merge("R4 navigation.moveTo direct (bypass arbiter)", mv, Integer::sum);
             }
         }
         counts.put("R10 god-class max LOC", godLoc);

@@ -9,7 +9,7 @@ RULES = [
  ("R3 getDayTime (non-monotonic clock)", r'getDayTime'),
  ("R3 %24000 without floorMod", r'% ?24000'),
  ("R4 teleportTo (bypass navigation)", r'teleportTo\('),
- ("R4 navigation.moveTo direct (bypass arbiter)", r'getNavigation\(\)\.moveTo'),
+ ("R4 navigation.moveTo direct (bypass arbiter)", r'getNavigation\(\)\s*\.\s*moveTo'),
  ("R5 competing vanilla goals", r'goalSelector\.addGoal|targetSelector\.addGoal'),
  ("R6 Depth.Phase refs (2nd authority)", r'Depth\.Phase'),
  ("R6 PrimaryState refs (authority)", r'PrimaryState'),
@@ -27,8 +27,13 @@ def scan():
     for name, pat in RULES:
         hits = []
         for f in files:
-            for i, l in enumerate(f.read_text(errors='ignore').splitlines(), 1):
-                if re.search(pat, l): hits.append(f"{f.relative_to(ROOT)}:{i}")
+            text = f.read_text(errors='ignore')
+            if 'navigation.moveTo' in name:  # 全文掃描，換行躲不掉
+                for m in re.finditer(pat, text):
+                    hits.append(f"{f.relative_to(ROOT)}:{text.count(chr(10), 0, m.start()) + 1}")
+            else:
+                for i, l in enumerate(text.splitlines(), 1):
+                    if re.search(pat, l): hits.append(f"{f.relative_to(ROOT)}:{i}")
         counts[name] = len(hits)
         detail[name] = hits
     god = max((len(f.read_text(errors='ignore').splitlines()), str(f.relative_to(ROOT)))

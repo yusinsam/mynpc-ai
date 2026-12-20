@@ -342,7 +342,7 @@ public final class RelationService {
         if (!npc.canDoNow(com.example.mynpc.core.NpcStateMachine.Action.MOVE)) return;
         long now = level.getGameTime();
         for (CustomNpc other : loadedNpcs(level)) {
-            if (other == npc || !other.isAlive()) continue;
+            if (other == npc || !other.isAlive() || other.isSleeping()) continue; // alpha6.6 半夜不吵睡著的人
             Relations.Edge edge = npc.relationTo(other.getUUID());
             if (edge == null || edge.gone()) continue;
             double distSqr = npc.distanceToSqr(other);
@@ -370,7 +370,7 @@ public final class RelationService {
                 double dx = npc.getX() - other.getX();
                 double dz = npc.getZ() - other.getZ();
                 double len = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
-                npc.getNavigation().moveTo(npc.getX() + dx / len * 8, npc.getY(),
+                npc.brainMoveTo(npc.getX() + dx / len * 8, npc.getY(),
                         npc.getZ() + dz / len * 8, 1.0D);
                 LOGGER.info("[MyNPC] social avoid npc={} of={} affinity={}",
                         npc.getNpcName(), other.getNpcName(), effAffinity);
