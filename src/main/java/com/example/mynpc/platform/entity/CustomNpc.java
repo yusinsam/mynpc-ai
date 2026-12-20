@@ -3548,11 +3548,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (hasModule("patrol_area") && b != Behavior.PATROL && b != Behavior.WANDER
                     && currentPhase() == Depth.Phase.WORK) {
                 // 1.16 leash：漂出家點 16 格先回家，不無限漂移
-                if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
-                            homePos.getZ() + 0.5D, 1.0D);
+                BlockPos pAnchor = postPos != null ? postPos : homePos;
+                if (pAnchor != null && this.distanceToSqr(Vec3.atCenterOf(pAnchor)) > 64.0D) {
+                    brainMoveTo(pAnchor.getX() + 0.5D, pAnchor.getY(),
+                            pAnchor.getZ() + 0.5D, 1.0D);
                 } else {
-                    strollNear(homePos, 8);
+                    strollNear(pAnchor, 6);
                 }
                 return;
             }
@@ -3563,7 +3564,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             Depth.Phase phase = currentPhase();
             if (phase != Depth.Phase.SLEEP) lastSleepPhaseSeen = phase;
             if (phase == Depth.Phase.SLEEP) {
-                if (scheduleTimeout(level, phase)) return;
+                // alpha6.3 SLEEP_ROUTINE 單一任務：不再先跑 scheduleTimeout，
+                // 它以回家錨點計時、有人看 12 秒就放棄停導航，與找床互打。
                 sleepBehavior(level);
                 return;
             }
@@ -3661,11 +3663,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             case PATROL -> {
                 if (!routeBehavior(level)) {
-                    if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                        brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
-                                homePos.getZ() + 0.5D, 1.0D);
+                    // alpha6.3 巡邏固定錨點（崗位>家點）半徑 6，越界先回拉，
+                    // 不再以家點方形 8 格巡進屋內/圍欄外。
+                    BlockPos anchor = postPos != null ? postPos : homePos;
+                    if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 64.0D) {
+                        brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
+                                anchor.getZ() + 0.5D, 1.0D);
                     } else {
-                        strollNear(homePos, 8);
+                        strollNear(anchor, 6);
                     }
                 }
             }
@@ -3798,12 +3803,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.getNavigation().stop();
             return;
         }
+        // alpha6.3 單向子階段：找床→床邊導航→上床；有床絕不先被回家錨點
+        // 拉回（舊版錨點在店、床在屋，走到一半距錨點>6格就被拉回去震盪）。
         BlockPos anchor = sleepAnchor();
-        if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 36.0D) {
-            brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
-                    anchor.getZ() + 0.5D, 1.0D);
-            return;
-        }
         BlockPos bed = findSleepBed(level);
         if (bed != null) {
             noBedSleepAnchor = null;
@@ -3877,10 +3879,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         BlockPos center = sleepAnchor() != null ? sleepAnchor() : assignedStandSpot();
         if (center == null) center = homePos != null ? homePos : this.blockPosition();
+        // alpha6.3 找床限 homePlace：有綁住家場所只掃場所 AABB 內（+1 邊界），
+        // 不搶外屋床；沒綁住家才用錨點半徑 16 公床搜尋。
+        BlockPos scanMin = center.offset(-16, -4, -16), scanMax = center.offset(16, 4, 16);
+        if (!homePlaceId.isBlank()) {
+            var home = com.example.mynpc.platform.place.PlaceData.get(level).place(homePlaceId);
+            if (home != null) {
+                scanMin = new BlockPos(home.min().x() - 1, home.min().y() - 1, home.min().z() - 1);
+                scanMax = new BlockPos(home.max().x() + 1, home.max().y() + 1, home.max().z() + 1);
+            }
+        }
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-16, -4, -16),
-                center.offset(16, 4, 16))) {
+        for (BlockPos pos : BlockPos.betweenClosed(scanMin, scanMax)) {
             if (!isUsableBed(level, pos)) continue;
             double d = this.distanceToSqr(Vec3.atCenterOf(pos));
             if (d < bestDist) { bestDist = d; best = pos.immutable(); }
@@ -3915,9 +3926,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void strollNear(BlockPos center, int radius) {
         if (center == null || !this.getNavigation().isDone()) return;
         if (this.random.nextInt(3) == 0) return;
-        BlockPos target = center.offset(
-                this.random.nextInt(radius * 2 + 1) - radius, 0,
-                this.random.nextInt(radius * 2 + 1) - radius);
+        int ox = this.random.nextInt(radius * 2 + 1) - radius;
+        int oz = this.random.nextInt(radius * 2 + 1) - radius;
+        if (ox * ox + oz * oz > radius * radius) return; // 圓形半徑，不巡到方形角落
+        BlockPos target = center.offset(ox, 0, oz);
         brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
     }
     /** 怕水判定：弱點 water>=2，或凱模板（舊存檔沒 WeaknessWater 時保底）。 */
