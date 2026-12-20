@@ -39,7 +39,7 @@ final class BedNav {
                 && CustomNpc.isSafeStandCell(sl, npc.blockPosition())) npc.setOnGround(true);
         return npc.getNavigation().moveTo(t, speed);
     }
-    /** alpha6.5 睡覺錨點對帳：原版 startSleeping 把人放床頭中心(+0.6875)，
+    /** alpha6.5 睡覺錨點對帳：原版躺床把人放床頭中心(+0.6875)，
      * 之後被推擠/殘留導航拉偏 >0.35 格就拉回床心，視覺不再躺床旁地板。 */
     static void sleepAnchorTick(CustomNpc npc) {
         if (!npc.isSleeping()) return;
