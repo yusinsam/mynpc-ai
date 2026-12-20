@@ -74,10 +74,18 @@ public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerMode
             switch (e.getNpcPose()) {
                 case 1 -> { rightArm.xRot = -2.4F; leftArm.xRot = -2.4F; rightArm.zRot = -0.3F; leftArm.zRot = 0.3F; }
                 case 2 -> { leftArm.xRot = -1.2F; leftArm.yRot = 0.4F; }
-                case 3 -> { rightArm.xRot = -1.0F + (float)Math.sin(ageInTicks * 0.35F) * 0.7F; }
+                // alpha5.2 招手小幅慢擺：以前 -1.0±0.7 快速大擺，手臂穿櫃台/身體；
+                // 現在只抬到胸前小幅晃，外張一點避開身體
+                case 3 -> { rightArm.xRot = -0.55F + (float)Math.sin(ageInTicks * 0.18F) * 0.16F;
+                            rightArm.yRot = 0.0F; rightArm.zRot = -0.14F; }
                 case 4 -> { head.xRot += (float)Math.sin(ageInTicks * 0.25F) * 0.18F; }
                 default -> { }
             }
+            // alpha5.2 穿模根因：super.setupAnim 已把袖子/帽子複製成舊姿勢，
+            // 之後改手臂/頭，袖子帽子沒跟上就穿模；改完同步複製一次
+            rightSleeve.copyFrom(rightArm);
+            leftSleeve.copyFrom(leftArm);
+            hat.copyFrom(head);
         }
     }
 }

@@ -525,39 +525,38 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
     }
+    /** alpha5.2 指派站位（攤位優先，其次工位/崗位）；沒指派回 null。 */
+    private BlockPos assignedStandSpot() {
+        return stallPos != null ? stallPos : workSpotPos != null ? workSpotPos : postPos;
+    }
+    /** 是否已站到指派點位（水平 0.5 格內）；沒點位=沒站好，不招手不做其他事。 */
+    private boolean atAssignedStandSpot() {
+        BlockPos spot = assignedStandSpot();
+        if (spot == null) return false;
+        double dx = getX() - (spot.getX() + 0.5D), dz = getZ() - (spot.getZ() + 0.5D);
+        return com.example.mynpc.core.PlaceModel.atStandSpot(dx * dx + dz * dz,
+                getY() - spot.getY());
+    }
     /** 工作時間回攤位：走回站位、站好面向櫃台外（有玩家靠近就看玩家）。 */
     private boolean stallBehavior(ServerLevel level) {
         if (stallPos == null) return false;
-        // alpha1.7 到站精準但不僵硬：偏離超過1格才拉回格中心；
-        // 1格內允許小幅自然晃動/偶爾挪步再回中心附近、轉頭看人，不釘死
+        // alpha5.2 優先站點位：偏離超過 0.5 格就先回點位中心（以前 1 格內
+        // 算到站、只偶爾挪，店長貼櫃台旁邊就不動了）；站穩不再小挪步晃出點位，
+        // 只轉頭看人。近距離放慢避免衝過頭撞櫃台。
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
         double distSq = sdx * sdx + sdz * sdz;
-        if (distSq > 1.0D || Math.abs(this.getY() - stallPos.getY()) > 0.6D) {
-            this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 1.0D);
-        } else if (distSq > 0.09D) {
-            // 0.3~1格：不急著拉回，偶爾（約每8秒一小段）慢慢挪回中心附近
-            long phase = Math.floorMod(level.getGameTime() + Math.floorMod(getUUID().hashCode(), 160), 160);
-            if (phase < 30) this.getNavigation().moveTo(
-                    stallPos.getX() + 0.5D, stallPos.getY(), stallPos.getZ() + 0.5D, 0.4D);
-            else this.getNavigation().stop();
-            Player near0 = level.getNearestPlayer(this, 6.0D);
-            if (near0 != null && !near0.isSpectator())
-                this.getLookControl().setLookAt(near0, 30.0F, 30.0F);
-        } else {
-            // 到站後偶爾小挪步晃一下（中心±0.25格），比較真實不僵硬
-            long swayPhase = Math.floorMod(level.getGameTime() + Math.floorMod(getUUID().hashCode(), 200), 200);
-            if (swayPhase == 0) {
-                double ang = Math.floorMod(getUUID().hashCode() / 7 + level.getGameTime() / 200, 8) * Math.PI / 4;
-                this.getNavigation().moveTo(stallPos.getX() + 0.5D + Math.cos(ang) * 0.25D,
-                        stallPos.getY(), stallPos.getZ() + 0.5D + Math.sin(ang) * 0.25D, 0.35D);
-            } else if (swayPhase > 20) this.getNavigation().stop();
-            Player near = level.getNearestPlayer(this, 6.0D);
-            if (near != null && !near.isSpectator()) {
-                this.getLookControl().setLookAt(near, 30.0F, 30.0F);
-            } else if (!Float.isNaN(stallYaw)) {
-                this.setYRot(stallYaw);
-                this.yHeadRot = stallYaw;
-            }
+        if (!com.example.mynpc.core.PlaceModel.atStandSpot(distSq, getY() - stallPos.getY())) {
+            this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(),
+                    stallPos.getZ() + 0.5D, distSq > 1.0D ? 1.0D : 0.6D);
+            return true;
+        }
+        this.getNavigation().stop();
+        Player near = level.getNearestPlayer(this, 6.0D);
+        if (near != null && !near.isSpectator()) {
+            this.getLookControl().setLookAt(near, 30.0F, 30.0F);
+        } else if (!Float.isNaN(stallYaw)) {
+            this.setYRot(stallYaw);
+            this.yHeadRot = stallYaw;
         }
         return true;
     }
@@ -1509,8 +1508,14 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       int pose=0;
       if(now<poseUntilTick) pose=com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
       else if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) pose=2;
-      else if(currentPhase()==Depth.Phase.WORK && !placeId.isBlank()) pose=3;
       else if(conversingWith!=null && (now/20)%4==0) pose=4;
+      // alpha5.2 招手降頻：先站到點位、沒在忙才偶爾擺；夜哨永不招手
+      else if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
+              currentPhase()==Depth.Phase.WORK && !placeId.isBlank(),
+              atAssignedStandSpot(),
+              tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping()
+                      || !getNavigation().isDone(),
+              now, getUUID().hashCode())) pose=3;
       if(this.entityData.get(POSE)!=pose) this.entityData.set(POSE,pose);
       // captain aura every second
       double ar=com.example.mynpc.core.OrgModel.auraRadius(rankValue);
@@ -3427,6 +3432,28 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
             long dayTime = level.getDayTime() % 24000L;
+            // alpha5.2 優先站點位：工作時間有指派站位（攤位/工位/崗位）就先
+            // 站到點位再做其他事，排在回家模塊/路線/跟隨/巡邏之前；
+            // 危機（有目標）與僱傭仍優先（外層已擋），對話/交易由 Goal 層擋。
+            if (currentPhase() == Depth.Phase.WORK) {
+                if (stallPos != null) {
+                    if (workCommuteTimeout(level, stallPos)) return;
+                    if (stallBehavior(level)) return;
+                }
+                BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
+                if (spot != null) {
+                    if (workCommuteTimeout(level, spot)) return;
+                    double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
+                    double pdSq = pdx * pdx + pdz * pdz;
+                    if (!com.example.mynpc.core.PlaceModel.atStandSpot(pdSq, getY() - spot.getY())) {
+                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                                spot.getZ() + 0.5D, pdSq > 1.0D ? 1.0D : 0.6D);
+                    } else {
+                        this.getNavigation().stop();
+                    }
+                    return;
+                }
+            }
             // 括號：夜哨豁免 dark_home 與 thunder_home 兩者（&& 優先於 ||，
             // 以前 thunder_home 那半沒被 !isNightWatch() 管到，打雷夜哨就跑回家不站崗）
             boolean goHome = !isNightWatch() && ((hasModule("dark_home") && dayTime >= 13000L)
@@ -3439,34 +3466,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     strollNear(homePos, 4);
                 }
                 return;
-            }
-            // Slice 1：工位/崗位站點（工作時間；櫃台攤位優先序在後面 stall 判斷）
-            if (currentPhase() == Depth.Phase.WORK && stallPos == null) {
-                BlockPos spot = workSpotPos != null ? workSpotPos : postPos;
-                if (spot != null) {
-                    if (workCommuteTimeout(level, spot)) return;
-                    double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
-                    double pdSq = pdx * pdx + pdz * pdz;
-                    if (pdSq > 1.0D || Math.abs(this.getY() - spot.getY()) > 0.6D) {
-                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
-                                spot.getZ() + 0.5D, 1.0D);
-                    } else if (pdSq > 0.09D
-                            && Math.floorMod(level.getGameTime()
-                                    + Math.floorMod(getUUID().hashCode(), 160), 160) < 30) {
-                        // 1格內偶爾慢慢挪回中心附近，其餘時間自然站著晃
-                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
-                                spot.getZ() + 0.5D, 0.4D);
-                    } else {
-                        this.getNavigation().stop();
-                    }
-                    return;
-                }
-            }
-            // 1.16 商店：工作時間先回指定攤位站好（打烊/休息交給作息層）
-            if (stallPos != null && currentPhase() == Depth.Phase.WORK
-                    && b != Behavior.PATROL) {
-                if (workCommuteTimeout(level, stallPos)) return;
-                if (stallBehavior(level)) return;
             }
             // 1.16.3 路線：有指定路線就照路線走，不綁巡邏行為（村民米米作息行為
             // 以前被 strollNear 蓋掉：跑到第一點後亂走重複）。工作時間執行，

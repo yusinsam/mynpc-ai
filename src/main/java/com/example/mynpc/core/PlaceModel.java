@@ -87,6 +87,28 @@ public final class PlaceModel {
             case OWNER -> 3; case CLERK -> 2; case WORKER -> 1; case NIGHT_WATCH -> 0;
         };
     }
+    /** alpha5.2 站位到達判定：水平 0.5 格內才算站到點位（以前 1 格內就算到，
+     *  店長貼著櫃台旁邊也算到崗、不再往點位挪）。 */
+    public static final double STAND_ARRIVE_DIST_SQ = 0.25D;
+    public static boolean atStandSpot(double distSq, double dy) {
+        return distSq <= STAND_ARRIVE_DIST_SQ && Math.abs(dy) <= 0.6D;
+    }
+    /** alpha5.2 工作招手/擺臂：以前 WORK+綁場所就整天連續大擺（夜哨也擺、
+     *  沒到站位也擺、像人機）。現在：夜哨永不招手；店主/店員/工匠（舊存檔
+     *  空職位視同店員）必須先站到點位、沒在忙（對話/交易/僱傭/戰鬥/移動中）
+     *  才偶爾擺一下：每 24 秒一個 2 秒窗口，依 UUID 錯開不同步。 */
+    public static final long GESTURE_CYCLE_TICKS = 480L;
+    public static final long GESTURE_WINDOW_TICKS = 40L;
+    public static boolean workGestureActive(String roleName, boolean workPhase,
+            boolean atSpot, boolean busy, long tick, int hash) {
+        if (!workPhase || !atSpot || busy) return false;
+        String r = roleName == null ? "" : roleName.strip();
+        if (!r.isEmpty() && !r.equals("OWNER") && !r.equals("CLERK") && !r.equals("WORKER"))
+            return false; // NIGHT_WATCH 與未知職位不招手
+        long phase = Math.floorMod(tick + Math.floorMod(hash, GESTURE_CYCLE_TICKS),
+                GESTURE_CYCLE_TICKS);
+        return phase < GESTURE_WINDOW_TICKS;
+    }
     /** 睡覺地點（與工作場所解耦）：回自己家／住店裡／不指定。
      * 預設不強迫睡商店；住家無時晚上就近找床睡。 */
     public enum SleepMode { HOME, WORK, NONE }
