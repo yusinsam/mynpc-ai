@@ -552,7 +552,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
     }
-    public String standDiag() { BlockPos s = assignedStandSpot(); return s == null ? "none" : String.format("%.2f", Math.hypot(getX() - s.getX() - 0.5D, getZ() - s.getZ() - 0.5D)) + "/" + StandNav.diag(this); }
+    public String standDiag() { BlockPos s = assignedStandSpot(); return s == null ? "none" : String.format("%.3f", Math.hypot(getX() - s.getX() - 0.5D, getZ() - s.getZ() - 0.5D)) + "/" + StandNav.diag(this); }
     /** alpha5.2 指派站位（攤位優先，其次工位/崗位）；沒指派回 null。 */
     private BlockPos assignedStandSpot() {
         return stallPos != null ? stallPos : workSpotPos != null ? workSpotPos : postPos;
@@ -573,7 +573,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 只轉頭看人。近距離放慢避免衝過頭撞櫃台。
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
         double distSq = sdx * sdx + sdz * sdz;
-        if (!com.example.mynpc.core.PlaceModel.atStandSpot(distSq, getY() - stallPos.getY())) {
+        if (!com.example.mynpc.core.PlaceModel.standSettled(distSq, getY() - stallPos.getY())) {
             StandNav.moveToStand(this, level, stallPos, distSq > 1.0D ? 1.0D : 0.6D);
             return true;
         }
@@ -3500,7 +3500,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     if (workCommuteTimeout(level, spot)) return;
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
                     double pdSq = pdx * pdx + pdz * pdz;
-                    if (!com.example.mynpc.core.PlaceModel.atStandSpot(pdSq, getY() - spot.getY())) {
+                    if (!com.example.mynpc.core.PlaceModel.standSettled(pdSq, getY() - spot.getY())) {
                         StandNav.moveToStand(this, level, spot, pdSq > 1.0D ? 1.0D : 0.6D);
                     } else {
                         this.getNavigation().stop();

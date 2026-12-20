@@ -44,6 +44,25 @@ class WorkGestureTest{
   String nav=java.nio.file.Files.readString(java.nio.file.Path.of(
    "src/main/java/com/example/mynpc/platform/entity/StandNav.java"));
   assertTrue(nav.contains("final-approach")&&nav.contains("waypoint="));}
+ @Test void standSettleBufferAndUnboundHint(){
+  // 收斂目標 0.20 格：0.34 已過門檻但未收斂，要繼續往中心收
+  assertTrue(PlaceModel.atStandSpot(0.34*0.34,0.0));
+  assertFalse(PlaceModel.standSettled(0.34*0.34,0.0));
+  assertTrue(PlaceModel.standSettled(0.20*0.20,0.0));
+  assertFalse(PlaceModel.standSettled(0.0,1.0));
+  // 未綁 Place 白話：有職位沒綁才提示，已綁/自由 NPC 不吵
+  assertTrue(PlaceModel.unboundPlaceHint("OWNER","","").contains("還沒綁場所"));
+  assertTrue(PlaceModel.unboundPlaceHint("OWNER","","").contains("派他上班"));
+  assertEquals("",PlaceModel.unboundPlaceHint("OWNER","","place_1"));
+  assertEquals("",PlaceModel.unboundPlaceHint("","",""));
+  assertTrue(PlaceModel.unboundPlaceHint("","廚師","").contains("廚師"));
+  // 人卡診斷行同步白話，不再靜默顯示工作中
+  String line=Diagnosis.line(new Diagnosis.State("林好","",false,false,
+   false,false,false,false,false,"工作中",false,"店主"));
+  assertTrue(line.contains("還沒綁場所"),line);
+  String bound=Diagnosis.line(new Diagnosis.State("林好","雜貨店",false,false,
+   false,false,false,false,false,"工作中",false,"店主"));
+  assertEquals("林好・店主：工作中（雜貨店）",bound);}
  @Test void nightIdleTalkBlocked(){
   assertTrue(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,false)); // 阿嬤半夜不講話
   assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,true,false)); // 夜哨站崗可講

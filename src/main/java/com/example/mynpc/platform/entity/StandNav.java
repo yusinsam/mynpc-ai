@@ -41,12 +41,26 @@ final class StandNav {
         double dz = npc.getZ() - (spot.getZ() + 0.5D);
         double distSq = dx * dx + dz * dz;
         double dy = npc.getY() - spot.getY();
-        if (PlaceModel.atStandSpot(distSq, dy)) {
+        var nav = npc.getNavigation();
+        if (PlaceModel.standSettled(distSq, dy)) {
             DIAG.remove(npc.getUUID());
             npc.getNavigation().stop();
             return true;
         }
-        var nav = npc.getNavigation();
+        // 已進 0.35 門檻但未收斂到 0.20：直線通暢就慢速往中心收，
+        // 留緩衝不貼邊停（Day2 0.352 跨門檻教訓）；直線被擋就原地停，
+        // 已在門檻內不繞行折騰。
+        if (PlaceModel.atStandSpot(distSq, dy) && nav.isDone()) {
+            Vec3 c = new Vec3(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
+            if (lineClear(level, npc, npc.position(), c)) {
+                npc.getMoveControl().setWantedPosition(c.x, c.y, c.z, 0.25D);
+                DIAG.put(npc.getUUID(), "settle dist=" + fmt(Math.sqrt(distSq)));
+            } else {
+                npc.getNavigation().stop();
+                DIAG.put(npc.getUUID(), "settled-blocked dist=" + fmt(Math.sqrt(distSq)));
+            }
+            return true;
+        }
         BlockPos target = nav.getTargetPos();
         // ① 路徑進行中不重下令：目標是站位本身、或站位 4 格內的中繼點
         // （本類剛派的繞行點）都讓它跑完，避免每 10 tick 重置路徑跟隨。
@@ -60,7 +74,7 @@ final class StandNav {
             if (lineClear(level, npc, npc.position(), center)) {
                 // ② 直線通暢：最後直行，導航完成判定不再把人丟在門檻外。
                 // 近站位降速防衝過頭在 0.35 門檻外來回晃（舊下限 0.7 太快）
-                double approach = distSq <= 0.36D ? 0.35D : Math.max(speed, 0.7D);
+                double approach = distSq <= 0.36D ? 0.25D : Math.max(speed, 0.7D);
                 npc.getMoveControl().setWantedPosition(center.x, center.y, center.z, approach);
                 DIAG.put(npc.getUUID(), "final-approach dist=" + fmt(Math.sqrt(distSq)));
                 return true;
@@ -131,5 +145,5 @@ final class StandNav {
                 other -> other != self && other.isAlive()).isEmpty();
     }
 
-    private static String fmt(double v) { return String.format("%.2f", v); }
+    private static String fmt(double v) { return String.format("%.3f", v); }
 }

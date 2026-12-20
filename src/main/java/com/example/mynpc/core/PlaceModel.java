@@ -105,6 +105,23 @@ public final class PlaceModel {
     public static boolean standCommuteExempt(double distSq, double dy) {
         return atStandSpot(distSq, dy);
     }
+    /** alpha6.7 收口站位收斂（組長）：0.35 是驗收門檻不是停步點，
+     *  貼著 0.34–0.35 外緣停下沒緩衝、Day2 反算 0.352 跨門檻。
+     *  最後接近繼續往中心收斂到 0.20 格內才停，門檻不放寬。 */
+    public static final double STAND_SETTLE_DIST_SQ = 0.04D; // 0.20^2
+    public static boolean standSettled(double distSq, double dy) {
+        return distSq <= STAND_SETTLE_DIST_SQ && Math.abs(dy) <= 0.6D;
+    }
+    /** alpha6.7 收口未綁 Place 白話提示：有職位卻沒綁場所時招手/站櫃台
+     *  靜默不觸發（placeId 空），玩家誤判壞掉。回白話原因，已綁或
+     *  無職位（自由 NPC）回空字串不吵人。 */
+    public static String unboundPlaceHint(String roleName, String customName, String placeId) {
+        if (placeId != null && !placeId.isBlank()) return "";
+        String role = roleShort(roleName, customName);
+        if (role.isBlank()) return "";
+        return "還沒綁場所：有職位（" + role + "）但沒派到店/建築，"
+                + "所以不會站櫃台招手。去「我的場所」派他上班。";
+    }
     /** alpha5.2 工作招手/擺臂：以前 WORK+綁場所就整天連續大擺（夜哨也擺、
      *  沒到站位也擺、像人機）。現在：夜哨永不招手；店主/店員/工匠（舊存檔
      *  空職位視同店員）必須先站到點位、沒在忙（對話/交易/僱傭/戰鬥/移動中）

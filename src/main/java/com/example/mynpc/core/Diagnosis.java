@@ -31,6 +31,9 @@ public final class Diagnosis {
         else if (s.sleeping()) out = who + "：正在睡覺";
         else if (s.trading()) out = who + "：正在櫃台營業";
         else if (s.hired()) out = who + "：僱傭中，跟著僱主";
+        else if (s.roleName() != null && !s.roleName().isBlank()
+                && (s.placeName() == null || s.placeName().isBlank()))
+            out = who + "：還沒綁場所，派上班才招手";
         else if (s.placeName() != null && !s.placeName().isBlank())
             out = who + "：" + s.phaseLabel() + "（" + s.placeName() + "）";
         else out = who + "：" + s.phaseLabel();
