@@ -456,7 +456,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         routeDwellUntilTick = -1;
         if (!target.equals(routeNavTarget) || this.getNavigation().isDone()) {
             routeNavTarget = target.immutable();
-            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
+            brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
         }
         return true;
     }
@@ -568,7 +568,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
         double distSq = sdx * sdx + sdz * sdz;
         if (!com.example.mynpc.core.PlaceModel.atStandSpot(distSq, getY() - stallPos.getY())) {
-            this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(),
+            brainMoveTo(stallPos.getX() + 0.5D, stallPos.getY(),
                     stallPos.getZ() + 0.5D, distSq > 1.0D ? 1.0D : 0.6D);
             return true;
         }
@@ -667,7 +667,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         stuckCheckPos = this.position(); stuckSinceTick = now;
         if (stuckStrikes == 1) {
             openNearbyPassages(level);
-            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.1D);
+            brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.1D);
             return;
         }
         stuckStrikes = 0;
@@ -762,9 +762,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             getLookControl().setLookAt(t, 30.0F, 30.0F);
             if (distSqr < 64.0D) { // <8 格：後退拉開
                 Vec3 away = position().subtract(t.position()).normalize().scale(6.0D);
-                getNavigation().moveTo(getX() + away.x, getY(), getZ() + away.z, 1.15D);
+                brainMoveTo(getX() + away.x, getY(), getZ() + away.z, 1.15D);
             } else if (distSqr > 196.0D) { // >14 格：靠近到射程
-                getNavigation().moveTo(t, 1.15D);
+                brainMoveTo(t, 1.15D);
             } else {
                 getNavigation().stop();
                 if (tickCount % 40 == 0) strafeDir = -strafeDir;
@@ -1140,6 +1140,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         long now = level() instanceof ServerLevel sl ? sl.getGameTime() : 0L;
         return com.example.mynpc.core.brain.BrainWiring.canDo(brain(), primaryState(),
             atAssignedStandSpot(), isSleeping(), act, now);
+    }
+
+    /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門（睡/互動/死不移動）。 */
+    public boolean brainMoveTo(double x, double y, double z, double speed) {
+        if (!brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)) return false;
+        return getNavigation().moveTo(x, y, z, speed);
+    }
+    public boolean brainMoveTo(net.minecraft.world.entity.Entity target, double speed) {
+        if (!brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)) return false;
+        return getNavigation().moveTo(target, speed);
     }
     /** 3D 診斷：daytest/指令讀Brain決策與受阻原因，永不靜默。 */
     public String brainDecisionSummary() {
@@ -3528,7 +3538,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
                     double pdSq = pdx * pdx + pdz * pdz;
                     if (!com.example.mynpc.core.PlaceModel.atStandSpot(pdSq, getY() - spot.getY())) {
-                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                        brainMoveTo(spot.getX() + 0.5D, spot.getY(),
                                 spot.getZ() + 0.5D, pdSq > 1.0D ? 1.0D : 0.6D);
                     } else {
                         this.getNavigation().stop();
@@ -3544,7 +3554,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     || (hasModule("thunder_home") && level.isThundering()));
             if (goHome && homePos != null) {
                 if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.1D);
                 } else if (currentPhase() != Depth.Phase.SLEEP) {
                     strollNear(homePos, 4);
@@ -3569,7 +3579,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 Player nearest = level.getNearestPlayer(this, 16.0D);
                 if (nearest != null && nearest.isAlive() && !nearest.isSpectator()) {
                     double dist = this.distanceTo(nearest);
-                    if (dist > 3.0D) this.getNavigation().moveTo(nearest, dist > 10 ? 1.3D : 1.0D);
+                    if (dist > 3.0D) brainMoveTo(nearest, dist > 10 ? 1.3D : 1.0D);
                     else this.getNavigation().stop();
                     return;
                 }
@@ -3578,7 +3588,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && currentPhase() == Depth.Phase.WORK) {
                 // 1.16 leash：漂出家點 16 格先回家，不無限漂移
                 if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.0D);
                 } else {
                     strollNear(homePos, 8);
@@ -3613,7 +3623,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor))
                         > Depth.restReturnDistSq()) {
                     if (scheduleTimeout(level, phase)) return;
-                    this.getNavigation().moveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
+                    brainMoveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
                             restAnchor.getZ() + 0.5D, 1.0D);
                     return;
                 }
@@ -3639,7 +3649,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             boolean night = dayTime >= 12000L;
             if (isNightWatch()) {
                 // 夜哨晚上站崗不回家；沒崗位槽就原地附近待著
-                if (postPos != null) this.getNavigation().moveTo(postPos.getX() + 0.5D,
+                if (postPos != null) brainMoveTo(postPos.getX() + 0.5D,
                         postPos.getY(), postPos.getZ() + 0.5D, 1.0D);
                 else strollNear(this.blockPosition(), 4);
                 return;
@@ -3674,7 +3684,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         LOGGER.info("[MyNPC] hire teleport catchup npc={} dist={} landing={}",
                                 data.name, (int) dist, landing.toShortString());
                     } else if (dist > keep) {
-                        this.getNavigation().moveTo(target, dist > 10 ? 1.3D : 1.0D);
+                        brainMoveTo(target, dist > 10 ? 1.3D : 1.0D);
                     } else {
                         this.getNavigation().stop();
                     }
@@ -3682,7 +3692,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             case STAY, HOME -> {
                 if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 4.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.0D);
                 } else {
                     this.getNavigation().stop();
@@ -3691,7 +3701,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             case PATROL -> {
                 if (!routeBehavior(level)) {
                     if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                        this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                        brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                                 homePos.getZ() + 0.5D, 1.0D);
                     } else {
                         strollNear(homePos, 8);
@@ -3702,7 +3712,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 // 1.16：遊走以家點為錨（半徑 24），不再以自己為中心無限漂移
                 BlockPos anchor = homePos != null ? homePos : this.blockPosition();
                 if (this.distanceToSqr(Vec3.atCenterOf(anchor)) > 1024.0D) {
-                    this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+                    brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
                             anchor.getZ() + 0.5D, 1.0D);
                 } else {
                     strollNear(anchor, 24);
@@ -3830,7 +3840,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         releaseBedClaim();
         BlockPos anchor = sleepAnchor();
         if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 36.0D) {
-            this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+            brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
                     anchor.getZ() + 0.5D, 1.0D);
             return;
         }
@@ -3846,7 +3856,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         && level.getNearestPlayer(this, 32.0D) == null) {
                     sleepMoveSinceTick = -1;
                 } else {
-                    this.getNavigation().moveTo(bed.getX() + 0.5D, bed.getY(),
+                    brainMoveTo(bed.getX() + 0.5D, bed.getY(),
                             bed.getZ() + 0.5D, 1.0D);
                     return;
                 }
@@ -3875,7 +3885,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double sz = base.getZ() + 0.5D + Math.sin(angle) * 1.75D;
         double dx = getX() - sx, dz = getZ() - sz;
         if (dx * dx + dz * dz > 0.64D) {
-            this.getNavigation().moveTo(sx, base.getY(), sz, 0.8D);
+            brainMoveTo(sx, base.getY(), sz, 0.8D);
         } else {
             this.getNavigation().stop();
         }
@@ -3944,7 +3954,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         BlockPos target = center.offset(
                 this.random.nextInt(radius * 2 + 1) - radius, 0,
                 this.random.nextInt(radius * 2 + 1) - radius);
-        this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
+        brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
     }
 
 
@@ -4038,7 +4048,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             away = new Vec3(away.x, 0, away.z);
             if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
             away = away.normalize().scale(radius + 2.0D);
-            this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.15D);
+            brainMoveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.15D);
         }
         if (now >= nextFireLineTick && level.getNearestPlayer(this, 16.0D) != null) {
             nextFireLineTick = now + 600; // 台詞冷卻 30 秒
@@ -4073,7 +4083,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     return;
                 }
                 Vec3 dest = safeAwayTarget(level, from.position(), 10.0D);
-                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.3D);
+                brainMoveTo(dest.x, dest.y, dest.z, 1.3D);
                 setEmotion(Depth.Emotion.SCARED, 3, "flee");
                 return;
             }
@@ -4092,7 +4102,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 setEmotion(Depth.Emotion.SCARED, 2, "monster-near");
                 this.getLookControl().setLookAt(nearest);
                 Vec3 dest = safeAwayTarget(level, nearest.position(), 8.0D);
-                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.2D);
+                brainMoveTo(dest.x, dest.y, dest.z, 1.2D);
                 LOGGER.info("[MyNPC] behavior monster flee npc={} monster={} dist={}",
                         data.name, nearest.getName().getString(),
                         String.format("%.1f", Math.sqrt(best)));
@@ -4144,7 +4154,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 Vec3 away = this.position().subtract(Vec3.atCenterOf(nearest));
                 if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
                 away = away.normalize().scale(3.0D);
-                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.1D);
+                brainMoveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.1D);
             }
             this.getLookControl().setLookAt(Vec3.atCenterOf(nearest == null ? center : nearest));
             if (now >= nextWaterLineTick && level.getNearestPlayer(this, 16.0D) != null) {
