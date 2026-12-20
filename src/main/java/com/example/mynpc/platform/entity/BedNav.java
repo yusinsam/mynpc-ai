@@ -23,6 +23,21 @@ final class BedNav {
             }
         return best;
     }
+    /** 移動執行：傳送/生成後 onGround=false 時原版 canUpdatePath 直接拒絕尋路
+     *  （navTarget=null、moved=false，alpha5.8 M1_NAV_DIAG 鎖定）；腳下是安全站立格
+     *  就先落地對帳再下導航，真在空中/流體不假裝落地。 */
+    static boolean move(CustomNpc npc, double x, double y, double z, double speed, boolean gate) {
+        if (!gate) return false;
+        if (!npc.onGround() && npc.level() instanceof ServerLevel sl
+                && CustomNpc.isSafeStandCell(sl, npc.blockPosition())) npc.setOnGround(true);
+        return npc.getNavigation().moveTo(x, y, z, speed);
+    }
+    static boolean move(CustomNpc npc, net.minecraft.world.entity.Entity t, double speed, boolean gate) {
+        if (!gate) return false;
+        if (!npc.onGround() && npc.level() instanceof ServerLevel sl
+                && CustomNpc.isSafeStandCell(sl, npc.blockPosition())) npc.setOnGround(true);
+        return npc.getNavigation().moveTo(t, speed);
+    }
     /** M1_NAV_DIAG 單行：狀態/閘門/導航目標/路徑終點/床/接近格，鎖真兇用。 */
     static String diag(CustomNpc npc) {
         var nav = npc.getNavigation(); var path = nav.getPath();
@@ -33,7 +48,8 @@ final class BedNav {
             + " canMove=" + npc.canDoNow(com.example.mynpc.core.NpcStateMachine.Action.MOVE)
             + " canSleep=" + npc.canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SLEEP)
             + " navTarget=" + (nav.getTargetPos() == null ? "null" : nav.getTargetPos().toShortString())
-            + " navDone=" + nav.isDone() + " pathEnd=" + end
+            + " navDone=" + nav.isDone() + " pathEnd=" + end + " onGround=" + npc.onGround()
+            + " brainCanMove=" + npc.brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)
             + " bedTarget=" + (npc.sleepBedTarget() == null ? "null" : npc.sleepBedTarget().toShortString())
             + " approach=" + (npc.sleepApproachCell() == null ? "null" : npc.sleepApproachCell().toShortString())
             + " bedDiag=" + npc.lastBedDiag() + " brain=" + npc.brainDecisionSummary();

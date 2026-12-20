@@ -16,3 +16,10 @@
 - 更早 nav 項亦敗（workNavToStand/sleepNavToBed/wakeAndCommute/clerk*Day1-2/owner*Day2），
   ownerBedDiag=found 床但導航目標未到床，疑 Phase3 接線後導航/路徑問題，待組長判定修法。
 - 截圖 workspace/mynpc/shots-t2-alpha57/daytest-result.jpg
+
+## alpha5.8 重跑（M1_NAV_DIAG 鎖真兇）
+- physicalPassed=28 physicalFailed=6，M1 distinct/反序/M0rerun 全 true，
+  但 M1_navApproachCells=false、t2StopLoss=M1。
+- M1_NAV_DIAG：bedTarget/approach 正確且不同床，moved=false、navTarget=null、
+  canMove/canSleep=true。真兇：傳送/生成後 onGround=false，原版 canUpdatePath
+  拒絕尋路。alpha5.9 BedNav.move 腳下安全格先落地對帳再導航，diag 加 onGround/brainCanMove。

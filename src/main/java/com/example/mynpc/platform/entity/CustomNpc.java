@@ -1122,8 +1122,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now % 20 == Math.floorMod(getUUID().hashCode(), 20)) brainAdapter.tick(now, dayTimeOf(level), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), level.getNearestPlayer(this, 6.0D) != null); }
     public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) { return brainAdapter.canDo(data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), primaryState(), atAssignedStandSpot(), isSleeping(), act, level() instanceof ServerLevel sl ? sl.getGameTime() : 0L); }
     /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門。 */
-    public boolean brainMoveTo(double x, double y, double z, double speed) { return brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE) && getNavigation().moveTo(x, y, z, speed); }
-    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE) && getNavigation().moveTo(t, speed); }
+    public boolean brainMoveTo(double x, double y, double z, double speed) { return BedNav.move(this, x, y, z, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
+    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return BedNav.move(this, t, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
     public String brainDecisionSummary() { return brainAdapter.summary(); }
     static long dayTimeOf(ServerLevel level) { return level.getDayTime(); }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
