@@ -145,7 +145,8 @@ public final class PlaceModel {
     public static final double NIGHT_WATCH_LEASH_RANGE = 24.0;
     public static boolean nightWatchDutyActive(boolean nightWatch, boolean workPhase,
                                                boolean canFight, boolean hired) {
-        return nightWatch && workPhase && canFight && !hired;
+        // alpha6.1 已派夜哨就打，canFight 只管派工資格、不二次擋站崗攻擊
+        return NightPolicy.nightWatchDuty(nightWatch, workPhase, hired);
     }
     /** 目標離哨點太遠就放棄追擊回哨點，保護店家不被引走。 */
     public static boolean nightWatchShouldAbandon(double targetDistFromPost) {

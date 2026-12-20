@@ -414,6 +414,20 @@ public final class PhysicalDayTest {
                         bedHead.equals(cb) || bed2Head.equals(cb));
                 check(c, d, "M3_reverseDoorStillClosed", !level.getBlockState(door)
                         .getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+                // alpha6.1 半夜五條 T2（真人存檔：卡門/逃怪/夜班不打）
+                check(c, d, "night_openDoorGoal", owner.hasOpenDoorGoal());
+                check(c, d, "night_sleepFleeHome",
+                        com.example.mynpc.core.NightPolicy.fleeDest(true, true)
+                                == com.example.mynpc.core.NightPolicy.FleeDest.HOME);
+                check(c, d, "night_fleeRealDistance",
+                        !com.example.mynpc.core.NightPolicy.monsterFleeTriggers(11.6)
+                                && com.example.mynpc.core.NightPolicy.monsterFleeTriggers(7.9));
+                check(c, d, "night_guardMidnight",
+                        com.example.mynpc.core.NightPolicy.nightGuardActive(true, false, true, 18000)
+                                && !com.example.mynpc.core.NightPolicy.nightGuardActive(true, false, true, 6000));
+                check(c, d, "night_watchDutyNoTagBlock",
+                        com.example.mynpc.core.NightPolicy.nightWatchDuty(true, true, false)
+                                && watch.isNightWatch());
                 d.append("trace[M0-M3 forward+reverse done stopLossChecked=true] ");
                 if (c[1] > failBefore) d.append("t2StopLoss=M3 ");
                 else d.append("t2StopLoss=none ");

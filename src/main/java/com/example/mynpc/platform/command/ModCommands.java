@@ -227,6 +227,18 @@ public final class ModCommands {
                         ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
                         return 1;
                     }))
+                .then(Commands.literal("nightdiag").requires(src -> src.hasPermission(2)).executes(ctx -> {
+                    int n = 0;
+                    for (ServerLevel dim : ctx.getSource().getServer().getAllLevels())
+                        for (var e : dim.getAllEntities())
+                            if (e instanceof CustomNpc npc && npc.isAlive()) {
+                                n++;
+                                String line = "[MyNPC] nightdiag " + npc.nightDiagLine();
+                                ctx.getSource().sendSuccess(() -> Component.literal(line), false);
+                            }
+                    if (n == 0) ctx.getSource().sendFailure(Component.literal("附近沒有已載入 NPC"));
+                    return n;
+                }))
                 .then(Commands.literal("daytest").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var r = com.example.mynpc.core.NpcStateMachine.simulateDay();
                     // 真行為稽核：掃全維度已載入 NPC 的即時狀態與計數，不只純函式模擬

@@ -253,7 +253,7 @@ class Slice1CoreTest {
         // alpha1.11 夜哨夜間站崗主動攻擊，白天休息/非戰鬥/已僱傭不啟動
         assertTrue(PlaceModel.nightWatchDutyActive(true, true, true, false));
         assertFalse(PlaceModel.nightWatchDutyActive(true, false, true, false));
-        assertFalse(PlaceModel.nightWatchDutyActive(true, true, false, false));
+        assertTrue(PlaceModel.nightWatchDutyActive(true, true, false, false)); // alpha6.1 已派夜哨就打
         assertFalse(PlaceModel.nightWatchDutyActive(true, true, true, true));
         assertFalse(PlaceModel.nightWatchDutyActive(false, true, true, false));
         assertFalse(PlaceModel.nightWatchShouldAbandon(16));

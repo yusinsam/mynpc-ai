@@ -51,6 +51,7 @@ import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Monster;
@@ -120,6 +121,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long nextWaterLineTick = -1;
     private long nextFireLineTick = -1;
     private long nextFireFleeTick = -1;
+    long nextMonsterFleeTick = -1;
     private long nextWaterParticleTick = -1;
     // 1.14 職業粒子技能（職業套餐複製進活體，存 NBT；白名單見 core.ParticleSkills）
     private java.util.List<ParticleSkills.ParticleSkill> particleSkills = java.util.List.of();
@@ -588,7 +590,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     }
 
     /** 安全逃跑目的地：避開水/岩漿/火/岩漿塊，怕水者尤其不往水裡跑。 */
-    private Vec3 safeAwayTarget(ServerLevel level, Vec3 fromPos, double dist) {
+    Vec3 safeAwayTarget(ServerLevel level, Vec3 fromPos, double dist) {
         Vec3 away = this.position().subtract(fromPos);
         away = new Vec3(away.x, 0, away.z);
         if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
@@ -718,15 +720,17 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         && !isSleeping() && tradingPlayer == null && super.canContinueToUse();
             }
         });
+        // alpha6.1 開門 Goal：canOpenDoors 只算路徑不開門，沒這顆卡家門口整晚
+        this.goalSelector.addGoal(2, new OpenDoorGoal(this, true));
         // 行為狀態機做成正式 Goal（佔 MOVE），不然 goalSelector 會把 tick 裡下的移動令停掉。
-        this.goalSelector.addGoal(2, new BehaviorGoal());
+        this.goalSelector.addGoal(3, new BehaviorGoal());
         // alpha5.3 睡著不轉頭看人/亂看
-        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F) {
+        this.goalSelector.addGoal(4, new LookAtPlayerGoal(this, Player.class, 8.0F) {
             @Override public boolean canUse() { return !isSleeping() && super.canUse(); }
             @Override public boolean canContinueToUse() {
                 return !isSleeping() && super.canContinueToUse(); }
         });
-        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this) {
+        this.goalSelector.addGoal(5, new RandomLookAroundGoal(this) {
             @Override public boolean canUse() { return !isSleeping() && super.canUse(); }
             @Override public boolean canContinueToUse() {
                 return !isSleeping() && super.canContinueToUse(); }
@@ -815,8 +819,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (behavior == Behavior.FOLLOW) {
             return this.distanceToSqr(target) <= 12.0D * 12.0D;
         }
-        if (nightWatchDutyActive()) {
-            BlockPos post = postPos != null ? postPos : blockPosition();
+        if (nightWatchDutyActive() || nightGuardActive()) {
+            BlockPos post = postPos != null ? postPos : homePos != null ? homePos : blockPosition();
             return target.distanceToSqr(Vec3.atCenterOf(post))
                     <= com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE
                      * com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE;
@@ -1078,9 +1082,19 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                  * com.example.mynpc.core.PlaceModel.NIGHT_WATCH_AGGRO_RANGE;
     }
     public boolean nightWatchDutyActive() {
-        return com.example.mynpc.core.PlaceModel.nightWatchDutyActive(
-                isNightWatch(), currentPhase() == Depth.Phase.WORK, canFight(), isHired());
+        // alpha6.1 已派夜哨就打，不被 canFight 二次擋（資格派工時已驗）
+        return com.example.mynpc.core.NightPolicy.nightWatchDuty(
+                isNightWatch(), currentPhase() == Depth.Phase.WORK, isHired());
     }
+    /** alpha6.1 夜班守衛：守夜作息的戰鬥職業（凱）入夜主動打哨點周邊怪。 */
+    public boolean nightGuardActive() {
+        return level() instanceof ServerLevel sl && com.example.mynpc.core.NightPolicy.nightGuardActive(
+                canFight(), isHired(), nightWatchDutyActive() || currentPhase().name().equals("WORK"), dayTimeOf(sl));
+    }
+    public boolean hasOpenDoorGoal() {
+        return goalSelector.getAvailableGoals().stream().anyMatch(g -> g.getGoal() instanceof OpenDoorGoal);
+    }
+    public String nightDiagLine() { return NightDiag.line(this); }
     public Depth.Phase effectivePhaseAt(long dayTime) {
         return Depth.effectivePhase(schedule, dayTime, isNightWatch());
     }
@@ -3387,7 +3401,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void acquireTarget(ServerLevel level) {
         if (this.isSleeping() || tradingPlayer != null || isConversing()) return;
         boolean guard = ("守衛".equals(data.profession) || hasModule("guard_post")) && homePos != null;
-        boolean nightWatch = nightWatchDutyActive();
+        boolean nightWatch = nightWatchDutyActive() || nightGuardActive();
         if (!guard && !nightWatch && behavior != Behavior.FOLLOW) return;
         if (hasModule("monster_flee") && !guard && !nightWatch) return; // 怕怪後退者不主動索敵（夜哨例外：站崗要打）
         if (isHired() && (hireDef == null || !hireDef.combat())) return;
@@ -4035,25 +4049,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             fleeUntilTick = -1;
         }
-        // 怕怪後退：怪物進 8 格就後退拉開到 10 格外，不主動攻擊
-        if (hasModule("monster_flee") && this.getTarget() == null && !this.isSleeping() && !isConversing()) {
-            Monster nearest = null;
-            double best = Double.MAX_VALUE;
-            for (Monster m : level.getEntitiesOfClass(Monster.class, this.getBoundingBox().inflate(8.0D))) {
-                if (!m.isAlive()) continue;
-                double d = this.distanceToSqr(m);
-                if (d < best) { best = d; nearest = m; }
-            }
-            if (nearest != null) {
-                setEmotion(Depth.Emotion.SCARED, 2, "monster-near");
-                this.getLookControl().setLookAt(nearest);
-                Vec3 dest = safeAwayTarget(level, nearest.position(), 8.0D);
-                brainMoveTo(dest.x, dest.y, dest.z, 1.2D);
-                LOGGER.info("[MyNPC] behavior monster flee npc={} monster={} dist={}",
-                        data.name, nearest.getName().getString(),
-                        String.format("%.1f", Math.sqrt(best)));
-            }
-        }
+        NightDiag.monsterFleeTick(this, level, now);
+
     }
 
     /** 聊天提到水/河/游泳：情緒害怕（回傳 true 讓 ChatService 在 prompt 加緊張註記）。 */
