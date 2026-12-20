@@ -24,6 +24,10 @@ import java.util.UUID;
  * alpha6.4 DoorCoordinator：把 Phase1 的 DOOR FIFO 租約接上真移動。
  * 兩隻同時擠 1 格門時只有持有者能下穿越導航；排隊者停下並退到同側
  * 讓路格，持有者清出門檻後自動遞補並續跑原目的地，不靠外界干涉。
+ * alpha6.6：排隊者退到領租約範圍外仍保留佇列（舊版退太遠被當
+ * no-door-path 踢出佇列、再走回門口重排，雙向來回擠）；diag 擴成
+ * DOOR_DIAG 全欄位，卡門時一行鎖根因（角色/距離/側別/是否過門/
+ * 持有 tick/導航目標/讓路格/門開關）。
  */
 final class DoorCoordinator {
     private static final Logger LOGGER = LoggerFactory.getLogger(DoorCoordinator.class);
@@ -43,6 +47,7 @@ final class DoorCoordinator {
         boolean hasPending;
         BlockPos yieldPos;
         int queuePosition;
+        double destSide;
         State(String key, BlockPos door, long now) {
             this.key = key; this.door = door.immutable();
             this.sinceTick = now; this.lastSeenTick = now;
@@ -68,6 +73,11 @@ final class DoorCoordinator {
         String key = key(level, door);
         if (state != null && !state.key.equals(key)) release(npc, level, "door-changed");
         state = STATES.get(npc.getUUID());
+        // 還沒近門且未排隊：先自由接近，進領租約範圍才領；已排隊/持有
+        // 者即使退到範圍外也保留佇列，不被踢出後走回門口重擠。
+        if (state == null && !DoorPolicy.shouldClaim(distance(npc, door))) {
+            return BedNav.move(npc, x, y, z, speed, true);
+        }
         var claim = LEASES.claim(ResourceLeases.Kind.DOOR, key,
                 npc.getUUID().toString(), now, TTL, 0);
         if (state == null) {
@@ -77,6 +87,8 @@ final class DoorCoordinator {
         state.door = door.immutable();
         state.lastSeenTick = now;
         state.queuePosition = claim.queuePosition();
+        state.destSide = side(new Vec3(x, y, z), Vec3.atCenterOf(door),
+                passageFacing(level, door));
         if (claim.granted()) {
             if (!state.holder) {
                 state.holder = true;
@@ -130,8 +142,11 @@ final class DoorCoordinator {
                 LEASES.renew(ResourceLeases.Kind.DOOR, state.key,
                         npc.getUUID().toString(), now, TTL);
             }
+            double curSide = side(npc.position(), Vec3.atCenterOf(state.door),
+                    passageFacing(level, state.door));
             boolean release = DoorPolicy.shouldRelease(distance(npc, state.door),
-                    npc.getNavigation().isDone(), npc.isSleeping(), now - state.sinceTick);
+                    npc.getNavigation().isDone(), npc.isSleeping(), now - state.sinceTick,
+                    DoorPolicy.crossedThreshold(curSide, state.destSide));
             if (release) release(npc, level, "cleared");
         } else if (now - state.lastSeenTick > 80) {
             release(npc, level, "waiter-stale");
@@ -147,14 +162,43 @@ final class DoorCoordinator {
                 npc.getData().name, state.door.toShortString(), why, released.nextHolder());
     }
 
+    /** DOOR_DIAG：卡門一行鎖根因。前綴 holder@/queuedN@ 維持舊格式。 */
     static String diag(CustomNpc npc) {
         State state = STATES.get(npc.getUUID());
         if (state == null) return "none";
         String holder = LEASES.ownerOf(ResourceLeases.Kind.DOOR, state.key).orElse("none");
+        long now = npc.level() instanceof ServerLevel sl ? sl.getGameTime() : state.sinceTick;
+        double curSide = npc.level() instanceof ServerLevel sl
+                ? side(npc.position(), Vec3.atCenterOf(state.door),
+                        passageFacing(sl, state.door)) : 0.0D;
+        var nav = npc.getNavigation();
         return (state.holder ? "holder" : "queued" + state.queuePosition)
                 + "@" + state.door.toShortString()
-                + " holder=" + (holder.length() > 8 ? holder.substring(0, 8) : holder)
-                + " yield=" + (state.yieldPos == null ? "none" : state.yieldPos.toShortString());
+                + " DOOR_DIAG[dist=" + String.format("%.2f", distance(npc, state.door))
+                + ",side=" + String.format("%.2f", curSide)
+                + ",destSide=" + String.format("%.2f", state.destSide)
+                + ",crossed=" + DoorPolicy.crossedThreshold(curSide, state.destSide)
+                + ",held=" + (now - state.sinceTick)
+                + ",queue=" + state.queuePosition
+                + ",holder=" + (holder.length() > 8 ? holder.substring(0, 8) : holder)
+                + ",navTarget=" + (nav.getTargetPos() == null ? "null"
+                        : nav.getTargetPos().toShortString())
+                + ",navDone=" + nav.isDone()
+                + ",pending=" + (state.hasPending
+                        ? BlockPos.containing(state.pendingX, state.pendingY, state.pendingZ)
+                                .toShortString() : "none")
+                + ",yield=" + (state.yieldPos == null ? "none" : state.yieldPos.toShortString())
+                + ",open=" + passageOpen(npc, state.door) + "]";
+    }
+
+    private static String passageOpen(CustomNpc npc, BlockPos door) {
+        if (!(npc.level() instanceof ServerLevel sl)) return "na";
+        BlockState st = sl.getBlockState(door);
+        if (st.getBlock() instanceof DoorBlock) return String.valueOf(st.getValue(DoorBlock.OPEN));
+        if (st.getBlock() instanceof FenceGateBlock) {
+            return String.valueOf(st.getValue(FenceGateBlock.OPEN));
+        }
+        return "na";
     }
 
     private static void yieldAside(ServerLevel level, CustomNpc npc, State state) {
@@ -200,7 +244,8 @@ final class DoorCoordinator {
                         lateral(center, doorCenter, facing));
                 if (score >= bestScore) continue;
                 Path path = npc.getNavigation().createPath(cell, 0);
-                if (path == null || !path.canReach() || pathCrossesPassage(level, path)) continue;
+                if (path == null || !path.canReach()
+                        || pathCrossesPassage(level, npc, path)) continue;
                 best = cell.immutable();
                 bestScore = score;
             }
@@ -219,9 +264,8 @@ final class DoorCoordinator {
             for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
                 var node = path.getNode(i);
                 BlockPos door = passageAt(level, new BlockPos(node.x, node.y, node.z));
-                if (door != null) {
-                    return DoorPolicy.shouldClaim(distance(npc, door)) ? door : null;
-                }
+                // 路徑上第一道門（距離門檻在 move() 判，已排隊者保留佇列）
+                if (door != null) return door;
             }
         }
         // 已站在門檻內時路徑節點可能已越過門格；近門且目的地在另一側仍要領租約。
@@ -240,10 +284,13 @@ final class DoorCoordinator {
         return found;
     }
 
-    private static boolean pathCrossesPassage(ServerLevel level, Path path) {
+    private static boolean pathCrossesPassage(ServerLevel level, CustomNpc npc, Path path) {
         for (int i = path.getNextNodeIndex(); i < path.getNodeCount(); i++) {
             var node = path.getNode(i);
-            if (passageAt(level, new BlockPos(node.x, node.y, node.z)) != null) return true;
+            BlockPos pos = new BlockPos(node.x, node.y, node.z);
+            // 人已站在門檻格時起點節點就是門格，不算穿越，否則退不出門
+            if (pos.equals(npc.blockPosition())) continue;
+            if (passageAt(level, pos) != null) return true;
         }
         return false;
     }

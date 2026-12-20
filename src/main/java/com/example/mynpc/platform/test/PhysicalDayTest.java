@@ -454,6 +454,49 @@ public final class PhysicalDayTest {
                 check(c, d, "doorQueue_promoted", clerk.doorDiag().startsWith("holder@")
                         && base.offset(10, 0, 2).equals(clerk.getNavigation().getTargetPos()));
                 d.append("doorDiagPromoted[clerk=").append(clerk.doorDiag()).append("] ");
+                // alpha6.6 雙向對穿 M1/M2：門在 base+(8,0,0)，內側 x>8、外側 x<8。
+                // M1 老王內->外先持門，阿強外->內排隊讓路（讓路格須在外側且
+                // 偏離門軸線 z=0 至少 1 格，不得站在門正前方擋出口）；
+                // M2 反序阿強內->外先持門，老王外->內排隊。清門後遞補續跑。
+                clearDoorState(owner, base, 4, 0); clearDoorState(clerk, base, 4, 2);
+                owner.teleportTo(base.getX() + 11.5, base.getY(), base.getZ() + 0.5);
+                clerk.teleportTo(base.getX() + 6.5, base.getY(), base.getZ() + 0.5);
+                owner.getNavigation().stop(); clerk.getNavigation().stop();
+                owner.brainMoveTo(base.getX() + 5.5, base.getY(), base.getZ() + 0.5, 1.0);
+                clerk.brainMoveTo(base.getX() + 11.5, base.getY(), base.getZ() + 1.5, 1.0);
+                BlockPos m1Yield = clerk.getNavigation().getTargetPos();
+                check(c, d, "doorM1_holder", owner.doorDiag().startsWith("holder@"));
+                check(c, d, "doorM1_waiterQueued", clerk.doorDiag().startsWith("queued"));
+                check(c, d, "doorM1_waiterYieldsAside", m1Yield != null
+                        && m1Yield.getX() < base.getX() + 8
+                        && Math.abs(m1Yield.getZ() - base.getZ()) >= 1);
+                d.append("DOOR_DIAG[M1-owner=").append(owner.doorDiag())
+                 .append(" M1-clerk=").append(clerk.doorDiag()).append("] ");
+                clearDoorState(owner, base, 4, 0);
+                clerk.brainMoveTo(base.getX() + 11.5, base.getY(), base.getZ() + 1.5, 1.0);
+                check(c, d, "doorM1_promoted", clerk.doorDiag().startsWith("holder@")
+                        && base.offset(11, 0, 1).equals(clerk.getNavigation().getTargetPos()));
+                clearDoorState(owner, base, 4, 0); clearDoorState(clerk, base, 4, 2);
+                clerk.teleportTo(base.getX() + 11.5, base.getY(), base.getZ() + 1.5);
+                owner.teleportTo(base.getX() + 6.5, base.getY(), base.getZ() + 0.5);
+                clerk.getNavigation().stop(); owner.getNavigation().stop();
+                clerk.brainMoveTo(base.getX() + 5.5, base.getY(), base.getZ() + 1.5, 1.0);
+                owner.brainMoveTo(base.getX() + 11.5, base.getY(), base.getZ() + 0.5, 1.0);
+                BlockPos m2Yield = owner.getNavigation().getTargetPos();
+                check(c, d, "doorM2_holder", clerk.doorDiag().startsWith("holder@"));
+                check(c, d, "doorM2_waiterQueued", owner.doorDiag().startsWith("queued"));
+                check(c, d, "doorM2_waiterYieldsAside", m2Yield != null
+                        && m2Yield.getX() < base.getX() + 8
+                        && Math.abs(m2Yield.getZ() - base.getZ()) >= 1);
+                d.append("DOOR_DIAG[M2-clerk=").append(clerk.doorDiag())
+                 .append(" M2-owner=").append(owner.doorDiag()).append("] ");
+                clearDoorState(clerk, base, 4, 2);
+                owner.brainMoveTo(base.getX() + 11.5, base.getY(), base.getZ() + 0.5, 1.0);
+                BlockPos m2Target = owner.getNavigation().getTargetPos();
+                check(c, d, "doorM2_promoted", owner.doorDiag().startsWith("holder@")
+                        && m2Target != null && m2Target.getX() == base.getX() + 11
+                        && m2Target.getZ() == base.getZ()); // 目的地在床格，只比 x/z 不比 y
+                d.append("DOOR_DIAG[M2-promoted-owner=").append(owner.doorDiag()).append("] ");
                 d.append("trace[M0-M3 forward+reverse done stopLossChecked=true] ");
                 if (c[1] > failBefore) d.append("t2StopLoss=M3 ");
                 else d.append("t2StopLoss=none ");
@@ -490,6 +533,15 @@ public final class PhysicalDayTest {
         s.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
         s.setHomePos(base);
         return s;
+    }
+
+    /** 傳送到門外同側並下同側移動令，清掉殘留門租約/佇列再跑下一輪。 */
+    private static void clearDoorState(CustomNpc npc, BlockPos base, int dx, int dz) {
+        npc.stopSleeping(); // 前段 tick 可能已躺下，睡著時移動令被閘門拒絕
+        npc.teleportTo(base.getX() + dx + 0.5, base.getY(), base.getZ() + dz + 0.5);
+        npc.getNavigation().stop();
+        npc.brainMoveTo(base.getX() + dx + 0.5, base.getY(), base.getZ() + dz + 0.5, 1.0);
+        npc.getNavigation().stop();
     }
 
     private static void check(int[] c, StringBuilder d, String name, boolean ok) {
