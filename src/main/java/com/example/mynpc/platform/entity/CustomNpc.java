@@ -248,6 +248,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private BlockPos postPos;
     // alpha1.3 睡覺地點與工作解耦：預設不睡商店
     private String sleepMode = "NONE"; // HOME回自己家 / WORK住店裡 / NONE不指定
+    // alpha5.3 夜間：沒床錨點鎖定（不以自己為中心漂移）＋找床節流快取
+    private BlockPos noBedSleepAnchor;
+    private BlockPos cachedBed;
+    private long nextBedSearchTick = -1;
+    private long sleepMoveSinceTick = -1;
     private String homePlaceId = "";
     // Slice2 Org/Squad/Rank/Tier
     private String orgId=""; private String squadId=""; private int rankValue=0;
@@ -521,6 +526,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public void setPost(BlockPos pos) { postPos = pos == null ? null : pos.immutable(); }
     public void setHomePos(BlockPos pos) { if (pos != null) homePos = pos.immutable(); }
     public boolean isTradingNow() { return tradingPlayer != null; }
+    /** 工作時段站在指派點位上（社交迴避不該把店員拖離櫃台）。 */
+    public boolean isOnDutyAtStand() {
+        return currentPhase() == Depth.Phase.WORK && atAssignedStandSpot();
+    }
     public String stallInfo() {
         return stallPos == null ? "攤位=無（用 /mynpc stall \"<名>\" set 站在攤位指定）"
                 : "攤位=" + (stallName.isBlank() ? "（未命名）" : stallName) + " @ " + stallPos.toShortString();
@@ -694,8 +703,17 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         });
         // 行為狀態機做成正式 Goal（佔 MOVE），不然 goalSelector 會把 tick 裡下的移動令停掉。
         this.goalSelector.addGoal(2, new BehaviorGoal());
-        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F));
-        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
+        // alpha5.3 睡著不轉頭看人/亂看
+        this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 8.0F) {
+            @Override public boolean canUse() { return !isSleeping() && super.canUse(); }
+            @Override public boolean canContinueToUse() {
+                return !isSleeping() && super.canContinueToUse(); }
+        });
+        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this) {
+            @Override public boolean canUse() { return !isSleeping() && super.canUse(); }
+            @Override public boolean canContinueToUse() {
+                return !isSleeping() && super.canContinueToUse(); }
+        });
         this.targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(
                 this, Monster.class, 10, true, false, this::shouldAttack));
     }
@@ -1071,7 +1089,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 // hasHome=會找床睡：有錨點，或有行為會跑 sleepBehavior 就近找床（住家無店員）；
                 // Behavior.NONE 不跑睡覺行為才是 OFF_DUTY。以前只看 sleepPos/homePos，
                 // 住家無店員走去床邊時狀態是 OFF_DUTY（可閒聊/接僱傭），與真行為不符。
-                ph, sleepAnchor() != null || getBehavior() != Behavior.NONE, isSleeping()));
+                // alpha5.3：除臨時事件 NPC 外人人晚上找床睡（含住家無、行為 NONE），
+                // 不再漏成 OFF_DUTY 站外面發呆講話
+                ph, !ephemeral, isSleeping()));
         if (level() instanceof ServerLevel sl) stateTracker.transition(next, sl.getGameTime(), false);
         return stateTracker.current() == com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
                 && next != com.example.mynpc.core.NpcStateMachine.PrimaryState.IDLE
@@ -1509,6 +1529,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       if(now<poseUntilTick) pose=com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
       else if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) pose=2;
       else if(conversingWith!=null && (now/20)%4==0) pose=4;
+      // alpha5.3 沒床/走去床邊的夜裡低頭打瞌睡，不站著發呆招手
+      else if(currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired()
+              && !ephemeral) pose=4;
       // alpha5.2 招手降頻：先站到點位、沒在忙才偶爾擺；夜哨永不招手
       else if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
               currentPhase()==Depth.Phase.WORK && !placeId.isBlank(),
@@ -3385,7 +3408,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && CustomNpc.this.getTarget() == null
                     && !CustomNpc.this.isConversing()
                     && CustomNpc.this.tradingPlayer == null
-                    && getBehavior() != Behavior.NONE
+                    && (getBehavior() != Behavior.NONE
+                            || (!ephemeral && currentPhase() == Depth.Phase.SLEEP))
                     // 狀態機真管移動：躺床/死亡/互動中不下移動令（GO_HOME 可走去睡）
                     && CustomNpc.this.canDoNow(
                             com.example.mynpc.core.NpcStateMachine.Action.MOVE);
@@ -3456,7 +3480,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             // 括號：夜哨豁免 dark_home 與 thunder_home 兩者（&& 優先於 ||，
             // 以前 thunder_home 那半沒被 !isNightWatch() 管到，打雷夜哨就跑回家不站崗）
-            boolean goHome = !isNightWatch() && ((hasModule("dark_home") && dayTime >= 13000L)
+            // alpha5.3 睡覺時段不被回家模塊搶走：交給作息層找床睡
+            boolean goHome = currentPhase() != Depth.Phase.SLEEP && !isNightWatch()
+                    && ((hasModule("dark_home") && dayTime >= 13000L)
                     || (hasModule("thunder_home") && level.isThundering()));
             if (goHome && homePos != null) {
                 if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
@@ -3479,7 +3505,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && routeBehavior(level)) {
                 return;
             }
-            if (hasModule("follow_player") && b != Behavior.STAY && b != Behavior.HOME) {
+            // alpha5.3 跟隨玩家模塊只在工作時段，休息/睡覺不跟著玩家跑整晚
+            if (hasModule("follow_player") && currentPhase() == Depth.Phase.WORK
+                    && b != Behavior.STAY && b != Behavior.HOME) {
                 Player nearest = level.getNearestPlayer(this, 16.0D);
                 if (nearest != null && nearest.isAlive() && !nearest.isSpectator()) {
                     double dist = this.distanceTo(nearest);
@@ -3513,6 +3541,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (this.isSleeping()) this.stopSleeping();
                 BlockPos restAnchor = sleepAnchor();
                 if (restAnchor == null && isNightWatch()) restAnchor = postPos; // 夜哨白天在崗位附近休息
+                // alpha5.3 住家無傍晚回站位/家點附近休息，不鎖在外面漂移點
+                if (restAnchor == null) restAnchor = assignedStandSpot();
+                if (restAnchor == null) restAnchor = homePos;
                 if (restAnchor == null) {
                     // 無錨點（夜哨沒崗位、一般 NPC 沒住家）：鎖定進休息當下位置為錨點。
                     // 以前只有夜哨鎖、一般 NPC 每輪以自己位置為中心漫步，中心跟著走＝無限漂移。
@@ -3536,11 +3567,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     if (win < 10) strollNear(restAnchor, Depth.restStrollRadius(true));
                     else this.getNavigation().stop();
                 } else {
-                    strollNear(restAnchor, Depth.restStrollRadius(false));
+                    strollNear(restAnchor, isPlaceBound() ? 3 : Depth.restStrollRadius(false));
                 }
                 return;
             }
             dayRestAnchor = null; // 回工作/睡覺清休息錨點，下次白天重新鎖定
+            noBedSleepAnchor = null; cachedBed = null; sleepMoveSinceTick = -1;
             if (this.isSleeping()) this.stopSleeping();
         }
         if (b == Behavior.SCHEDULE) {
@@ -3556,7 +3588,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (night || level.isThundering()) {
                 b = Behavior.HOME;
             } else {
-                strollNear(homePos, 12);
+                strollNear(homePos, 8);
                 return;
             }
         }
@@ -3617,7 +3649,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     strollNear(anchor, 24);
                 }
             }
-            default -> { }
+            // alpha5.3 無行為白天也在家點/站位附近小晃，不整天站著發呆
+            default -> strollNear(assignedStandSpot() != null ? assignedStandSpot()
+                    : homePos != null ? homePos : this.blockPosition(), 4);
         }
     }
 
@@ -3713,7 +3747,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private void sleepBehavior(ServerLevel level) {
         if (this.isSleeping()) return;
         // 狀態機真管睡覺：只有 GO_HOME/SLEEPING 能找床躺下
-        // （危機/僱傭/互動/夜哨狀態漏進來不睡，節流 log 不靜默）
         if (!canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SLEEP)) {
             long now = level.getGameTime();
             if (now - lastIllegalLogTick >= 1200) {
@@ -3733,45 +3766,75 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         }
         BlockPos bed = findSleepBed(level);
         if (bed != null) {
+            noBedSleepAnchor = null;
+            // alpha5.3 走到床邊才躺，不從十幾格外瞬移上床；走不到 60 秒且
+            // 沒人看著才直接躺（有人看繼續走，不瞬移嚇人）
+            if (this.distanceToSqr(Vec3.atCenterOf(bed)) > 9.0D) {
+                long now = level.getGameTime();
+                if (sleepMoveSinceTick < 0) sleepMoveSinceTick = now;
+                if (now - sleepMoveSinceTick >= 1200
+                        && level.getNearestPlayer(this, 32.0D) == null) {
+                    sleepMoveSinceTick = -1;
+                } else {
+                    this.getNavigation().moveTo(bed.getX() + 0.5D, bed.getY(),
+                            bed.getZ() + 0.5D, 1.0D);
+                    return;
+                }
+            }
+            sleepMoveSinceTick = -1;
             String key = bedKey(level, bed);
             CLAIMED_BEDS.put(key, getUUID());
             claimedBedKey = key;
+            cachedBed = null;
             this.getNavigation().stop();
             this.startSleeping(bed);
             LOGGER.info("[MyNPC] sleeping npc={} bed={} claimed=true", data.name, bed.toShortString());
             return;
         }
-        // 無床：環形散開（角度由 UUID 決定，穩定不抖；半徑 1.75 格）
-        anchor = anchor != null ? anchor : this.blockPosition();
+        sleepMoveSinceTick = -1;
+        // alpha5.3 沒床：回固定錨點（住家>站位>家點>進夜當下鎖定）環形散開站定，
+        // 以前錨點=自己位置每輪重算，整晚往外漂移站外面；現在鎖死不漂、不講話
+        BlockPos base = anchor != null ? anchor : assignedStandSpot();
+        if (base == null) base = homePos;
+        if (base == null) {
+            if (noBedSleepAnchor == null) noBedSleepAnchor = this.blockPosition();
+            base = noBedSleepAnchor;
+        }
         double angle = Math.floorMod(getUUID().hashCode(), 360) * Math.PI / 180.0D;
-        double sx = anchor.getX() + 0.5D + Math.cos(angle) * 1.75D;
-        double sz = anchor.getZ() + 0.5D + Math.sin(angle) * 1.75D;
+        double sx = base.getX() + 0.5D + Math.cos(angle) * 1.75D;
+        double sz = base.getZ() + 0.5D + Math.sin(angle) * 1.75D;
         double dx = getX() - sx, dz = getZ() - sz;
         if (dx * dx + dz * dz > 0.64D) {
-            this.getNavigation().moveTo(sx, anchor.getY(), sz, 0.8D);
+            this.getNavigation().moveTo(sx, base.getY(), sz, 0.8D);
         } else {
             this.getNavigation().stop();
         }
     }
 
     /**
-     * alpha1.13 睡床優先序（真機：綁店 NPC 晚上不睡附近的床）：
-     * 1) 明確指定的床（HOME 住家床／WORK 商店床 sleepPos）可用就先睡那張；
-     * 2) 否則找錨點（住家/商店）或自己附近 6 格最近的空床——
-     *    住家「無」(NONE) 綁店也不擋，附近有床就睡，不再被店設定卡住；
-     *    不指定只是不強迫回商店睡，不是禁止睡床。
+     * alpha5.3 睡床搜尋：指定床優先；否則以住家/站位/家點/自己為中心半徑 16 格
+     * 找最近空床（以前只看自己周圍 6 格，床在屋裡稍遠就整晚站外面）。
+     * 結果快取、沒找到 2 秒才重掃，不每 0.5 秒掃近萬格。
      */
     public BlockPos findSleepBed(ServerLevel level) {
         if (sleepPos != null && ("HOME".equals(sleepMode) || "WORK".equals(sleepMode))
                 && isUsableBed(level, sleepPos)) return sleepPos;
-        BlockPos center = sleepAnchor() != null ? sleepAnchor() : this.blockPosition();
+        long now = level.getGameTime();
+        if (cachedBed != null && isUsableBed(level, cachedBed)) return cachedBed;
+        cachedBed = null;
+        if (now < nextBedSearchTick) return null;
+        nextBedSearchTick = now + 40;
+        BlockPos center = sleepAnchor() != null ? sleepAnchor() : assignedStandSpot();
+        if (center == null) center = homePos != null ? homePos : this.blockPosition();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, 2, 6))) {
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-16, -4, -16),
+                center.offset(16, 4, 16))) {
             if (!isUsableBed(level, pos)) continue;
             double d = this.distanceToSqr(Vec3.atCenterOf(pos));
             if (d < bestDist) { bestDist = d; best = pos.immutable(); }
         }
+        cachedBed = best;
         return best;
     }
 
@@ -4042,6 +4105,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 2.0.0-alpha0.1：睡著/作息睡眠時段不主動講話（閒置/社交/怕火怕水台詞全擋）；
         // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
         if (this.isSleeping()
+                || (!ephemeral && Depth.idleTalkBlocked(currentPhase(), isNightWatch(), isHired()))
                 || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
             nextIdleTick = level.getGameTime() + 1200;
             return "";
@@ -4057,7 +4121,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 sp.sendSystemMessage(msg);
             }
         }
-        nextIdleTick = level.getGameTime() + (Traits.has(traits, "chatty") ? 600 : 1200) + this.random.nextInt(1200);
+        // alpha5.3 閒置台詞降頻：一般 2~4 分鐘一句、話多 1~2 分鐘，一鎮人不洗版
+        nextIdleTick = level.getGameTime() + (Traits.has(traits, "chatty") ? 1200 : 2400) + this.random.nextInt(2400);
         LOGGER.info("[MyNPC] idle line npc={} line={} cooldownTicks>={}", data.name, line, 1200);
         return line;
     }

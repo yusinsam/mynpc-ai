@@ -52,6 +52,13 @@ public final class Depth {
     public static int restStrollRadius(boolean nightWatch) { return nightWatch ? 2 : 6; }
     public static double restReturnDistSq() { return 100.0D; }
 
+    /** alpha5.3 夜間不主動講話：睡覺時段（非夜哨、非僱傭）閒置/社交台詞全擋，
+     *  不只靠狀態機——住家無＋行為 NONE 時狀態曾漏成 OFF_DUTY，阿嬤半夜在外面講話。
+     *  被吵醒期間 currentPhase 回 REST，不受此擋。 */
+    public static boolean idleTalkBlocked(Phase phase, boolean nightWatch, boolean hired) {
+        return phase == Phase.SLEEP && !nightWatch && !hired;
+    }
+
     /** 有效作息時段：夜哨固定夜間窗口，其餘照作息表。 */
     public static Phase effectivePhase(Schedule s, long dayTime, boolean nightWatch) {
         return nightWatch ? nightWatchPhase(s, dayTime) : phaseAt(s, dayTime);

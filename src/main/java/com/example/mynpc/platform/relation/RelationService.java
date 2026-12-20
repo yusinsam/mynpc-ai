@@ -354,7 +354,7 @@ public final class RelationService {
 
             if (edge.hasTag("怕") && distSqr <= 144.0D) {
                 SOCIAL_LAST.put(pairKey, now);
-                npc.getNavigation().stop();
+                if (!npc.isOnDutyAtStand()) npc.getNavigation().stop(); // alpha5.3 站崗中不被社交停步
                 npc.getLookControl().setLookAt(other);
                 npc.sayRelationLine(level, "（看到" + shortName(other.getNpcName())
                         + "，下意識站直）我、我什麼都沒做，我是良民！");
@@ -363,7 +363,8 @@ public final class RelationService {
                 return;
             }
             int effAffinity = effectiveAffinity(npc.getTraits(), edge, other.getTraits());
-            if (effAffinity <= Traits.socialAvoidThreshold(npc.getTraits()) && distSqr <= 64.0D) {
+            if (effAffinity <= Traits.socialAvoidThreshold(npc.getTraits()) && distSqr <= 64.0D
+                    && !npc.isOnDutyAtStand()) { // alpha5.3 工作站位上不迴避離櫃台
                 SOCIAL_LAST.put(pairKey, now);
                 double dx = npc.getX() - other.getX();
                 double dz = npc.getZ() - other.getZ();

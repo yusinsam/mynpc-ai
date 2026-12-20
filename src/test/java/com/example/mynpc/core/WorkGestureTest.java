@@ -26,4 +26,10 @@ class WorkGestureTest{
   assertFalse(PlaceModel.atStandSpot(0.26,0.0)); // 貼櫃台旁 0.51 格不算站好
   assertFalse(PlaceModel.atStandSpot(1.0,0.0));  // 以前 1 格內算到站
   assertFalse(PlaceModel.atStandSpot(0.0,1.0));}
+ @Test void nightIdleTalkBlocked(){
+  assertTrue(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,false)); // 阿嬤半夜不講話
+  assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,true,false)); // 夜哨站崗可講
+  assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,true)); // 僱傭中跟僱主
+  assertFalse(Depth.idleTalkBlocked(Depth.Phase.REST,false,false)); // 傍晚休息可聊
+  assertFalse(Depth.idleTalkBlocked(Depth.Phase.WORK,false,false));}
 }
