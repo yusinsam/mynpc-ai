@@ -247,9 +247,10 @@ public final class PlaceService {
             } else if (isWorkBlock(st)) {
                 c = new PlaceScanPolicy.Candidate(PlaceModel.SlotType.WORK_SPOT, p,
                         workLabel(st), false, false, true);
-            } else if (isCounterBlock(st)) {
+            } else if (isCounterBlock(st) && isWaistCounter(level, pos, st)) {
+                boolean logRow = st.getBlock() instanceof RotatedPillarBlock || st.is(BlockTags.PLANKS);
                 c = new PlaceScanPolicy.Candidate(PlaceModel.SlotType.COUNTER, p,
-                        "櫃台（推薦）", false, true, true);
+                        logRow ? "櫃台（原木排）" : "櫃台（圍欄/半磚）", false, logRow, logRow);
             }
             if (c != null) {
                 int cap = c.type() == PlaceModel.SlotType.COUNTER ? 4096 : 1024;
@@ -283,7 +284,18 @@ public final class PlaceService {
     private static boolean isCounterBlock(BlockState st) {
         Block b = st.getBlock();
         return b instanceof FenceBlock || b instanceof WallBlock || b instanceof SlabBlock
-                || b instanceof StairBlock;
+                || b instanceof StairBlock || b instanceof RotatedPillarBlock || st.is(BlockTags.PLANKS);
+    }
+    /** alpha6.7 腰高櫃台：上方空、下方有地板、同類水平鄰居至少一格。
+     * 排除木牆（上方還有木板）、屋頂（下方空）、樹幹（下方原木）。 */
+    private static boolean isWaistCounter(ServerLevel level, BlockPos pos, BlockState st) {
+        if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) return false;
+        BlockState below = level.getBlockState(pos.below());
+        if (below.getCollisionShape(level, pos.below()).isEmpty() || isCounterBlock(below)
+                && (below.getBlock() instanceof RotatedPillarBlock || below.is(BlockTags.PLANKS))) return false;
+        for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL)
+            if (isCounterBlock(level.getBlockState(pos.relative(d)))) return true;
+        return false;
     }
 
     /** 槽位健康：方塊消失=MISSING、頭頂兩格被堵=BLOCKED；資料保留不刪。 */
@@ -320,6 +332,20 @@ public final class PlaceService {
                 else status = PlaceModel.SlotStatus.OK;
             }
             slots.add(s.withStatus(status));
+        }
+        // alpha6.7 既有場所自癒：補掃原木櫃台槽（舊掃描不認原木，店主被派去外圍柵欄）
+        if (slots.size() < PlaceModel.MAX_SLOTS) {
+            var found = scan(level, new Bounds(
+                    new BlockPos(place.min().x(), place.min().y(), place.min().z()),
+                    new BlockPos(place.max().x(), place.max().y(), place.max().z())));
+            for (var c : found.candidates()) {
+                if (c.type() != PlaceModel.SlotType.COUNTER || !c.label().contains("原木")) continue;
+                if (slots.stream().anyMatch(sl -> sl.type() == c.type() && sl.pos().equals(c.pos()))) continue;
+                if (slots.size() >= PlaceModel.MAX_SLOTS) break;
+                slots.add(new PlaceModel.Slot("counter_" + c.pos().x() + "_" + c.pos().y() + "_" + c.pos().z(),
+                        c.type(), c.pos(), c.label(), PlaceModel.SlotStatus.OK));
+                LOGGER.info("[MyNPC] counter slot healed place={} pos={}", place.id(), c.pos());
+            }
         }
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(), place.dimension(),
                 place.min(), place.max(), slots, place.noRandomEvents());
@@ -597,9 +623,11 @@ public final class PlaceService {
                 && !sl.id().startsWith("manual_stand_npc_")
                 && sl.status() == PlaceModel.SlotStatus.OK).findFirst();
         if (manual.isPresent()) return manual;
+        if (PlaceModel.roleSlot(role) == PlaceModel.SlotType.COUNTER)
+            return place.bestCounterSlot().or(() -> place.firstSlot(PlaceModel.SlotType.POST));
         return place.firstSlot(PlaceModel.roleSlot(role))
                 .or(() -> place.firstSlot(PlaceModel.SlotType.POST))
-                .or(() -> place.firstSlot(PlaceModel.SlotType.COUNTER));
+                .or(place::bestCounterSlot);
     }
     /** 站位朝向：面對櫃台/家具（顧客在櫃台另一側，等於面對顧客）；
      * 手動站位面對場所內最近的櫃台，沒有櫃台回 NaN（不強制朝向）。 */
@@ -961,15 +989,26 @@ public final class PlaceService {
     public static void rebalanceIfDuplicate(ServerLevel level, CustomNpc npc) {
         if (npc.getPlaceId() == null || npc.getPlaceId().isBlank()) return;
         BlockPos mine = primaryStand(npc);
-        if (mine == null) return;
-        boolean dup = allNpcs(level).stream().anyMatch(o -> o != npc
-                && npc.getPlaceId().equals(o.getPlaceId()) && mine.equals(primaryStand(o)));
-        if (!dup) return;
         PlaceModel.Place pl = PlaceData.get(level).place(npc.getPlaceId());
-        if (pl != null) {
-            LOGGER.info("[MyNPC] duplicate stand healed place={} stand={}", pl.id(), mine.toShortString());
-            rebalanceStands(level, pl);
+        if (pl == null) return;
+        boolean dup = mine != null && allNpcs(level).stream().anyMatch(o -> o != npc
+                && npc.getPlaceId().equals(o.getPlaceId()) && mine.equals(primaryStand(o)));
+        // alpha6.7 站位離指派槽太遠（舊掃描派去柵欄）也自癒重排，不等玩家重派
+        boolean stale = false;
+        if (!dup) {
+            var fresh = refreshStatus(level, pl);
+            var slot = slotForNpc(level, fresh, npc);
+            if (slot.isPresent() && (slot.get().label() == null
+                    || !slot.get().label().startsWith("手動站位:"))) {
+                int dist = mine == null ? 99 : Math.abs(mine.getX() - slot.get().pos().x())
+                        + Math.abs(mine.getZ() - slot.get().pos().z());
+                stale = dist > 2;
+            }
         }
+        if (!dup && !stale) return;
+        LOGGER.info("[MyNPC] stand healed place={} npc={} stand={} dup={} stale={}",
+                pl.id(), npc.getNpcName(), mine, dup, stale);
+        rebalanceStands(level, pl);
     }
     /** 場所內挑一張床（一人一張優先，沒有就共用第一張；沒有床回 null）。 */
     private static BlockPos pickBed(ServerLevel level, PlaceModel.Place place, CustomNpc npc) {

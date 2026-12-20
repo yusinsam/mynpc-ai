@@ -20,6 +20,9 @@ final class NightDiag {
             + " sleepPos=" + npc.getSleepingPos().map(p -> p.toShortString()).orElse("none")
             + " navTarget=" + (nav.getTargetPos() == null ? "null" : nav.getTargetPos().toShortString())
             + " navDone=" + nav.isDone() + " door=" + npc.doorDiag() + " bedDiag=" + npc.lastBedDiag()
+            + " placeId=" + npc.getPlaceId() + " sleepMode=" + npc.getSleepMode()
+            + " homePlaceId=" + npc.getHomePlaceId() + " stall=" + (npc.getStallPos() == null ? "null" : npc.getStallPos().toShortString())
+            + " homePos=" + (npc.getHomePos() == null ? "null" : npc.getHomePos().toShortString())
             + " schedule=sleep" + npc.getSchedule().sleepStart() + "-" + npc.getSchedule().sleepEnd()
             + " modules=" + npc.behaviorModulesCsv();
     }

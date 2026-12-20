@@ -230,6 +230,15 @@ public final class PlaceModel {
         public Optional<Slot> firstSlot(SlotType t) {
             return slots.stream().filter(s -> s.type() == t && s.status() == SlotStatus.OK).findFirst();
         }
+        /** alpha6.7 櫃台挑選：原木/木板排優先於圍欄半磚，同級離場所中心近優先。
+         * 舊版 firstSlot 抓掃描序第一格，模擬空間抓到外圍柵欄，店主站牆角不站櫃台。 */
+        public Optional<Slot> bestCounterSlot() {
+            int cx = (min.x() + max.x()) / 2, cz = (min.z() + max.z()) / 2;
+            return slots.stream().filter(s -> s.type() == SlotType.COUNTER && s.status() == SlotStatus.OK)
+                    .min(java.util.Comparator
+                            .comparingInt((Slot s) -> s.label() != null && s.label().contains("原木") ? 0 : 1)
+                            .thenComparingInt(s -> Math.abs(s.pos().x() - cx) + Math.abs(s.pos().z() - cz)));
+        }
         /** 改名：id/邊界/槽位不變，綁定不用動。 */
         public Place withName(String newName) {
             String n = cut(newName, 32);

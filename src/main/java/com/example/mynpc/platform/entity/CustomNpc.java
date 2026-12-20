@@ -535,11 +535,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         sleepPos = pos == null ? null : pos.immutable();
         if ("HOME".equals(sleepMode) && sleepPos != null) homePos = sleepPos;
     }
-    /** 晚上實際回去的錨點：回自己家/住店裡用 sleepPos；不指定=不強迫回商店、就近找床；
-     * 沒綁場所的舊 NPC 沿用 homePos。 */
+    /** 晚上錨點：HOME/WORK 用 sleepPos；NONE 用 homePos 就近找床（alpha6.7 綁店不沒收家點）。 */
     public BlockPos sleepAnchor() {
         if ("HOME".equals(sleepMode) || "WORK".equals(sleepMode)) return sleepPos;
-        return placeId.isBlank() ? homePos : null;
+        return homePos; // alpha6.7 綁店不沒收家點：NONE 仍以家點找床（舊版回 null，站位偏掉就整晚找不到床）
     }
     public void setWorkSpot(BlockPos pos) { workSpotPos = pos == null ? null : pos.immutable(); }
     public void setPost(BlockPos pos) { postPos = pos == null ? null : pos.immutable(); }
@@ -3871,6 +3870,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         BlockPos center = sleepAnchor() != null ? sleepAnchor() : assignedStandSpot();
         if (center == null) center = homePos != null ? homePos : this.blockPosition();
         BlockPos scanMin = center.offset(-16, -4, -16), scanMax = center.offset(16, 4, 16);
+        for (BlockPos c : new BlockPos[]{homePos, assignedStandSpot(), this.blockPosition()}) { if (c == null) continue; // alpha6.7 找床中心聯集，單一中心偏掉不漏床
+            scanMin = new BlockPos(Math.min(scanMin.getX(), c.getX()-16), Math.min(scanMin.getY(), c.getY()-4), Math.min(scanMin.getZ(), c.getZ()-16));
+            scanMax = new BlockPos(Math.max(scanMax.getX(), c.getX()+16), Math.max(scanMax.getY(), c.getY()+4), Math.max(scanMax.getZ(), c.getZ()+16)); }
         var homePlace = homePlaceId.isBlank() ? null : com.example.mynpc.platform.place.PlaceData.get(level).place(homePlaceId);
         if (homePlace != null) { // alpha6.3 有綁住家只掃場所 AABB，不搶外屋床
             scanMin = new BlockPos(homePlace.min().x()-1, homePlace.min().y()-1, homePlace.min().z()-1);

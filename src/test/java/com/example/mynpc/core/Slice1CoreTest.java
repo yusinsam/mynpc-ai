@@ -265,4 +265,13 @@ class Slice1CoreTest {
         assertTrue(PlaceModel.hireBlockedMessage("夜哨").contains("夜哨"));
         assertTrue(PlaceModel.hireBlockedMessage("夜哨").contains("解綁"));
     }
+    @Test void bestCounterPrefersLogRowOverFence() {
+        var fence = new PlaceModel.Slot("f1", PlaceModel.SlotType.COUNTER,
+                new PlaceModel.Pos(-12,-59,-6), "櫃台（圍欄/半磚）", PlaceModel.SlotStatus.OK);
+        var log = new PlaceModel.Slot("c1", PlaceModel.SlotType.COUNTER,
+                new PlaceModel.Pos(-9,-59,0), "櫃台（原木排）", PlaceModel.SlotStatus.OK);
+        var p = PlaceModel.create("shop","店","minecraft:overworld",
+                new PlaceModel.Pos(-18,-62,-10), new PlaceModel.Pos(-2,-54,10), List.of(fence, log));
+        assertEquals("c1", p.bestCounterSlot().orElseThrow().id());
+    }
 }
