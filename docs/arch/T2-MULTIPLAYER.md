@@ -23,3 +23,10 @@
 - M1_NAV_DIAG：bedTarget/approach 正確且不同床，moved=false、navTarget=null、
   canMove/canSleep=true。真兇：傳送/生成後 onGround=false，原版 canUpdatePath
   拒絕尋路。alpha5.9 BedNav.move 腳下安全格先落地對帳再導航，diag 加 onGround/brainCanMove。
+
+## alpha5.9 重跑全綠（2026-12-20 主機）
+- CI run 50598989565 success，release v2.0.0-alpha5.9，主機 daytest
+  ok=true physicalPassed=41 physicalFailed=0（截圖 shots-alpha59-daytest）。
+- Step2 雙日、M1 正序+反序 distinct、M0rerun、M2、M3 全 true，t2StopLoss=none。
+- M1_NAV_DIAG moved=true、navTarget=approach、onGround=true、brainCanMove=true。
+- 仍 beta：同步 runBehaviorOnce 斷言，非長時間自然行走/真人體感。
