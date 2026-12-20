@@ -110,7 +110,7 @@ public final class PlaceModel {
      *  最後接近繼續往中心收斂到 0.20 格內才停，門檻不放寬。 */
     public static final double STAND_SETTLE_DIST_SQ = 0.04D; // 0.20^2
     public static boolean standSettled(double distSq, double dy) {
-        return distSq <= STAND_SETTLE_DIST_SQ && Math.abs(dy) <= 0.6D;
+        return distSq <= STAND_SETTLE_DIST_SQ + 1.0E-9D && Math.abs(dy) <= 0.6D; // epsilon 防 0.2*0.2 浮點溢出
     }
     /** alpha6.7 收口未綁 Place 白話提示：有職位卻沒綁場所時招手/站櫃台
      *  靜默不觸發（placeId 空），玩家誤判壞掉。回白話原因，已綁或
