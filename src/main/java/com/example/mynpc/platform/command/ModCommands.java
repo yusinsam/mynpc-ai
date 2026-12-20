@@ -260,7 +260,7 @@ public final class ModCommands {
                     var physOrigin = ctx.getSource().getEntity() != null
                             ? net.minecraft.core.BlockPos.containing(ctx.getSource().getPosition())
                             : physLevel.getSharedSpawnPos();
-                    var phys = com.example.mynpc.platform.test.PhysicalDayTest.run(physLevel, physOrigin);
+                    var phys = runPhysicalDayTest(physLevel, physOrigin);
                     String msg = "[MyNPC] daytest ok=" + (r.ok() && phys.ok())
                             + " physicalPassed=" + phys.passed() + " physicalFailed=" + phys.failed()
                             + " physical=[" + phys.detail() + "] labelOk=" + r.ok() + " illegal=" + r.illegal()
@@ -2372,5 +2372,21 @@ public final class ModCommands {
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "隨機事件世界總開關已" + (on ? "開啟" : "關閉")), false);
         return 1;
+    }
+
+    /** jar 衛生：PhysicalDayTest 不入正式 jar，dev 環境反射呼叫；缺席白話回報不 crash。 */
+    private record PhysResult(boolean ok, int passed, int failed, String detail) {}
+    private static PhysResult runPhysicalDayTest(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos origin) {
+        try {
+            var cls = Class.forName("com.example.mynpc.platform.test.PhysicalDayTest");
+            Object r = cls.getMethod("run", net.minecraft.server.level.ServerLevel.class, net.minecraft.core.BlockPos.class).invoke(null, level, origin);
+            var c = r.getClass();
+            return new PhysResult((Boolean) c.getMethod("ok").invoke(r), (Integer) c.getMethod("passed").invoke(r),
+                    (Integer) c.getMethod("failed").invoke(r), String.valueOf(c.getMethod("detail").invoke(r)));
+        } catch (ClassNotFoundException e) {
+            return new PhysResult(true, 0, 0, "physical=skipped-not-in-release-jar");
+        } catch (Exception e) {
+            return new PhysResult(false, 0, 1, "physical=error:" + e.getClass().getSimpleName());
+        }
     }
 }

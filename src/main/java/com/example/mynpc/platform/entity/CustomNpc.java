@@ -258,9 +258,10 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long sleepMoveSinceTick = -1;
     /** alpha5.6 新一晚偵測：上次作息時段＋夜序號，進新一晚重置找床狀態。 */
     private Depth.Phase lastSleepPhaseSeen;
-    private long sleepNightSeq = 0;
+    private long sleepNightSeq = 0; private long sleepStartTod = -1; private long sleepStartGameTime = -1;
     private String lastBedDiag = "none";
-    public String lastBedDiag() { return lastBedDiag; }
+    public String lastBedDiag() { return lastBedDiag; } public long sleepStartTod() { return sleepStartTod; }
+    public long sleepStableTicks() { return isSleeping() && sleepStartGameTime >= 0 && level() instanceof ServerLevel sl ? Math.max(0, sl.getGameTime() - sleepStartGameTime) : 0; }
     // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
     private BlockPos sleepBedTarget, sleepApproachCell;
     public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
@@ -275,8 +276,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private String homePlaceId = "";
     // Slice2 Org/Squad/Rank/Tier
     private String orgId=""; private String squadId=""; private int rankValue=0;
-    private String rankTitle=""; private String tier="HERO"; private long nextMagicTick=-1;
-    private long poseUntilTick=-1;
+    private String rankTitle=""; private String tier="HERO"; private long nextMagicTick=-1; private long poseUntilTick=-1;
     // Slice3 隨機事件臨時 NPC：不存檔/不進名冊/不可復活/裝備零掉落，升格才轉具名
     private boolean ephemeral=false; private String encounterId=""; private String encounterRole="";
     public boolean isEphemeral(){return ephemeral;}
@@ -3749,12 +3749,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 睡覺不互推（1.16.6 P1）：躺著時不可被推，位置不被擠偏。 */
     @Override public boolean isPushable() { return !this.isSleeping() && super.isPushable(); }
 
-    @Override public void stopSleeping() {
-        // alpha5.6 起床釋放兜底：不只放認領，找床快取/節流一併清，
-        // 否則第二晚被上一晚的節流擋下（ownerInBedDay2 根因）
-        resetBedSearch("wake");
-        super.stopSleeping();
-    }
+    @Override public void startSleeping(BlockPos bed) { super.startSleeping(bed); if (level() instanceof ServerLevel sl) { sleepStartTod = Math.floorMod(dayTimeOf(sl), 24000L); sleepStartGameTime = sl.getGameTime(); LOGGER.info("[MyNPC] sleepStart npc={} sleepStartTod={} bed={}", data.name, sleepStartTod, bed.toShortString()); } }
+    @Override public void stopSleeping() { resetBedSearch("wake"); super.stopSleeping(); } // alpha5.6 起床清認領/快取/節流
 
     private static String bedKey(ServerLevel level, BlockPos pos) {
         return level.dimension().location() + "@" + pos.asLong();

@@ -208,3 +208,6 @@ tasks.named('runServer') { standardInput = System.in }
 tasks.named('test') {
     useJUnitPlatform()
 }
+
+// jar 衛生（組長硬阻斷）：PhysicalDayTest 等測試 harness 不入正式 jar
+tasks.named('jar') { exclude 'com/example/mynpc/platform/test/**' }
