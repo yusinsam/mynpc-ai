@@ -1,4 +1,4 @@
-files=102 loc=28729
+files=103 loc=28943
 R1 empty-catch (silent failure): 42 in 21 files
   com/example/mynpc/core/ClaudeCodeProvider.java:161
   com/example/mynpc/core/GeminiCliProvider.java:173
@@ -557,7 +557,3 @@ R8 return null (silent failure surface): 153 in 25 files
   com/example/mynpc/platform/mount/MountService.java:476
   com/example/mynpc/platform/mount/MountService.java:481
 LOC 4732 com/example/mynpc/platform/entity/CustomNpc.java
-LOC 2364 com/example/mynpc/platform/command/ModCommands.java
-LOC 1256 com/example/mynpc/platform/client/CreateNpcScreen.java
-LOC 1216 com/example/mynpc/platform/config/PresetStore.java
-LOC 1212 com/example/mynpc/platform/place/PlaceService.java

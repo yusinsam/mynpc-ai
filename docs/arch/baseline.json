@@ -1,0 +1,16 @@
+{
+ "R1 empty-catch (silent failure)": 42,
+ "R1 broad catch Exception": 93,
+ "R2 static non-final field (shared mutable)": 35,
+ "R3 getDayTime (non-monotonic clock)": 20,
+ "R3 %24000 without floorMod": 7,
+ "R4 teleportTo (bypass navigation)": 19,
+ "R4 navigation.moveTo direct (bypass arbiter)": 26,
+ "R5 competing vanilla goals": 7,
+ "R6 Depth.Phase refs (2nd authority)": 53,
+ "R6 PrimaryState refs (authority)": 69,
+ "R6 canDoNow call sites (gate usage)": 5,
+ "R7 start/stopSleeping direct": 15,
+ "R8 return null (silent failure surface)": 153,
+ "R10 god-class max LOC": 4732
+}
