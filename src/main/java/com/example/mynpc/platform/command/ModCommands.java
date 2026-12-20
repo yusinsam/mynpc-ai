@@ -210,7 +210,16 @@ public final class ModCommands {
                                 liveSilent += npc.stateSilentCount();
                                 liveMaxFlips = Math.max(liveMaxFlips, npc.stateMaxFlipsPerMinute());
                             }
-                    String msg = "[MyNPC] daytest ok=" + r.ok() + " illegal=" + r.illegal()
+                    // alpha5.4 物理斷言：真生成 NPC 跑整天流程（站位/招手/休息/找床躺/起床）
+                    var physLevel = ctx.getSource().getLevel() != null
+                            ? ctx.getSource().getLevel() : ctx.getSource().getServer().overworld();
+                    var physOrigin = ctx.getSource().getEntity() != null
+                            ? net.minecraft.core.BlockPos.containing(ctx.getSource().getPosition())
+                            : physLevel.getSharedSpawnPos();
+                    var phys = com.example.mynpc.platform.test.PhysicalDayTest.run(physLevel, physOrigin);
+                    String msg = "[MyNPC] daytest ok=" + (r.ok() && phys.ok())
+                            + " physicalPassed=" + phys.passed() + " physicalFailed=" + phys.failed()
+                            + " physical=[" + phys.detail() + "] labelOk=" + r.ok() + " illegal=" + r.illegal()
                             + " blocked=" + r.blocked() + " silent=" + r.silent()
                             + " failures=" + r.failures() + " maxFlipsPerMinute=" + r.maxFlipsPerMinute()
                             + " liveNpcs=" + live + " liveStates=" + hist
@@ -218,7 +227,7 @@ public final class ModCommands {
                             + " liveSilent=" + liveSilent + " liveMaxFlipsPerMinute=" + liveMaxFlips
                             + " timeline=" + r.timeline();
                     ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(msg), false);
-                    return r.ok() && liveSilent == 0 ? 1 : 0;
+                    return r.ok() && phys.ok() && liveSilent == 0 ? 1 : 0;
                 }))
                 .then(Commands.literal("slice1test").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     ServerLevel level = ctx.getSource().getLevel() != null

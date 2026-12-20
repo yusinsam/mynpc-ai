@@ -1522,23 +1522,28 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 1.14 粒子技能發射：server 端、每條依 intervalTicks 限頻、睡覺不發（hurt 除外）、
      *  附近 32 格沒玩家不發（省封包）。粒子只做特效，不造成傷害/狀態。 */
-    private void slice2Tick(ServerLevel level){
-      long now=level.getGameTime();
-      // pose: casting/shield/work/nod
-      int pose=0;
-      if(now<poseUntilTick) pose=com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
-      else if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) pose=2;
-      else if(conversingWith!=null && (now/20)%4==0) pose=4;
-      // alpha5.3 沒床/走去床邊的夜裡低頭打瞌睡，不站著發呆招手
-      else if(currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired()
-              && !ephemeral) pose=4;
-      // alpha5.2 招手降頻：先站到點位、沒在忙才偶爾擺；夜哨永不招手
-      else if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
+    /** alpha5.4 姿勢判定抽出（daytest 物理斷言直接驗，不等真 tick）：
+     *  施法>舉盾>對話點頭>夜裡打瞌睡>站穩偶爾招手（夜哨永不）。 */
+    public int computePose(long now) {
+      if(now<poseUntilTick) return com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
+      if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) return 2;
+      if(conversingWith!=null && (now/20)%4==0) return 4;
+      if(currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired()
+              && !ephemeral) return 4;
+      if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
               currentPhase()==Depth.Phase.WORK && !placeId.isBlank(),
               atAssignedStandSpot(),
               tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping()
                       || !getNavigation().isDone(),
-              now, getUUID().hashCode())) pose=3;
+              now, getUUID().hashCode())) return 3;
+      return 0;
+    }
+    /** daytest 物理斷言用：立刻跑一輪行為（與 BehaviorGoal 同一路徑）。 */
+    public void runBehaviorOnce(ServerLevel level) { runBehavior(level); }
+
+    private void slice2Tick(ServerLevel level){
+      long now=level.getGameTime();
+      int pose=computePose(now);
       if(this.entityData.get(POSE)!=pose) this.entityData.set(POSE,pose);
       // captain aura every second
       double ar=com.example.mynpc.core.OrgModel.auraRadius(rankValue);
