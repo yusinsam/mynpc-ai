@@ -1095,6 +1095,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return goalSelector.getAvailableGoals().stream().anyMatch(g -> g.getGoal() instanceof OpenDoorGoal);
     }
     public String nightDiagLine() { return NightDiag.line(this); }
+    public String doorDiag() { return DoorCoordinator.diag(this); }
     public Depth.Phase effectivePhaseAt(long dayTime) {
         return Depth.effectivePhase(schedule, dayTime, isNightWatch());
     }
@@ -1136,8 +1137,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now % 20 == Math.floorMod(getUUID().hashCode(), 20)) brainAdapter.tick(now, dayTimeOf(level), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), level.getNearestPlayer(this, 6.0D) != null); }
     public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) { return brainAdapter.canDo(data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), primaryState(), atAssignedStandSpot(), isSleeping(), act, level() instanceof ServerLevel sl ? sl.getGameTime() : 0L); }
     /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門。 */
-    public boolean brainMoveTo(double x, double y, double z, double speed) { return BedNav.move(this, x, y, z, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
-    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return BedNav.move(this, t, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
+    public boolean brainMoveTo(double x, double y, double z, double speed) { return DoorCoordinator.move(this, x, y, z, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
+    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return DoorCoordinator.move(this, t, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
     public String brainDecisionSummary() { return level() instanceof ServerLevel sl ? brainAdapter.summaryOrTick(sl.getGameTime(), dayTimeOf(sl), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), sl.getNearestPlayer(this, 6.0D) != null) : brainAdapter.summary(); }
     static long dayTimeOf(ServerLevel level) { return level.getDayTime(); }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
@@ -3158,6 +3159,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             HIRE_REGISTRY.remove(getUUID());
             // 騎馬 spike：NPC 被移除（/kill、discard）召喚馬跟著清理；卸載不算
             com.example.mynpc.platform.mount.MountService.cleanupFor(this, "removed:" + reason);
+            if (this.level() instanceof ServerLevel sl) DoorCoordinator.release(this, sl, "removed");
         }
         if (!ephemeral && !this.level().isClientSide && this.level() instanceof ServerLevel sl
                 && (reason == RemovalReason.KILLED || reason == RemovalReason.DISCARDED)) {
@@ -3272,6 +3274,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         stateAuditTick(serverLevel);
+        DoorCoordinator.tick(this, serverLevel);
         brainTick(serverLevel);
         chaseLeashTick(serverLevel);
         nightWatchLeashTick(serverLevel);

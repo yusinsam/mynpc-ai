@@ -428,6 +428,25 @@ public final class PhysicalDayTest {
                 check(c, d, "night_watchDutyNoTagBlock",
                         com.example.mynpc.core.NightPolicy.nightWatchDuty(true, true, false)
                                 && watch.isNightWatch());
+                // alpha6.4 雙人同門：先到者持門穿越，後到者排隊讓路；清門後遞補
+                owner.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                clerk.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                owner.teleportTo(base.getX() + 6.5, base.getY(), base.getZ() + 0.5);
+                clerk.teleportTo(base.getX() + 6.5, base.getY(), base.getZ() + 1.5);
+                owner.getNavigation().stop(); clerk.getNavigation().stop();
+                owner.brainMoveTo(base.getX() + 10.5, base.getY(), base.getZ() + 0.5, 1.0);
+                clerk.brainMoveTo(base.getX() + 10.5, base.getY(), base.getZ() + 2.5, 1.0);
+                check(c, d, "doorQueue_holder", owner.doorDiag().startsWith("holder@"));
+                check(c, d, "doorQueue_waiterYields", clerk.doorDiag().startsWith("queued")
+                        && !base.offset(10, 0, 2).equals(clerk.getNavigation().getTargetPos()));
+                d.append("doorDiag[owner=").append(owner.doorDiag())
+                 .append(" clerk=").append(clerk.doorDiag()).append("] ");
+                owner.teleportTo(base.getX() + 10.5, base.getY(), base.getZ() + 0.5);
+                owner.getNavigation().stop(); owner.tick();
+                clerk.brainMoveTo(base.getX() + 10.5, base.getY(), base.getZ() + 2.5, 1.0);
+                check(c, d, "doorQueue_promoted", clerk.doorDiag().startsWith("holder@")
+                        && base.offset(10, 0, 2).equals(clerk.getNavigation().getTargetPos()));
+                d.append("doorDiagPromoted[clerk=").append(clerk.doorDiag()).append("] ");
                 d.append("trace[M0-M3 forward+reverse done stopLossChecked=true] ");
                 if (c[1] > failBefore) d.append("t2StopLoss=M3 ");
                 else d.append("t2StopLoss=none ");
