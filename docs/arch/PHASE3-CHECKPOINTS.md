@@ -17,3 +17,5 @@
 
 未驗（Gate B/C pending 原因）：真世界物理 daytest、多人階梯 M0–M4、
 真 Client 截圖、真人體感。CI 綠只證明編譯＋單元＋棘輪，不證明行為像人。
+
+CI：紅燈 run 50596178323 → 接線後 run 50596345337 success。
