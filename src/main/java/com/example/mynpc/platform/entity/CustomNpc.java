@@ -261,7 +261,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long sleepNightSeq = 0; private long sleepStartTod = -1; private long sleepStartGameTime = -1;
     private String lastBedDiag = "none"; private BlockPos nearestOccupiedBed; // 無空床時室內休息錨點（床被占滿≠附近沒床）
     public String lastBedDiag() { return lastBedDiag; } public long sleepStartTod() { return sleepStartTod; }
-    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */ public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return ""; return lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; }
+    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */ public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return ""; return nearestOccupiedBed != null || lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; // throttled不閃回睡覺時間 }
     public long sleepStableTicks() { return isSleeping() && sleepStartGameTime >= 0 && level() instanceof ServerLevel sl ? Math.max(0, sl.getGameTime() - sleepStartGameTime) : 0; }
     // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
     private BlockPos sleepBedTarget, sleepApproachCell; public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
@@ -3828,15 +3828,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         sleepMoveSinceTick = -1; releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
         // alpha5.3 沒床：回固定錨點（住家>站位>家點>進夜當下鎖定）環形散開站定，
         // 以前錨點=自己位置每輪重算，整晚往外漂移站外面；現在鎖死不漂、不講話
-        BlockPos base = nearestOccupiedBed != null ? nearestOccupiedBed : anchor != null ? anchor : assignedStandSpot(); // 床占滿去屋內床邊休息
+        BlockPos occCell = nearestOccupiedBed == null ? null : BedNav.approachCell(level, this, nearestOccupiedBed);
+        BlockPos base = occCell != null ? occCell : nearestOccupiedBed != null ? nearestOccupiedBed : anchor != null ? anchor : assignedStandSpot(); // 床占滿站床邊格不站床上
         if (base == null) base = homePos;
         if (base == null) {
             if (noBedSleepAnchor == null) noBedSleepAnchor = this.blockPosition();
             base = noBedSleepAnchor;
         }
         double angle = Math.floorMod(getUUID().hashCode(), 360) * Math.PI / 180.0D;
-        double sx = base.getX() + 0.5D + Math.cos(angle) * 1.75D;
-        double sz = base.getZ() + 0.5D + Math.sin(angle) * 1.75D;
+        double ring = occCell != null ? 0.0D : 1.75D; double sx = base.getX() + 0.5D + Math.cos(angle) * ring;
+        double sz = base.getZ() + 0.5D + Math.sin(angle) * ring;
         double dx = getX() - sx, dz = getZ() - sz;
         if (dx * dx + dz * dz > 0.64D) {
             brainMoveTo(sx, base.getY(), sz, 0.8D);
