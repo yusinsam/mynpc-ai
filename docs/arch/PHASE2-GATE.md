@@ -2,7 +2,7 @@
 
 前置：PR #2（Phase 0–1）已合併進 main（merge d5aa370）。
 
-- [x] Gate A L0：CI 綠（run 50595494967）＋棘輪未升（新碼零空 catch／零 static 可變／零非單調時鐘）
+- [x] Gate A L0：CI 綠（run 50595799612）＋棘輪未升（新碼零空 catch／零 static 可變／零非單調時鐘）
 - [x] Gate B N1 底層：NpcBrain 雙軸（PrimaryState×ActionPhase）、單點閘門 canDoNow
       （夜哨永不招手/睡、沒 AT_SPOT 不招手、招手冷卻 480 tick、移動中不交易）、
       人工意圖 epoch、sleepCycleId 新一晚遞增、受阻必有原因碼（BrainGateTest 6 項）
