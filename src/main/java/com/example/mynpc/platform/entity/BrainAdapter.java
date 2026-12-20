@@ -34,6 +34,16 @@ final class BrainAdapter {
                 workStart, workEnd, sleepStart), state, atSpot, inBed, act, now);
     }
 
+    /** 4B: 尚未tick（daytest同步路徑）先對帳一次，診斷不再brain=pending。 */
+    String summaryOrTick(long now, long dayTime, String name, boolean nightWatch, boolean hired,
+            boolean ephemeral, int workStart, int workEnd, int sleepStart, boolean alive,
+            boolean crisis, boolean interacting, boolean hasRoute, boolean atSpot,
+            boolean inBed, boolean playerNear) {
+        if (lastDecision == null) tick(now, dayTime, name, nightWatch, hired, ephemeral,
+                workStart, workEnd, sleepStart, alive, crisis, interacting, hasRoute, atSpot, inBed, playerNear);
+        return summary();
+    }
+
     String summary() {
         if (lastDecision == null) return "brain=pending";
         var d = lastDecision;
