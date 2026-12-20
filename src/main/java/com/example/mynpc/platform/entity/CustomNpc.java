@@ -261,7 +261,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long sleepNightSeq = 0; private long sleepStartTod = -1; private long sleepStartGameTime = -1;
     private String lastBedDiag = "none"; private BlockPos nearestOccupiedBed; // 無空床時室內休息錨點（床被占滿≠附近沒床）
     public String lastBedDiag() { return lastBedDiag; } public long sleepStartTod() { return sleepStartTod; }
-    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */ public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return ""; return nearestOccupiedBed != null || lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; // throttled不閃回睡覺時間 }
+    /** HUD白話：睡覺時段沒躺下且找床失敗回 occupied/notFound。 */ public String bedStateForHud() { if (isSleeping() || !isSleepPhase()) return ""; return nearestOccupiedBed != null || lastBedDiag.startsWith("occupiedOnly") ? "occupied" : lastBedDiag.startsWith("notFound") ? "notFound" : ""; } // throttled不閃回
     public long sleepStableTicks() { return isSleeping() && sleepStartGameTime >= 0 && level() instanceof ServerLevel sl ? Math.max(0, sl.getGameTime() - sleepStartGameTime) : 0; }
     // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
     private BlockPos sleepBedTarget, sleepApproachCell; public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
