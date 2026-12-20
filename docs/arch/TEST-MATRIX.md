@@ -21,7 +21,7 @@
 
 ## Gate A–E（全勾才交使用者）
 - Gate A L0：CI 綠＋棘輪數字只降不升。
-- Gate B N1：閘門/租約/狀態機單元＋fuzzer 全綠。
-- Gate C N2+N3：FakeWorld 兩天不變量＋姿態界限全綠；Phase 3 後加真世界物理 daytest。
+- Gate B N1（pending）：單元＋fuzzer全綠僅為前置；真行為接線後才勾。
+- Gate C N2+N3（pending）：FakeWorld/姿態全綠僅為前置；真世界daytest＋真Client後才勾。
 - Gate D 介面+工具：GuiAudit/WandMode 全綠＋真 Client 截圖無重疊切字。
 - Gate E UI 真人：使用者只看 5–10 分鐘回答像人/出戲；未過原地修不跳版。
