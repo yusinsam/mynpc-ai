@@ -153,8 +153,9 @@ public final class FakeWorld {
             Map<String, Integer> bedUsers = new LinkedHashMap<>();
             for (Agent a : agents.values())
                 if (a.inBed) bedUsers.merge(a.cfg.bedKey(), 1, Integer::sum);
+            final long tickNow = tick;
             bedUsers.forEach((bed, n) -> {
-                if (n > 1) failures.add("床 " + bed + " 同時 " + n + " 人躺 tick=" + tick);
+                if (n > 1) failures.add("床 " + bed + " 同時 " + n + " 人躺 tick=" + tickNow);
             });
         }
         return new Result(failures.isEmpty(), List.copyOf(failures),
