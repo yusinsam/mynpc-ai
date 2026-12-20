@@ -3749,8 +3749,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 睡覺不互推（1.16.6 P1）：躺著時不可被推，位置不被擠偏。 */
     @Override public boolean isPushable() { return !this.isSleeping() && super.isPushable(); }
 
-    @Override public void startSleeping(BlockPos bed) { super.startSleeping(bed); if (level() instanceof ServerLevel sl) { sleepStartTod = Math.floorMod(dayTimeOf(sl), 24000L); sleepStartGameTime = sl.getGameTime(); LOGGER.info("[MyNPC] sleepStart npc={} sleepStartTod={} bed={}", data.name, sleepStartTod, bed.toShortString()); } }
-    @Override public void stopSleeping() { resetBedSearch("wake"); super.stopSleeping(); } // alpha5.6 起床清認領/快取/節流
+    @Override public void startSleeping(BlockPos bed) { super.startSleeping(bed); if (level() instanceof ServerLevel sl) { sleepStartTod = Math.floorMod(dayTimeOf(sl), 24000L); sleepStartGameTime = sl.getGameTime(); LOGGER.info("[MyNPC] sleepStart npc={} sleepStartTod={} bed={}", data.name, sleepStartTod, bed.toShortString()); } } @Override public void stopSleeping() { resetBedSearch("wake"); super.stopSleeping(); }
 
     private static String bedKey(ServerLevel level, BlockPos pos) {
         return level.dimension().location() + "@" + pos.asLong();

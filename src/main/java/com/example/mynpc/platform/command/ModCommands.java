@@ -2385,7 +2385,7 @@ public final class ModCommands {
                     (Integer) c.getMethod("failed").invoke(r), String.valueOf(c.getMethod("detail").invoke(r)));
         } catch (ClassNotFoundException e) {
             return new PhysResult(true, 0, 0, "physical=skipped-not-in-release-jar");
-        } catch (Exception e) {
+        } catch (ReflectiveOperationException e) {
             return new PhysResult(false, 0, 1, "physical=error:" + e.getClass().getSimpleName());
         }
     }
