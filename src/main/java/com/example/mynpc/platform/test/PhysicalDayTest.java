@@ -386,6 +386,9 @@ public final class PhysicalDayTest {
                     for (long t = 0; t < 960; t++) if (w.computePose(t) == 3) m3Gesture++;
                 }
                 check(c, d, "M3_allWatchesNoGesture", m3Gesture == 0 && watchGesture == 0);
+                // M2反序後床認領者已換人，先全釋放讓老王重新認領再測推離
+                for (CustomNpc s3 : sleepers) { s3.stopSleeping(); s3.getNavigation().stop(); }
+                owner.runBehaviorOnce(level);
                 owner.teleportTo(base.getX() + 4.5, base.getY(), base.getZ() + 0.5);
                 owner.getNavigation().stop(); owner.runBehaviorOnce(level);
                 BlockPos ob2 = owner.sleepBedTarget();
@@ -401,6 +404,8 @@ public final class PhysicalDayTest {
                 for (CustomNpc w : revExtra) if (w.isNightWatch())
                     for (long t = 0; t < 960; t++) if (w.computePose(t) == 3) revGesture++;
                 check(c, d, "M3_reverseWatchesNoGesture", revGesture == 0);
+                for (CustomNpc s3 : sleepers) { s3.stopSleeping(); s3.getNavigation().stop(); }
+                clerk.runBehaviorOnce(level);
                 clerk.teleportTo(base.getX() + 4.5, base.getY(), base.getZ() + 2.5);
                 clerk.getNavigation().stop(); clerk.runBehaviorOnce(level);
                 BlockPos cb = clerk.sleepBedTarget();
