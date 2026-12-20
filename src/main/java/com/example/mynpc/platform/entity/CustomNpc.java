@@ -1113,6 +1113,43 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean canDoNow(com.example.mynpc.core.NpcStateMachine.Action a) {
         return com.example.mynpc.core.NpcStateMachine.canDo(primaryState(), a);
     }
+    // Phase3 Brain接線：每隻NPC一份決策核心，Snapshot進、Decision出，執行層只查閘門。
+    private com.example.mynpc.core.brain.NpcBrain brain;
+    private com.example.mynpc.core.brain.NpcBrain.Decision lastBrainDecision;
+    private com.example.mynpc.core.brain.NpcBrain brain() {
+        if (brain == null) brain = new com.example.mynpc.core.brain.NpcBrain(
+            com.example.mynpc.core.brain.BrainWiring.profile(
+                data.name, isNightWatch(), isHired(), ephemeral,
+                schedule.workStart(), schedule.workEnd(), schedule.sleepStart(),
+                !ephemeral, 1));
+        return brain;
+    }
+    /** 3A/3C：每秒把物理真值餵Brain對帳（atSpot/inBed），決策存診斷。 */
+    public void brainTick(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now % 20 != Math.floorMod(getUUID().hashCode(), 20)) return;
+        boolean crisis = getTarget() != null && getTarget().isAlive();
+        var snap = com.example.mynpc.core.brain.BrainWiring.snapshot(now, level.getDayTime(),
+            isAlive(), crisis, isConversing() || tradingPlayer != null,
+            routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(),
+            level.getNearestPlayer(this, 6.0D) != null);
+        lastBrainDecision = brain().decide(snap);
+    }
+    /** 3C 單點動作閘門（真行為）：狀態×階段×身分，夜哨/沒站到點位不招手。 */
+    public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) {
+        long now = level() instanceof ServerLevel sl ? sl.getGameTime() : 0L;
+        return com.example.mynpc.core.brain.BrainWiring.canDo(brain(), primaryState(),
+            atAssignedStandSpot(), isSleeping(), act, now);
+    }
+    /** 3D 診斷：daytest/指令讀Brain決策與受阻原因，永不靜默。 */
+    public String brainDecisionSummary() {
+        if (lastBrainDecision == null) return "brain=pending";
+        var d = lastBrainDecision;
+        return "brain=" + d.state() + "/" + d.phase()
+            + " intent=" + (d.intents().isEmpty() ? "none" : d.intents().get(0).kind())
+            + " blocked=" + (d.blockedReasonCode().isEmpty() ? "none" : d.blockedReasonCode())
+            + " sleepCycle=" + d.sleepCycleId();
+    }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
     private long lastIllegalLogTick = -1200;
@@ -3264,6 +3301,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         stateAuditTick(serverLevel);
+        brainTick(serverLevel);
         chaseLeashTick(serverLevel);
         nightWatchLeashTick(serverLevel);
         protectEmployerTick(serverLevel);
