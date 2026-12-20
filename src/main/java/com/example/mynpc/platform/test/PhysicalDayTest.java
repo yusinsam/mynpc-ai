@@ -195,7 +195,7 @@ public final class PhysicalDayTest {
                         owner.getNavigation().stop();
                         owner.runBehaviorOnce(level);
                     }
-                    check(c, d, "ownerInBedDay2", owner.isSleeping());
+                    check(c, d, "ownerInBedDay2", owner.isSleeping()); d.append("ownerBedDiag=").append(owner.lastBedDiag()).append(' ');
                     owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
                     owner.runBehaviorOnce(level);
                     check(c, d, "ownerWakeDay2", !owner.isSleeping());

@@ -251,8 +251,21 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     // alpha5.3 夜間：沒床錨點鎖定（不以自己為中心漂移）＋找床節流快取
     private BlockPos noBedSleepAnchor;
     private BlockPos cachedBed;
+    /** alpha5.6 組長拍板：節流只擋失敗重試，認單調時鐘 tickCount（不認可被 /time 倒轉的 gameTime）。 */
     private long nextBedSearchTick = -1;
     private long sleepMoveSinceTick = -1;
+    /** alpha5.6 新一晚偵測：上次作息時段＋夜序號，進新一晚重置找床狀態。 */
+    private Depth.Phase lastSleepPhaseSeen;
+    private long sleepNightSeq = 0;
+    private String lastBedDiag = "none";
+    public String lastBedDiag() { return lastBedDiag; }
+    /** alpha5.6 起床/新一晚兜底釋放：清認領、快取、節流、錨點、移動計時。 */
+    private void resetBedSearch(String why) {
+        releaseBedClaim();
+        cachedBed = null; nextBedSearchTick = -1;
+        noBedSleepAnchor = null; sleepMoveSinceTick = -1;
+        lastBedDiag = "reset:" + why + ":night=" + sleepNightSeq;
+    }
     private String homePlaceId = "";
     // Slice2 Org/Squad/Rank/Tier
     private String orgId=""; private String squadId=""; private int rankValue=0;
@@ -3539,6 +3552,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (b != Behavior.FOLLOW && this.getTarget() == null
                 && tradingPlayer == null && conversingWith == null && !isHired()) {
             Depth.Phase phase = currentPhase();
+            if (phase != Depth.Phase.SLEEP) lastSleepPhaseSeen = phase;
             if (phase == Depth.Phase.SLEEP) {
                 if (scheduleTimeout(level, phase)) return;
                 sleepBehavior(level);
@@ -3579,7 +3593,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 return;
             }
             dayRestAnchor = null; // 回工作/睡覺清休息錨點，下次白天重新鎖定
-            noBedSleepAnchor = null; cachedBed = null; sleepMoveSinceTick = -1;
+            noBedSleepAnchor = null; cachedBed = null; sleepMoveSinceTick = -1; nextBedSearchTick = -1;
             if (this.isSleeping()) this.stopSleeping();
         }
         if (b == Behavior.SCHEDULE) {
@@ -3730,7 +3744,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override public boolean isPushable() { return !this.isSleeping() && super.isPushable(); }
 
     @Override public void stopSleeping() {
-        releaseBedClaim();
+        // alpha5.6 起床釋放兜底：不只放認領，找床快取/節流一併清，
+        // 否則第二晚被上一晚的節流擋下（ownerInBedDay2 根因）
+        resetBedSearch("wake");
         super.stopSleeping();
     }
 
@@ -3752,6 +3768,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
      * 最近優先；無床依 UUID 角度環形散開 1.75 格，不全擠家點。
      */
     private void sleepBehavior(ServerLevel level) {
+        // alpha5.6 新一晚重置：時段由非 SLEEP 轉入 SLEEP = 新一晚，
+        // 清上一晚找床狀態再開始（同步 daytest 連跑兩天也不被舊節流擋）
+        if (lastSleepPhaseSeen != Depth.Phase.SLEEP) {
+            sleepNightSeq++;
+            if (!this.isSleeping()) resetBedSearch("newNight");
+            LOGGER.info("[MyNPC] bedDiag npc={} event=newNight night={} tick={}",
+                    data.name, sleepNightSeq, this.tickCount);
+        }
+        lastSleepPhaseSeen = Depth.Phase.SLEEP;
         if (this.isSleeping()) return;
         // 狀態機真管睡覺：只有 GO_HOME/SLEEPING 能找床躺下
         if (!canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SLEEP)) {
@@ -3826,11 +3851,17 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public BlockPos findSleepBed(ServerLevel level) {
         if (sleepPos != null && ("HOME".equals(sleepMode) || "WORK".equals(sleepMode))
                 && isUsableBed(level, sleepPos)) return sleepPos;
-        long now = level.getGameTime();
-        if (cachedBed != null && isUsableBed(level, cachedBed)) return cachedBed;
+        long now = this.tickCount; // 單調時鐘：/time set 倒轉不影響節流
+        if (cachedBed != null && isUsableBed(level, cachedBed)) {
+            lastBedDiag = "cacheHit:" + cachedBed.toShortString() + ":night=" + sleepNightSeq;
+            return cachedBed;
+        }
         cachedBed = null;
-        if (now < nextBedSearchTick) return null;
-        nextBedSearchTick = now + 40;
+        if (now < nextBedSearchTick) {
+            lastBedDiag = "throttled:retryIn=" + (nextBedSearchTick - now) + ":night=" + sleepNightSeq;
+            LOGGER.info("[MyNPC] bedDiag npc={} {}", data.name, lastBedDiag);
+            return null;
+        }
         BlockPos center = sleepAnchor() != null ? sleepAnchor() : assignedStandSpot();
         if (center == null) center = homePos != null ? homePos : this.blockPosition();
         BlockPos best = null;
@@ -3842,6 +3873,15 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (d < bestDist) { bestDist = d; best = pos.immutable(); }
         }
         cachedBed = best;
+        if (best == null) {
+            // 節流只擋失敗重試（2 秒），成功不設節流，下一晚/起床後立刻可再找
+            nextBedSearchTick = now + 40;
+            lastBedDiag = "notFound:center=" + center.toShortString() + ":night=" + sleepNightSeq;
+        } else {
+            nextBedSearchTick = -1;
+            lastBedDiag = "found:" + best.toShortString() + ":night=" + sleepNightSeq;
+        }
+        LOGGER.info("[MyNPC] bedDiag npc={} {}", data.name, lastBedDiag);
         return best;
     }
 
