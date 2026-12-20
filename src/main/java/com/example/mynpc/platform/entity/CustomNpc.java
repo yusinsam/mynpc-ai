@@ -1124,7 +1124,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門。 */
     public boolean brainMoveTo(double x, double y, double z, double speed) { return BedNav.move(this, x, y, z, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
     public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return BedNav.move(this, t, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
-    public String brainDecisionSummary() { return brainAdapter.summary(); }
+    public String brainDecisionSummary() { return level() instanceof ServerLevel sl ? brainAdapter.summaryOrTick(sl.getGameTime(), dayTimeOf(sl), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), sl.getNearestPlayer(this, 6.0D) != null) : brainAdapter.summary(); }
     static long dayTimeOf(ServerLevel level) { return level.getDayTime(); }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;

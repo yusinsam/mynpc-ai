@@ -76,8 +76,18 @@ public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerMode
                 case 2 -> { leftArm.xRot = -1.2F; leftArm.yRot = 0.4F; }
                 // alpha5.2 招手小幅慢擺：以前 -1.0±0.7 快速大擺，手臂穿櫃台/身體；
                 // 現在只抬到胸前小幅晃，外張一點避開身體
-                case 3 -> { rightArm.xRot = -0.55F + (float)Math.sin(ageInTicks * 0.18F) * 0.16F;
-                            rightArm.yRot = 0.0F; rightArm.zRot = -0.14F; }
+                case 3 -> { // 4A: 統一經PoseComposer合成，禁硬覆寫（持武器降級點頭）
+                            var item = e.getMainHandItem().getItem();
+                            boolean weapon = item instanceof net.minecraft.world.item.SwordItem
+                                || item instanceof net.minecraft.world.item.AxeItem
+                                || item instanceof net.minecraft.world.item.BowItem
+                                || item instanceof net.minecraft.world.item.CrossbowItem
+                                || item instanceof net.minecraft.world.item.TridentItem;
+                            var pose = com.example.mynpc.core.brain.PoseComposer.wavePose(
+                                1.0, ageInTicks * 0.18, weapon);
+                            rightArm.xRot = (float) pose.xRot();
+                            rightArm.yRot = 0.0F; rightArm.zRot = (float) pose.zRot();
+                            head.xRot += (float) pose.headPitch(); }
                 case 4 -> { head.xRot += (float)Math.sin(ageInTicks * 0.25F) * 0.18F; }
                 default -> { }
             }
