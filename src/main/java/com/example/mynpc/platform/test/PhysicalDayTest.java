@@ -219,6 +219,44 @@ public final class PhysicalDayTest {
             for (long t = 0; t < 960; t++) if (watch.computePose(t) == 3) watchGesture++;
             check(c, d, "nightWatchNoGesture", watchGesture == 0);
 
+            // ===== 缺口A Step1 工具/介面層 T2 =====
+            owner.fallDistance = 25.0f;
+            owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+            check(c, d, "step1_teleportFallDistanceZero", owner.fallDistance == 0.0f);
+            d.append("step1_fallDistance=").append(owner.fallDistance).append(' ');
+            var arenaScan = com.example.mynpc.platform.place.PlaceService.scan(level,
+                    new com.example.mynpc.platform.place.PlaceService.Bounds(
+                            base.offset(-3, -1, -4), base.offset(16, 2, 4)));
+            check(c, d, "step1_placeScanCandidatesBounded", arenaScan.candidates().size() <= 24);
+            d.append("step1_scanCandidates=").append(arenaScan.candidates().size())
+             .append(" step1_scanSkipped=").append(arenaScan.skipped()).append(' ');
+            BlockPos far = base.offset(1600, 0, 1600);
+            boolean farLoadedBefore = level.hasChunk(far.getX() >> 4, far.getZ() >> 4);
+            var farScan = com.example.mynpc.platform.place.PlaceService.scan(level,
+                    new com.example.mynpc.platform.place.PlaceService.Bounds(far, far.offset(7, 3, 7)));
+            boolean farLoadedAfter = level.hasChunk(far.getX() >> 4, far.getZ() >> 4);
+            check(c, d, "step1_placeScanNoForceLoad", !farLoadedBefore && !farLoadedAfter
+                    && farScan.skipped() > 0 && farScan.candidates().isEmpty());
+            d.append("step1_farSkipped=").append(farScan.skipped()).append(' ');
+            // 非OP拒收/舊存檔遷移由單元層守門（Step1GateTest），此處輸出計數供對照
+            d.append("step1_nonOpAndMigration=unit-gated ");
+
+            // ===== 缺口B N1/N2 指標（不只布林）=====
+            d.append(String.format(java.util.Locale.ROOT,
+                "metrics[standDistOwner=%.3f gestureTicks480=%d watchGesture960=%d "
+                + "illegalOwner=%d silentOwner=%d blockedOwner=%d flipsOwner=%d "
+                + "illegalClerk=%d silentClerk=%d flipsClerk=%d ownerBedDiag=%s] ",
+                Math.sqrt(owner.distanceToSqr(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5)),
+                gestureTicks, watchGesture,
+                owner.illegalObservedCount(), owner.stateSilentCount(), owner.stateBlockedCount(),
+                owner.stateMaxFlipsPerMinute(),
+                clerk.illegalObservedCount(), clerk.stateSilentCount(), clerk.stateMaxFlipsPerMinute(),
+                owner.lastBedDiag()));
+            check(c, d, "metrics_illegalZero", owner.illegalObservedCount() == 0
+                    && clerk.illegalObservedCount() == 0);
+            check(c, d, "metrics_silentZero", owner.stateSilentCount() == 0
+                    && clerk.stateSilentCount() == 0);
+
             // ===== T2 多人階梯 M0-M3（組長順序，停損不跳層）=====
             // M0 3人基線：老王+阿強+夜哨同時存在互不干擾
             int failBefore = c[1];
@@ -311,6 +349,23 @@ public final class PhysicalDayTest {
                 check(c, d, "M2_bedTargetsUnique", bedNav == bedTargets.size() && bedNav <= 2);
                 check(c, d, "M2_noFalseSleep", !falseSleep);
                 check(c, d, "M2_overflowExists", sleepers.size() == 5 && bedNav < 5);
+                d.append("M2_forwardBedNav=").append(bedNav).append(' ');
+                // 缺口C M2反序：釋放後反序選床，仍至多2床不重複無假睡
+                for (CustomNpc s2 : sleepers) { s2.stopSleeping(); s2.getNavigation().stop(); }
+                java.util.Set<BlockPos> revTargets = new java.util.HashSet<>();
+                int revNav = 0; boolean revFalse = false;
+                java.util.List<CustomNpc> rev = new java.util.ArrayList<>(sleepers);
+                java.util.Collections.reverse(rev);
+                for (CustomNpc s2 : rev) {
+                    s2.runBehaviorOnce(level);
+                    BlockPos tp = s2.sleepBedTarget();
+                    if (bedHead.equals(tp) || bed2Head.equals(tp)) { revNav++; revTargets.add(tp); }
+                    if (s2.isSleeping()) revFalse = true;
+                }
+                check(c, d, "M2_reverseBedTargetsUnique", revNav == revTargets.size() && revNav <= 2);
+                check(c, d, "M2_reverseNoFalseSleep", !revFalse);
+                check(c, d, "M2_reverseOverflowExists", revNav < 5);
+                d.append("M2_reverseBedNav=").append(revNav).append(' ');
                 t2StopLoss = c[1] > failBefore;
                 if (t2StopLoss) d.append("t2StopLoss=M2 ");
             }
@@ -339,6 +394,21 @@ public final class PhysicalDayTest {
                 check(c, d, "M3_doorStillClosed", !level.getBlockState(door)
                         .getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
                 check(c, d, "M3_eightNpcs", 3 + extra.size() == 8);
+                // 缺口C M3反序：夜哨反序複查招手、推離阿強反向重導向、門仍關
+                int revGesture = 0;
+                java.util.List<CustomNpc> revExtra = new java.util.ArrayList<>(extra);
+                java.util.Collections.reverse(revExtra);
+                for (CustomNpc w : revExtra) if (w.isNightWatch())
+                    for (long t = 0; t < 960; t++) if (w.computePose(t) == 3) revGesture++;
+                check(c, d, "M3_reverseWatchesNoGesture", revGesture == 0);
+                clerk.teleportTo(base.getX() + 4.5, base.getY(), base.getZ() + 2.5);
+                clerk.getNavigation().stop(); clerk.runBehaviorOnce(level);
+                BlockPos cb = clerk.sleepBedTarget();
+                check(c, d, "M3_reversePushedSleeperRecovers",
+                        bedHead.equals(cb) || bed2Head.equals(cb));
+                check(c, d, "M3_reverseDoorStillClosed", !level.getBlockState(door)
+                        .getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+                d.append("trace[M0-M3 forward+reverse done stopLossChecked=true] ");
                 if (c[1] > failBefore) d.append("t2StopLoss=M3 ");
                 else d.append("t2StopLoss=none ");
             }
