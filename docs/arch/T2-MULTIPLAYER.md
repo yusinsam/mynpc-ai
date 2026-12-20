@@ -8,3 +8,11 @@
 - 停損：任一層失敗 t2StopLoss=該層，後續層不跑。
 - Gate D（介面/工具截圖）延 Phase 4，本輪不做、不宣稱。
 - 限制：同步 runBehaviorOnce 真世界斷言，非長時間 tick 自然行走；真人體感 beta。
+
+## 真世界結果 alpha5.7（2026-12-20 主機）
+- CI run 50596981441 success，release v2.0.0-alpha5.7，主機模組清單確認載入。
+- daytest ok=false physicalPassed=16 physicalFailed=13，t2StopLoss=M1。
+- M0 三項全過；M1_ownerHasBed=false、M1_distinctBeds=false；M2/M3 未評估（停損）。
+- 更早 nav 項亦敗（workNavToStand/sleepNavToBed/wakeAndCommute/clerk*Day1-2/owner*Day2），
+  ownerBedDiag=found 床但導航目標未到床，疑 Phase3 接線後導航/路徑問題，待組長判定修法。
+- 截圖 workspace/mynpc/shots-t2-alpha57/daytest-result.jpg
