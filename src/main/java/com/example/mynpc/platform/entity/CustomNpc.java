@@ -259,31 +259,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long sleepNightSeq = 0;
     private String lastBedDiag = "none";
     public String lastBedDiag() { return lastBedDiag; }
-    // alpha5.8 床導航兩段式：先導航到床邊接近格（可站立），到格才躺床頭；
-    // 選床當下即認領（租約），走路途中不被第二隻搶走（M1 distinct 真兇）。
-    private BlockPos sleepBedTarget;
-    private BlockPos sleepApproachCell;
-    public BlockPos sleepBedTarget() { return sleepBedTarget; }
-    public BlockPos sleepApproachCell() { return sleepApproachCell; }
-    /** M1_NAV_DIAG：鎖真兇用單行診斷（狀態/閘門/導航目標/路徑終點/床/接近格）。 */
-    public String navDiag() {
-        var nav = getNavigation();
-        var path = nav.getPath();
-        String end = path == null || path.getEndNode() == null ? "null"
-                : path.getEndNode().x + "," + path.getEndNode().y + "," + path.getEndNode().z;
-        return "pos=" + blockPosition().toShortString() + " state=" + primaryState()
-            + " phase=" + currentPhase() + " canMove=" + canDoNow(com.example.mynpc.core.NpcStateMachine.Action.MOVE)
-            + " canSleep=" + canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SLEEP)
-            + " navTarget=" + (nav.getTargetPos() == null ? "null" : nav.getTargetPos().toShortString())
-            + " navDone=" + nav.isDone() + " pathEnd=" + end
-            + " bedTarget=" + (sleepBedTarget == null ? "null" : sleepBedTarget.toShortString())
-            + " approach=" + (sleepApproachCell == null ? "null" : sleepApproachCell.toShortString())
-            + " bedDiag=" + lastBedDiag + " brain=" + brainDecisionSummary();
-    }
+    // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
+    private BlockPos sleepBedTarget, sleepApproachCell;
+    public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
+    public String navDiag() { return BedNav.diag(this); }
     /** alpha5.6 起床/新一晚兜底釋放：清認領、快取、節流、錨點、移動計時。 */
     private void resetBedSearch(String why) {
-        releaseBedClaim();
-        sleepBedTarget = null; sleepApproachCell = null;
+        releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
         cachedBed = null; nextBedSearchTick = -1;
         noBedSleepAnchor = null; sleepMoveSinceTick = -1;
         lastBedDiag = "reset:" + why + ":night=" + sleepNightSeq;
@@ -949,7 +931,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return true;
     }
 
-
     // ================= 成長系統 =================
     public int getGrowthXp() { return growthXp; }
     public int getGrowthLevel() { return Growth.levelForXp(growthXp); }
@@ -1500,7 +1481,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     data.name, emotion, emotionIntensity);
         }
     }
-
 
     // ================= 第七步 7a-7c =================
 
@@ -2176,7 +2156,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override public SoundEvent getNotifyTradeSound() { return SoundEvents.VILLAGER_YES; }
     @Override public boolean isClientSide() { return this.level().isClientSide; }
 
-
     /** 輕量裝備：原版物品穿好、不掉落；武器/盔甲數值走原版屬性。裝備存原版 NBT。 */
     public String applyEquipment(java.util.Map<String, String> equipment) {
         StringBuilder sb = new StringBuilder();
@@ -2212,7 +2191,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.setDropChance(eq, 0.0F);
         return itemId;
     }
-
 
     /** 玩家給裝備：判定物品該穿哪欄。盔甲走原版欄位、盾副手、近戰武器/工具主手；弓弩拒絕（遠程 AI 未做）。 */
     public static net.minecraft.world.entity.EquipmentSlot equipmentSlotFor(ItemStack stack) {
@@ -3815,12 +3793,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         BlockPos bed = findSleepBed(level);
         if (bed != null) {
             noBedSleepAnchor = null;
-            // 選床即認領：走路途中床就是我的，第二隻找床必須避開（M1）
             if (!bed.equals(sleepBedTarget)) { releaseBedClaim(); sleepApproachCell = null; }
-            sleepBedTarget = bed.immutable();
-            String claimKey = bedKey(level, bed);
-            CLAIMED_BEDS.put(claimKey, getUUID());
-            claimedBedKey = claimKey;
+            sleepBedTarget = bed.immutable(); claimedBedKey = bedKey(level, bed);
+            CLAIMED_BEDS.put(claimedBedKey, getUUID()); // 選床即認領，第二隻必須避開
             // alpha5.3 走到床邊才躺，不從十幾格外瞬移上床；走不到 60 秒且
             // 沒人看著才直接躺（有人看繼續走，不瞬移嚇人）
             if (this.distanceToSqr(Vec3.atCenterOf(bed)) > 9.0D) {
@@ -3830,14 +3805,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         && level.getNearestPlayer(this, 32.0D) == null) {
                     sleepMoveSinceTick = -1;
                 } else {
-                    // 兩段式第一段：導航到床邊接近格，不直衝床頭格（不可站立/關門屋內路徑終點會偏）
-                    BlockPos approach = bedApproachCell(level, bed);
-                    sleepApproachCell = approach;
-                    BlockPos navGoal = approach != null ? approach : bed;
-                    boolean moved = brainMoveTo(navGoal.getX() + 0.5D, navGoal.getY(),
-                            navGoal.getZ() + 0.5D, 1.0D);
-                    lastBedDiag = "navApproach:" + navGoal.toShortString() + ":moved=" + moved
-                            + ":bed=" + bed.toShortString() + ":night=" + sleepNightSeq;
+                    // 兩段式第一段：導航到接近格，不直衝不可站立的床頭格
+                    sleepApproachCell = BedNav.approachCell(level, this, bed);
+                    BlockPos navGoal = sleepApproachCell != null ? sleepApproachCell : bed;
+                    boolean moved = brainMoveTo(navGoal.getX() + 0.5D, navGoal.getY(), navGoal.getZ() + 0.5D, 1.0D);
+                    lastBedDiag = "navApproach:" + navGoal.toShortString() + ":moved=" + moved + ":bed=" + bed.toShortString() + ":night=" + sleepNightSeq;
                     return;
                 }
             }
@@ -3851,8 +3823,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             LOGGER.info("[MyNPC] sleeping npc={} bed={} claimed=true", data.name, bed.toShortString());
             return;
         }
-        sleepMoveSinceTick = -1;
-        releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
+        sleepMoveSinceTick = -1; releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
         // alpha5.3 沒床：回固定錨點（住家>站位>家點>進夜當下鎖定）環形散開站定，
         // 以前錨點=自己位置每輪重算，整晚往外漂移站外面；現在鎖死不漂、不講話
         BlockPos base = anchor != null ? anchor : assignedStandSpot();
@@ -3871,25 +3842,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.getNavigation().stop();
         }
     }
-
-    /** 床邊接近格：床頭/床尾四鄰中可安全站立、離自己最近者；同格優先可達路徑。 */
-    private BlockPos bedApproachCell(ServerLevel level, BlockPos bed) {
-        BlockState st = level.getBlockState(bed);
-        BlockPos foot = st.is(BlockTags.BEDS)
-                ? bed.relative(st.getValue(BedBlock.FACING)) : bed;
-        BlockPos best = null; double bestScore = Double.MAX_VALUE;
-        for (BlockPos part : new BlockPos[]{bed, foot}) {
-            for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-                BlockPos cell = part.relative(dir);
-                if (!isSafeStandCell(level, cell)) continue;
-                double score = this.distanceToSqr(Vec3.atCenterOf(cell));
-                if (getNavigation().createPath(cell, 0) == null) score += 10000.0D;
-                if (score < bestScore) { bestScore = score; best = cell.immutable(); }
-            }
-        }
-        return best;
-    }
-
     /**
      * alpha5.3 睡床搜尋：指定床優先；否則以住家/站位/家點/自己為中心半徑 16 格
      * 找最近空床（以前只看自己周圍 6 格，床在屋裡稍遠就整晚站外面）。
@@ -3931,7 +3883,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         LOGGER.info("[MyNPC] bedDiag npc={} {}", data.name, lastBedDiag);
         return best;
     }
-
     private boolean isUsableBed(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         if (!state.is(BlockTags.BEDS)) return false;
@@ -3941,14 +3892,12 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (owner != null && !owner.equals(getUUID())) {
             // 認領者已不在睡（醒來/卸載/死亡）就回收，不死鎖
             Entity e = level.getEntity(owner);
-            // 認領者還活著且（已躺下或正走去這張床）就不准搶；只有人沒了/改目標才回收
-            if (e instanceof CustomNpc npc && npc.isAlive()
-                    && (npc.isSleeping() || pos.equals(npc.sleepBedTarget()))) return false;
+            // 認領者活著且已躺下/正走去這張床就不准搶；人沒了/改目標才回收
+            if (e instanceof CustomNpc npc && npc.isAlive() && (npc.isSleeping() || pos.equals(npc.sleepBedTarget()))) return false;
             CLAIMED_BEDS.remove(bedKey(level, pos), owner);
         }
         return true;
     }
-
     private void strollNear(BlockPos center, int radius) {
         if (center == null || !this.getNavigation().isDone()) return;
         if (this.random.nextInt(3) == 0) return;
@@ -3957,14 +3906,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 this.random.nextInt(radius * 2 + 1) - radius);
         brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
     }
-
-
     /** 怕水判定：弱點 water>=2，或凱模板（舊存檔沒 WeaknessWater 時保底）。 */
     public boolean fearsWater() {
         // 只認弱點等級：成長克服到 1 級以下就真的不怕了（凱模板舊存檔在載入時補 WeaknessWater=3）
         return weaknessWater >= 2;
     }
-
     private void applyWaterMalus() {
         if (fearsWater()) {
             this.setPathfindingMalus(PathType.WATER, 100.0F);
@@ -3975,7 +3921,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         }
     }
-
     public int getWeaknessFire() { return weaknessFire; }
     public boolean fearsFire() { return weaknessFire >= 2; }
 
