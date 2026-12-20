@@ -259,9 +259,13 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private long sleepNightSeq = 0;
     private String lastBedDiag = "none";
     public String lastBedDiag() { return lastBedDiag; }
+    // alpha5.8 床兩段式：選床即認領、導航到接近格才躺（M1 distinct 真兇修復）
+    private BlockPos sleepBedTarget, sleepApproachCell;
+    public BlockPos sleepBedTarget() { return sleepBedTarget; } public BlockPos sleepApproachCell() { return sleepApproachCell; }
+    public String navDiag() { return BedNav.diag(this); }
     /** alpha5.6 起床/新一晚兜底釋放：清認領、快取、節流、錨點、移動計時。 */
     private void resetBedSearch(String why) {
-        releaseBedClaim();
+        releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
         cachedBed = null; nextBedSearchTick = -1;
         noBedSleepAnchor = null; sleepMoveSinceTick = -1;
         lastBedDiag = "reset:" + why + ":night=" + sleepNightSeq;
@@ -456,7 +460,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         routeDwellUntilTick = -1;
         if (!target.equals(routeNavTarget) || this.getNavigation().isDone()) {
             routeNavTarget = target.immutable();
-            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
+            brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.0D);
         }
         return true;
     }
@@ -568,7 +572,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double sdx = this.getX() - (stallPos.getX() + 0.5D), sdz = this.getZ() - (stallPos.getZ() + 0.5D);
         double distSq = sdx * sdx + sdz * sdz;
         if (!com.example.mynpc.core.PlaceModel.atStandSpot(distSq, getY() - stallPos.getY())) {
-            this.getNavigation().moveTo(stallPos.getX() + 0.5D, stallPos.getY(),
+            brainMoveTo(stallPos.getX() + 0.5D, stallPos.getY(),
                     stallPos.getZ() + 0.5D, distSq > 1.0D ? 1.0D : 0.6D);
             return true;
         }
@@ -667,7 +671,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         stuckCheckPos = this.position(); stuckSinceTick = now;
         if (stuckStrikes == 1) {
             openNearbyPassages(level);
-            this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.1D);
+            brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 1.1D);
             return;
         }
         stuckStrikes = 0;
@@ -762,9 +766,9 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             getLookControl().setLookAt(t, 30.0F, 30.0F);
             if (distSqr < 64.0D) { // <8 格：後退拉開
                 Vec3 away = position().subtract(t.position()).normalize().scale(6.0D);
-                getNavigation().moveTo(getX() + away.x, getY(), getZ() + away.z, 1.15D);
+                brainMoveTo(getX() + away.x, getY(), getZ() + away.z, 1.15D);
             } else if (distSqr > 196.0D) { // >14 格：靠近到射程
-                getNavigation().moveTo(t, 1.15D);
+                brainMoveTo(t, 1.15D);
             } else {
                 getNavigation().stop();
                 if (tickCount % 40 == 0) strafeDir = -strafeDir;
@@ -927,7 +931,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         return true;
     }
 
-
     // ================= 成長系統 =================
     public int getGrowthXp() { return growthXp; }
     public int getGrowthLevel() { return Growth.levelForXp(growthXp); }
@@ -1049,7 +1052,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (!(this.level() instanceof ServerLevel sl)) return Depth.Phase.WORK;
         if (!RelationService.rule(sl, "schedule")) return Depth.Phase.WORK; // 法則：作息關閉不睡
         if (sl.getGameTime() < awakenedUntilTick) return Depth.Phase.REST;
-        return effectivePhaseAt(sl.getDayTime());
+        return effectivePhaseAt(dayTimeOf(sl));
     }
 
     /** 夜哨晚上站崗不睡、白天休息；其餘照作息表。 */
@@ -1113,6 +1116,16 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public boolean canDoNow(com.example.mynpc.core.NpcStateMachine.Action a) {
         return com.example.mynpc.core.NpcStateMachine.canDo(primaryState(), a);
     }
+    // Phase3 Brain接線（適配器持有決策核心，實體只傳物理真值）
+    private final BrainAdapter brainAdapter = new BrainAdapter();
+    public void brainTick(ServerLevel level) { long now = level.getGameTime();
+        if (now % 20 == Math.floorMod(getUUID().hashCode(), 20)) brainAdapter.tick(now, dayTimeOf(level), data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), isAlive(), getTarget() != null && getTarget().isAlive(), isConversing() || tradingPlayer != null, routePoints.size() >= 2, atAssignedStandSpot(), isSleeping(), level.getNearestPlayer(this, 6.0D) != null); }
+    public boolean brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act act) { return brainAdapter.canDo(data.name, isNightWatch(), isHired(), ephemeral, schedule.workStart(), schedule.workEnd(), schedule.sleepStart(), primaryState(), atAssignedStandSpot(), isSleeping(), act, level() instanceof ServerLevel sl ? sl.getGameTime() : 0L); }
+    /** 3B 移動單一入口：全實體只准經此下導航，過Brain MOVE閘門。 */
+    public boolean brainMoveTo(double x, double y, double z, double speed) { return BedNav.move(this, x, y, z, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
+    public boolean brainMoveTo(net.minecraft.world.entity.Entity t, double speed) { return BedNav.move(this, t, speed, brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.MOVE)); }
+    public String brainDecisionSummary() { return brainAdapter.summary(); }
+    static long dayTimeOf(ServerLevel level) { return level.getDayTime(); }
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
     private long lastIllegalLogTick = -1200;
@@ -1131,24 +1144,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         LOGGER.info("[MyNPC] state blocked npc={} what={} state={} reason={} blocked={} silent={}",
                 data.name, what, primaryState(), reason, stateBlockedCount, stateSilentCount);
     }
-    /** 每秒稽核真行為違規組合（躺床僱傭/站崗躺床/躺著交易或鎖目標等）：
-     *  計數＋節流 log，夜哨站崗躺床直接叫醒自癒，其餘交既有 tick 收尾。 */
+    /** 每秒稽核違規組合：計數＋節流log，夜哨站崗躺床叫醒自癒。 */
     private void stateAuditTick(ServerLevel level) {
         long now = level.getGameTime();
-        if (now % 20 != Math.floorMod(this.getUUID().hashCode(), 20)) return;
+        if (now % 20 != Math.floorMod(getUUID().hashCode(), 20)) return;
         var st = primaryState();
-        boolean illegal = com.example.mynpc.core.NpcStateMachine.illegalObserved(st,
-                isNightWatch(), isHired(), this.isSleeping(), tradingPlayer != null,
-                getTarget() != null && getTarget().isAlive());
-        if (!illegal) return;
+        if (!BrainAdapter.illegal(st, isNightWatch(), isHired(), isSleeping(),
+                tradingPlayer != null, getTarget() != null && getTarget().isAlive())) return;
         illegalObservedCount++;
-        if (now - lastIllegalLogTick >= 1200) {
-            lastIllegalLogTick = now;
-            LOGGER.warn("[MyNPC] state illegal npc={} state={} nightWatch={} hired={} sleeping={} trading={} target={} count={}",
-                    data.name, st, isNightWatch(), isHired(), this.isSleeping(),
-                    tradingPlayer != null, getTarget() != null, illegalObservedCount);
-        }
-        if (this.isSleeping() && isNightWatch() && nightWatchDutyActive()) this.stopSleeping();
+        if (now - lastIllegalLogTick >= 1200) { lastIllegalLogTick = now;
+            LOGGER.warn("[MyNPC] state illegal npc={} state={} count={} {}", data.name, st,
+                    illegalObservedCount, brainDecisionSummary()); }
+        if (isSleeping() && isNightWatch() && nightWatchDutyActive()) stopSleeping();
     }
 
     /** 扣耐心（全域，舊呼叫相容）：所有玩家那份一起扣。 */
@@ -1382,7 +1389,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public String wakeCheck(UUID playerId) {
         if (!isSleepPhase()) return null;
         if (!(this.level() instanceof ServerLevel sl)) return null;
-        long day = sl.getDayTime() / 24000L;
+        long day = dayTimeOf(sl) / 24000L;
         if (day != wakeDay) {
             wakeDay = day;
             wakeCountToday = 0;
@@ -1431,7 +1438,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         Depth.Phase phase = currentPhase();
         if (phase != lastPhase) {
             LOGGER.info("[MyNPC] schedule phase npc={} phase={} dayTime={}",
-                    data.name, phase, level.getDayTime() % 24000L);
+                    data.name, phase, dayTimeOf(level) % 24000L);
             lastPhase = phase;
             // 1.13 防呆：交易/對話開著不切作息（不吵醒、不走開關窗）；結束後下一輪自然切
             boolean interacting = tradingPlayer != null || conversingWith != null;
@@ -1440,7 +1447,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 弱點情緒觸發：打雷怕雷者、夜晚怕黑者（設計第 5 節）
         if (level.isThundering() && weaknessThunder >= 2) {
             setEmotion(Depth.Emotion.SCARED, Math.min(3, weaknessThunder), "thunder");
-        } else if (level.getDayTime() % 24000L >= 13000L && weaknessDark >= 2
+        } else if (dayTimeOf(level) % 24000L >= 13000L && weaknessDark >= 2
                 && phase != Depth.Phase.SLEEP) {
             setEmotion(Depth.Emotion.SCARED, Math.min(2, weaknessDark), "dark");
         }
@@ -1474,7 +1481,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     data.name, emotion, emotionIntensity);
         }
     }
-
 
     // ================= 第七步 7a-7c =================
 
@@ -1538,18 +1544,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     /** alpha5.4 姿勢判定抽出（daytest 物理斷言直接驗，不等真 tick）：
      *  施法>舉盾>對話點頭>夜裡打瞌睡>站穩偶爾招手（夜哨永不）。 */
     public int computePose(long now) {
-      if(now<poseUntilTick) return com.example.mynpc.core.OrgModel.Pose.CAST_TWO_HANDS.ordinal();
-      if(getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null) return 2;
-      if(conversingWith!=null && (now/20)%4==0) return 4;
-      if(currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired()
-              && !ephemeral) return 4;
-      if(com.example.mynpc.core.PlaceModel.workGestureActive(placeRole,
-              currentPhase()==Depth.Phase.WORK && !placeId.isBlank(),
-              atAssignedStandSpot(),
-              tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping()
-                      || !getNavigation().isDone(),
-              now, getUUID().hashCode())) return 3;
-      return 0;
+      boolean gesture = com.example.mynpc.core.PlaceModel.workGestureActive(placeRole, currentPhase()==Depth.Phase.WORK && !placeId.isBlank(), atAssignedStandSpot(), tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping() || !getNavigation().isDone(), now, getUUID().hashCode()) && brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.WAVE);
+      return BrainAdapter.pose(now<poseUntilTick, getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && getTarget()!=null, (conversingWith!=null && (now/20)%4==0) || (currentPhase()==Depth.Phase.SLEEP && !isNightWatch() && !isHired() && !ephemeral), gesture);
     }
     /** daytest 物理斷言用：立刻跑一輪行為（與 BehaviorGoal 同一路徑）。 */
     public void runBehaviorOnce(ServerLevel level) { runBehavior(level); }
@@ -1603,7 +1599,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         nextParticleSkillTick = now + 10; // 最快每 0.5 秒檢查一輪
         if (level.getNearestPlayer(this, 32.0D) == null) return;
         boolean sleeping = currentPhase() == Depth.Phase.SLEEP && getBehavior() != Behavior.FOLLOW;
-        long dayTime = level.getDayTime() % 24000L;
+        long dayTime = dayTimeOf(level) % 24000L;
         for (ParticleSkills.ParticleSkill sk : particleSkills) {
             // 錯開：用實體 id 當相位，避免同職業一群人同 tick 一起噴
             if ((now + this.getId()) % sk.intervalTicks() >= 10) continue;
@@ -1673,7 +1669,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     ? "" : com.example.mynpc.core.NpcStateMachine.blockReason(st,
                             com.example.mynpc.core.NpcStateMachine.Action.TRADE);
         }
-        Depth.Phase phase = effectivePhaseAt(sl.getDayTime());
+        Depth.Phase phase = effectivePhaseAt(dayTimeOf(sl));
         if (phase == Depth.Phase.WORK) {
             // 狀態機真管交易：上班時段但僱傭中/危機/站崗/已死照樣不開店
             // （以前只看時段，僱傭中的商人跟著僱主還能開交易、打架中也能賣）。
@@ -1685,7 +1681,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                             com.example.mynpc.core.NpcStateMachine.Action.TRADE);
         }
         // 往後掃作息表找下次進入工作時段的時間（休息後可能直接接睡覺，不能只看 workStart）
-        long t = Math.floorMod(sl.getDayTime(), 24000L);
+        long t = Math.floorMod(dayTimeOf(sl), 24000L);
         long reopen = t + 24000L;
         for (long off = 0; off <= 24000L; off += 100L) {
             if (effectivePhaseAt(t + off) == Depth.Phase.WORK) { reopen = t + off; break; }
@@ -1880,7 +1876,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     public java.util.List<EconomyPreset.SecretDef> getSecrets() { return secrets; }
 
     private long gameDay() {
-        return this.level() instanceof ServerLevel sl ? sl.getDayTime() / 24000L : 0L;
+        return this.level() instanceof ServerLevel sl ? dayTimeOf(sl) / 24000L : 0L;
     }
 
     private int dailyCount(UUID playerId, String kind) {
@@ -2160,7 +2156,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     @Override public SoundEvent getNotifyTradeSound() { return SoundEvents.VILLAGER_YES; }
     @Override public boolean isClientSide() { return this.level().isClientSide; }
 
-
     /** 輕量裝備：原版物品穿好、不掉落；武器/盔甲數值走原版屬性。裝備存原版 NBT。 */
     public String applyEquipment(java.util.Map<String, String> equipment) {
         StringBuilder sb = new StringBuilder();
@@ -2196,7 +2191,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         this.setDropChance(eq, 0.0F);
         return itemId;
     }
-
 
     /** 玩家給裝備：判定物品該穿哪欄。盔甲走原版欄位、盾副手、近戰武器/工具主手；弓弩拒絕（遠程 AI 未做）。 */
     public static net.minecraft.world.entity.EquipmentSlot equipmentSlotFor(ItemStack stack) {
@@ -3264,6 +3258,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             combat = null;
         }
         stateAuditTick(serverLevel);
+        brainTick(serverLevel);
         chaseLeashTick(serverLevel);
         nightWatchLeashTick(serverLevel);
         protectEmployerTick(serverLevel);
@@ -3475,7 +3470,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         Behavior b = getBehavior();
         // 1.11 行為模塊覆蓋層（跟隨/戰鬥優先）：怕黑/怕雷回家、巡邏周邊、主動跟隨
         if (b != Behavior.FOLLOW && this.getTarget() == null && !isHired()) {
-            long dayTime = level.getDayTime() % 24000L;
+            long dayTime = dayTimeOf(level) % 24000L;
             // alpha5.2 優先站點位：工作時間有指派站位（攤位/工位/崗位）就先
             // 站到點位再做其他事，排在回家模塊/路線/跟隨/巡邏之前；
             // 危機（有目標）與僱傭仍優先（外層已擋），對話/交易由 Goal 層擋。
@@ -3490,7 +3485,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     double pdx = this.getX() - (spot.getX() + 0.5D), pdz = this.getZ() - (spot.getZ() + 0.5D);
                     double pdSq = pdx * pdx + pdz * pdz;
                     if (!com.example.mynpc.core.PlaceModel.atStandSpot(pdSq, getY() - spot.getY())) {
-                        this.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                        brainMoveTo(spot.getX() + 0.5D, spot.getY(),
                                 spot.getZ() + 0.5D, pdSq > 1.0D ? 1.0D : 0.6D);
                     } else {
                         this.getNavigation().stop();
@@ -3506,7 +3501,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     || (hasModule("thunder_home") && level.isThundering()));
             if (goHome && homePos != null) {
                 if (this.distanceToSqr(Vec3.atCenterOf(homePos)) > 9.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.1D);
                 } else if (currentPhase() != Depth.Phase.SLEEP) {
                     strollNear(homePos, 4);
@@ -3531,7 +3526,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 Player nearest = level.getNearestPlayer(this, 16.0D);
                 if (nearest != null && nearest.isAlive() && !nearest.isSpectator()) {
                     double dist = this.distanceTo(nearest);
-                    if (dist > 3.0D) this.getNavigation().moveTo(nearest, dist > 10 ? 1.3D : 1.0D);
+                    if (dist > 3.0D) brainMoveTo(nearest, dist > 10 ? 1.3D : 1.0D);
                     else this.getNavigation().stop();
                     return;
                 }
@@ -3540,7 +3535,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     && currentPhase() == Depth.Phase.WORK) {
                 // 1.16 leash：漂出家點 16 格先回家，不無限漂移
                 if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.0D);
                 } else {
                     strollNear(homePos, 8);
@@ -3575,7 +3570,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 if (restAnchor != null && this.distanceToSqr(Vec3.atCenterOf(restAnchor))
                         > Depth.restReturnDistSq()) {
                     if (scheduleTimeout(level, phase)) return;
-                    this.getNavigation().moveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
+                    brainMoveTo(restAnchor.getX() + 0.5D, restAnchor.getY(),
                             restAnchor.getZ() + 0.5D, 1.0D);
                     return;
                 }
@@ -3597,11 +3592,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             if (this.isSleeping()) this.stopSleeping();
         }
         if (b == Behavior.SCHEDULE) {
-            long dayTime = level.getDayTime() % 24000L;
+            long dayTime = dayTimeOf(level) % 24000L;
             boolean night = dayTime >= 12000L;
             if (isNightWatch()) {
                 // 夜哨晚上站崗不回家；沒崗位槽就原地附近待著
-                if (postPos != null) this.getNavigation().moveTo(postPos.getX() + 0.5D,
+                if (postPos != null) brainMoveTo(postPos.getX() + 0.5D,
                         postPos.getY(), postPos.getZ() + 0.5D, 1.0D);
                 else strollNear(this.blockPosition(), 4);
                 return;
@@ -3636,7 +3631,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         LOGGER.info("[MyNPC] hire teleport catchup npc={} dist={} landing={}",
                                 data.name, (int) dist, landing.toShortString());
                     } else if (dist > keep) {
-                        this.getNavigation().moveTo(target, dist > 10 ? 1.3D : 1.0D);
+                        brainMoveTo(target, dist > 10 ? 1.3D : 1.0D);
                     } else {
                         this.getNavigation().stop();
                     }
@@ -3644,7 +3639,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             }
             case STAY, HOME -> {
                 if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 4.0D) {
-                    this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                    brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                             homePos.getZ() + 0.5D, 1.0D);
                 } else {
                     this.getNavigation().stop();
@@ -3653,7 +3648,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             case PATROL -> {
                 if (!routeBehavior(level)) {
                     if (homePos != null && this.distanceToSqr(Vec3.atCenterOf(homePos)) > 256.0D) {
-                        this.getNavigation().moveTo(homePos.getX() + 0.5D, homePos.getY(),
+                        brainMoveTo(homePos.getX() + 0.5D, homePos.getY(),
                                 homePos.getZ() + 0.5D, 1.0D);
                     } else {
                         strollNear(homePos, 8);
@@ -3664,7 +3659,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 // 1.16：遊走以家點為錨（半徑 24），不再以自己為中心無限漂移
                 BlockPos anchor = homePos != null ? homePos : this.blockPosition();
                 if (this.distanceToSqr(Vec3.atCenterOf(anchor)) > 1024.0D) {
-                    this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+                    brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
                             anchor.getZ() + 0.5D, 1.0D);
                 } else {
                     strollNear(anchor, 24);
@@ -3729,7 +3724,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (now - scheduleMoveSinceTick < 240) return false;
         scheduleMoveSinceTick = -1;
         if (level.getNearestPlayer(this, 32.0D) == null) {
-            this.teleportTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D);
+            this.teleportTo(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D); this.fallDistance = 0.0F;
             LOGGER.info("[MyNPC] schedule teleport home npc={} phase={}", data.name, phase);
         } else {
             scheduleGaveUpPhase = phase;
@@ -3789,16 +3784,18 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.getNavigation().stop();
             return;
         }
-        releaseBedClaim();
         BlockPos anchor = sleepAnchor();
         if (anchor != null && this.distanceToSqr(Vec3.atCenterOf(anchor)) > 36.0D) {
-            this.getNavigation().moveTo(anchor.getX() + 0.5D, anchor.getY(),
+            brainMoveTo(anchor.getX() + 0.5D, anchor.getY(),
                     anchor.getZ() + 0.5D, 1.0D);
             return;
         }
         BlockPos bed = findSleepBed(level);
         if (bed != null) {
             noBedSleepAnchor = null;
+            if (!bed.equals(sleepBedTarget)) { releaseBedClaim(); sleepApproachCell = null; }
+            sleepBedTarget = bed.immutable(); claimedBedKey = bedKey(level, bed);
+            CLAIMED_BEDS.put(claimedBedKey, getUUID()); // 選床即認領，第二隻必須避開
             // alpha5.3 走到床邊才躺，不從十幾格外瞬移上床；走不到 60 秒且
             // 沒人看著才直接躺（有人看繼續走，不瞬移嚇人）
             if (this.distanceToSqr(Vec3.atCenterOf(bed)) > 9.0D) {
@@ -3808,8 +3805,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                         && level.getNearestPlayer(this, 32.0D) == null) {
                     sleepMoveSinceTick = -1;
                 } else {
-                    this.getNavigation().moveTo(bed.getX() + 0.5D, bed.getY(),
-                            bed.getZ() + 0.5D, 1.0D);
+                    // 兩段式第一段：導航到接近格，不直衝不可站立的床頭格
+                    sleepApproachCell = BedNav.approachCell(level, this, bed);
+                    BlockPos navGoal = sleepApproachCell != null ? sleepApproachCell : bed;
+                    boolean moved = brainMoveTo(navGoal.getX() + 0.5D, navGoal.getY(), navGoal.getZ() + 0.5D, 1.0D);
+                    lastBedDiag = "navApproach:" + navGoal.toShortString() + ":moved=" + moved + ":bed=" + bed.toShortString() + ":night=" + sleepNightSeq;
                     return;
                 }
             }
@@ -3823,7 +3823,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             LOGGER.info("[MyNPC] sleeping npc={} bed={} claimed=true", data.name, bed.toShortString());
             return;
         }
-        sleepMoveSinceTick = -1;
+        sleepMoveSinceTick = -1; releaseBedClaim(); sleepBedTarget = null; sleepApproachCell = null;
         // alpha5.3 沒床：回固定錨點（住家>站位>家點>進夜當下鎖定）環形散開站定，
         // 以前錨點=自己位置每輪重算，整晚往外漂移站外面；現在鎖死不漂、不講話
         BlockPos base = anchor != null ? anchor : assignedStandSpot();
@@ -3837,12 +3837,11 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         double sz = base.getZ() + 0.5D + Math.sin(angle) * 1.75D;
         double dx = getX() - sx, dz = getZ() - sz;
         if (dx * dx + dz * dz > 0.64D) {
-            this.getNavigation().moveTo(sx, base.getY(), sz, 0.8D);
+            brainMoveTo(sx, base.getY(), sz, 0.8D);
         } else {
             this.getNavigation().stop();
         }
     }
-
     /**
      * alpha5.3 睡床搜尋：指定床優先；否則以住家/站位/家點/自己為中心半徑 16 格
      * 找最近空床（以前只看自己周圍 6 格，床在屋裡稍遠就整晚站外面）。
@@ -3884,7 +3883,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         LOGGER.info("[MyNPC] bedDiag npc={} {}", data.name, lastBedDiag);
         return best;
     }
-
     private boolean isUsableBed(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         if (!state.is(BlockTags.BEDS)) return false;
@@ -3894,28 +3892,25 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         if (owner != null && !owner.equals(getUUID())) {
             // 認領者已不在睡（醒來/卸載/死亡）就回收，不死鎖
             Entity e = level.getEntity(owner);
-            if (e instanceof CustomNpc npc && npc.isSleeping()) return false;
+            // 認領者活著且已躺下/正走去這張床就不准搶；人沒了/改目標才回收
+            if (e instanceof CustomNpc npc && npc.isAlive() && (npc.isSleeping() || pos.equals(npc.sleepBedTarget()))) return false;
             CLAIMED_BEDS.remove(bedKey(level, pos), owner);
         }
         return true;
     }
-
     private void strollNear(BlockPos center, int radius) {
         if (center == null || !this.getNavigation().isDone()) return;
         if (this.random.nextInt(3) == 0) return;
         BlockPos target = center.offset(
                 this.random.nextInt(radius * 2 + 1) - radius, 0,
                 this.random.nextInt(radius * 2 + 1) - radius);
-        this.getNavigation().moveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
+        brainMoveTo(target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, 0.8D);
     }
-
-
     /** 怕水判定：弱點 water>=2，或凱模板（舊存檔沒 WeaknessWater 時保底）。 */
     public boolean fearsWater() {
         // 只認弱點等級：成長克服到 1 級以下就真的不怕了（凱模板舊存檔在載入時補 WeaknessWater=3）
         return weaknessWater >= 2;
     }
-
     private void applyWaterMalus() {
         if (fearsWater()) {
             this.setPathfindingMalus(PathType.WATER, 100.0F);
@@ -3926,7 +3921,6 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         }
     }
-
     public int getWeaknessFire() { return weaknessFire; }
     public boolean fearsFire() { return weaknessFire >= 2; }
 
@@ -4000,7 +3994,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
             away = new Vec3(away.x, 0, away.z);
             if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
             away = away.normalize().scale(radius + 2.0D);
-            this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.15D);
+            brainMoveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.15D);
         }
         if (now >= nextFireLineTick && level.getNearestPlayer(this, 16.0D) != null) {
             nextFireLineTick = now + 600; // 台詞冷卻 30 秒
@@ -4035,7 +4029,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                     return;
                 }
                 Vec3 dest = safeAwayTarget(level, from.position(), 10.0D);
-                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.3D);
+                brainMoveTo(dest.x, dest.y, dest.z, 1.3D);
                 setEmotion(Depth.Emotion.SCARED, 3, "flee");
                 return;
             }
@@ -4054,7 +4048,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 setEmotion(Depth.Emotion.SCARED, 2, "monster-near");
                 this.getLookControl().setLookAt(nearest);
                 Vec3 dest = safeAwayTarget(level, nearest.position(), 8.0D);
-                this.getNavigation().moveTo(dest.x, dest.y, dest.z, 1.2D);
+                brainMoveTo(dest.x, dest.y, dest.z, 1.2D);
                 LOGGER.info("[MyNPC] behavior monster flee npc={} monster={} dist={}",
                         data.name, nearest.getName().getString(),
                         String.format("%.1f", Math.sqrt(best)));
@@ -4106,7 +4100,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
                 Vec3 away = this.position().subtract(Vec3.atCenterOf(nearest));
                 if (away.lengthSqr() < 0.01D) away = new Vec3(1, 0, 0);
                 away = away.normalize().scale(3.0D);
-                this.getNavigation().moveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.1D);
+                brainMoveTo(this.getX() + away.x, this.getY(), this.getZ() + away.z, 1.1D);
             }
             this.getLookControl().setLookAt(Vec3.atCenterOf(nearest == null ? center : nearest));
             if (now >= nextWaterLineTick && level.getNearestPlayer(this, 16.0D) != null) {
@@ -4154,7 +4148,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
         if (this.isSleeping()
                 || (!ephemeral && Depth.idleTalkBlocked(currentPhase(), isNightWatch(), isHired()))
-                || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
+                || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)
+                || !brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.SPEAK_IDLE)) { // 3C
             nextIdleTick = level.getGameTime() + 1200;
             return "";
         }

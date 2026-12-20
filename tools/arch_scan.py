@@ -22,7 +22,7 @@ AUTHORITY = {"R6 PrimaryState refs (authority)", "R6 canDoNow call sites (gate u
 BASELINE = pathlib.Path(__file__).resolve().parent.parent / "docs/arch/baseline.json"
 
 def scan():
-    files = list(ROOT.rglob("*.java"))
+    files = [f for f in ROOT.rglob("*.java") if "platform/test" not in str(f)]  # 測試夾具不算真行為違規
     counts, detail = {}, {}
     for name, pat in RULES:
         hits = []

@@ -52,7 +52,7 @@ class ArchRatchetTest {
         RULES.keySet().forEach(name -> counts.put(name, 0));
         int godLoc = 0;
         try (Stream<Path> walk = Files.walk(root)) {
-            for (Path file : walk.filter(p -> p.toString().endsWith(".java")).toList()) {
+            for (Path file : walk.filter(p -> p.toString().endsWith(".java") && !p.toString().contains("platform/test")).toList()) {
                 var lines = Files.readAllLines(file);
                 godLoc = Math.max(godLoc, lines.size());
                 for (String line : lines) {
