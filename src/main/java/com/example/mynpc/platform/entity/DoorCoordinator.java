@@ -91,7 +91,7 @@ final class DoorCoordinator {
         state.holder = false;
         state.pendingX = x; state.pendingY = y; state.pendingZ = z;
         state.pendingSpeed = speed; state.hasPending = true;
-        yield(level, npc, state);
+        yieldAside(level, npc, state);
         return true; // 已排隊讓路是成功處置，不是靜默失敗
     }
 
@@ -157,7 +157,7 @@ final class DoorCoordinator {
                 + " yield=" + (state.yieldPos == null ? "none" : state.yieldPos.toShortString());
     }
 
-    private static void yield(ServerLevel level, CustomNpc npc, State state) {
+    private static void yieldAside(ServerLevel level, CustomNpc npc, State state) {
         double dist = distance(npc, state.door);
         if (!DoorPolicy.needsYield(dist)) {
             npc.getNavigation().stop();
