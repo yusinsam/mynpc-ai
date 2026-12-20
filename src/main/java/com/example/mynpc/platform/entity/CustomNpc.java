@@ -1117,7 +1117,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     private com.example.mynpc.core.brain.NpcBrain brain;
     private com.example.mynpc.core.brain.NpcBrain.Decision lastBrainDecision;
     private com.example.mynpc.core.brain.NpcBrain brain() {
-        if (brain == null) brain = new com.example.mynpc.core.brain.NpcBrain(
+        var want = com.example.mynpc.core.brain.BrainWiring.archetype(isNightWatch(), isHired(), ephemeral);
+        if (brain == null || brain.profile().archetype() != want) brain = new com.example.mynpc.core.brain.NpcBrain(
             com.example.mynpc.core.brain.BrainWiring.profile(
                 data.name, isNightWatch(), isHired(), ephemeral,
                 schedule.workStart(), schedule.workEnd(), schedule.sleepStart(),
