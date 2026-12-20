@@ -128,6 +128,12 @@ public final class NpcRegistryData extends SavedData {
     public boolean ruleAffinityPrice = true;
     /** Slice3 隨機事件世界總開關（預設開；舊存檔缺欄位=開）。 */
     public boolean ruleRandomEvents = true;
+    /** alpha5.5 閹割隔離開關（預設開=原行為，不刪碼只隔離）：
+     *  社交/閒置台詞/粒子/魔法光環，單測時關掉只驗核心整天流程。 */
+    public boolean ruleSocial = true;
+    public boolean ruleIdleLines = true;
+    public boolean ruleParticles = true;
+    public boolean ruleMagic = true;
     /** Slice3 每人獨立開關：關閉隨機事件的玩家（持久化）。 */
     private final Set<String> encounterOptOut = new LinkedHashSet<>();
     /** Slice3 每日獎勵計數 key=玩家uuid|遊戲日 -> [有獎勵事件數, 綠寶石數]。 */
@@ -153,6 +159,10 @@ public final class NpcRegistryData extends SavedData {
             case "patience" -> rulePatience;
             case "affinityPrice" -> ruleAffinityPrice;
             case "randomEvents" -> ruleRandomEvents;
+            case "social" -> ruleSocial;
+            case "idleLines" -> ruleIdleLines;
+            case "particles" -> ruleParticles;
+            case "magic" -> ruleMagic;
             default -> true;
         };
     }
@@ -165,6 +175,10 @@ public final class NpcRegistryData extends SavedData {
             case "patience" -> rulePatience = value;
             case "affinityPrice" -> ruleAffinityPrice = value;
             case "randomEvents" -> ruleRandomEvents = value;
+            case "social" -> ruleSocial = value;
+            case "idleLines" -> ruleIdleLines = value;
+            case "particles" -> ruleParticles = value;
+            case "magic" -> ruleMagic = value;
             default -> { return false; }
         }
         setDirty();
@@ -374,6 +388,10 @@ public final class NpcRegistryData extends SavedData {
         rules.putBoolean("Patience", rulePatience);
         rules.putBoolean("AffinityPrice", ruleAffinityPrice);
         rules.putBoolean("RandomEvents", ruleRandomEvents);
+        rules.putBoolean("Social", ruleSocial);
+        rules.putBoolean("IdleLines", ruleIdleLines);
+        rules.putBoolean("Particles", ruleParticles);
+        rules.putBoolean("Magic", ruleMagic);
         tag.put("WorldRules", rules);
         ListTag optOut = new ListTag();
         encounterOptOut.forEach(u -> optOut.add(StringTag.valueOf(u)));
@@ -482,6 +500,10 @@ public final class NpcRegistryData extends SavedData {
             data.rulePatience = !rules.contains("Patience") || rules.getBoolean("Patience");
             data.ruleAffinityPrice = !rules.contains("AffinityPrice") || rules.getBoolean("AffinityPrice");
             data.ruleRandomEvents = !rules.contains("RandomEvents") || rules.getBoolean("RandomEvents");
+            data.ruleSocial = !rules.contains("Social") || rules.getBoolean("Social");
+            data.ruleIdleLines = !rules.contains("IdleLines") || rules.getBoolean("IdleLines");
+            data.ruleParticles = !rules.contains("Particles") || rules.getBoolean("Particles");
+            data.ruleMagic = !rules.contains("Magic") || rules.getBoolean("Magic");
         }
         if (tag.contains("EncounterOptOut", Tag.TAG_LIST))
             for (Tag t : tag.getList("EncounterOptOut", Tag.TAG_STRING))

@@ -39,7 +39,7 @@ public final class PhysicalDayTest {
         BlockPos base = origin.offset(6, 24, 6);
         BlockPos stand = base;
         BlockPos bedHead = base.offset(10, 0, 0);
-        CustomNpc owner = null, watch = null;
+        CustomNpc owner = null, watch = null, clerk = null;
         try {
             // 測試場：地板 20x9、櫃台柵欄、床（床頭朝南）
             for (int dx = -3; dx <= 16; dx++) for (int dz = -4; dz <= 4; dz++)
@@ -52,15 +52,52 @@ public final class PhysicalDayTest {
                     .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.FOOT)
                     .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
 
+            // 關門屋：床在牆內、門關著（x+8 牆面、門朝東），找床要穿牆掃到
+            BlockPos bed2Head = base.offset(10, 0, 3);
+            level.setBlock(bed2Head, Blocks.BLUE_BED.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.HEAD)
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+            level.setBlock(bed2Head.south(), Blocks.BLUE_BED.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.BedBlock.PART, BedPart.FOOT)
+                    .setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.SOUTH), 3);
+            for (int dx = 8; dx <= 13; dx++) for (int dz = -4; dz <= 5; dz++) {
+                if (dx != 8 && dx != 13 && dz != -4 && dz != 5) continue;
+                for (int dy = 0; dy <= 2; dy++)
+                    level.setBlock(base.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+            }
+            BlockPos door = base.offset(8, 0, 0);
+            level.setBlock(door, Blocks.OAK_DOOR.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.EAST)
+                    .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER)
+                    .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false), 3);
+            level.setBlock(door.above(), Blocks.OAK_DOOR.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.EAST)
+                    .setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)
+                    .setValue(net.minecraft.world.level.block.DoorBlock.OPEN, false), 3);
+            check(c, d, "houseDoorClosed", !level.getBlockState(door)
+                    .getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+
             long dayTime = level.getDayTime();
             owner = NpcSpawner.spawn(level, Vec3.atCenterOf(base.offset(4, 0, 0)), 0,
-                    "daytest店長", "物理測試", 0);
+                    "老王", "物理測試", 0);
             owner.setPlaceAssignment("daytest-place", "", "FLEE", true);
             owner.setPlaceRole("OWNER");
             owner.setWorkSpot(stand);
             owner.setSleepAssignment("NONE", "", null); // 住家無
             owner.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
             owner.setHomePos(base);
+
+            // 阿強店員：站位在老王旁 2 格，住家無
+            clerk = NpcSpawner.spawn(level, Vec3.atCenterOf(base.offset(4, 0, 2)), 0,
+                    "阿強", "物理測試", 1);
+            clerk.setPlaceAssignment("daytest-place", "", "FLEE", true);
+            clerk.setPlaceRole("CLERK");
+            clerk.setWorkSpot(base.offset(0, 0, 2));
+            clerk.setSleepAssignment("NONE", "", null);
+            clerk.setBehavior(CustomNpc.Behavior.SCHEDULE, null);
+            clerk.setHomePos(base);
 
             // 1) 工作：被推離站位 4 格 -> 導航目標必須是站位（先站點位）
             owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
@@ -119,6 +156,52 @@ public final class PhysicalDayTest {
             check(c, d, "wakeAndCommute", !owner.isSleeping()
                     && stand.equals(owner.getNavigation().getTargetPos()));
 
+            // 9b) 阿強工作站位＋兩天循環：睡關門屋第二張床、起床回站位，連跑兩天
+            for (int day = 1; day <= 2; day++) {
+                clerk.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+                clerk.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 2.5);
+                clerk.getNavigation().stop();
+                clerk.runBehaviorOnce(level);
+                check(c, d, "clerkAtStandDay" + day, clerk.isOnDutyAtStand());
+                clerk.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                clerk.getNavigation().stop();
+                clerk.runBehaviorOnce(level);
+                check(c, d, "clerkNavToHouseBedDay" + day,
+                        bed2Head.equals(clerk.getNavigation().getTargetPos())
+                        || bedHead.equals(clerk.getNavigation().getTargetPos()));
+                BlockPos clerkBed = clerk.getNavigation().getTargetPos();
+                if (clerkBed != null) {
+                    clerk.teleportTo(clerkBed.getX() + 1.5, clerkBed.getY(), clerkBed.getZ() + 0.5);
+                    clerk.getNavigation().stop();
+                    clerk.runBehaviorOnce(level);
+                }
+                check(c, d, "clerkInBedDay" + day, clerk.isSleeping());
+                check(c, d, "clerkNoTalkNightDay" + day, clerk.sayIdleLine(level).isEmpty());
+                clerk.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+                clerk.runBehaviorOnce(level);
+                check(c, d, "clerkWakeDay" + day, !clerk.isSleeping()
+                        && base.offset(0, 0, 2).equals(clerk.getNavigation().getTargetPos()));
+                // 老王第二天同樣睡/起（第一天已驗 6-9）
+                if (day == 2) {
+                    owner.setSchedule(scheduleFor(Depth.Phase.SLEEP, dayTime));
+                    owner.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+                    owner.getNavigation().stop();
+                    owner.runBehaviorOnce(level);
+                    BlockPos ownerBed = owner.getNavigation().getTargetPos();
+                    check(c, d, "ownerNavToBedDay2", ownerBed != null
+                            && (bedHead.equals(ownerBed) || bed2Head.equals(ownerBed)));
+                    if (ownerBed != null) {
+                        owner.teleportTo(ownerBed.getX() + 1.5, ownerBed.getY(), ownerBed.getZ() + 0.5);
+                        owner.getNavigation().stop();
+                        owner.runBehaviorOnce(level);
+                    }
+                    check(c, d, "ownerInBedDay2", owner.isSleeping());
+                    owner.setSchedule(scheduleFor(Depth.Phase.WORK, dayTime));
+                    owner.runBehaviorOnce(level);
+                    check(c, d, "ownerWakeDay2", !owner.isSleeping());
+                }
+            }
+
             // 10) 夜哨：永不招手（任何 tick 姿勢都不是 3）
             watch = NpcSpawner.spawn(level, Vec3.atCenterOf(base.offset(2, 0, 2)), 0,
                     "daytest夜哨", "物理測試", 0);
@@ -139,9 +222,11 @@ public final class PhysicalDayTest {
         } finally {
             if (owner != null) { owner.stopSleeping(); owner.discard(); }
             if (watch != null) watch.discard();
-            for (int dx = -3; dx <= 16; dx++) for (int dz = -4; dz <= 4; dz++) {
+            if (clerk != null) { clerk.stopSleeping(); clerk.discard(); }
+            for (int dx = -3; dx <= 16; dx++) for (int dz = -4; dz <= 5; dz++) {
                 level.setBlock(base.offset(dx, -1, dz), Blocks.AIR.defaultBlockState(), 3);
-                level.setBlock(base.offset(dx, 0, dz), Blocks.AIR.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 2; dy++)
+                    level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
             }
         }
         Result r = new Result(c[1] == 0, c[0], c[1], d.toString().strip());

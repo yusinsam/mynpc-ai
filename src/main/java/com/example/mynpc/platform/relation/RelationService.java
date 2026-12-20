@@ -335,6 +335,7 @@ public final class RelationService {
      * 每秒檢查一次（呼叫端錯開），同一對冷卻 5 分鐘，台詞模板化不呼叫 AI。
      */
     public static void socialTick(ServerLevel level, CustomNpc npc) {
+        if (!rule(level, "social")) return; // alpha5.5 隔離開關
         if (npc.isHired() || npc.getBehavior() == CustomNpc.Behavior.FOLLOW) return;
         if (npc.isSleepPhase()) return;
         // 狀態機真管移動：互動/躺床中社交迴避不把人拖走

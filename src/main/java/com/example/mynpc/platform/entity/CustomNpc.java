@@ -1547,6 +1547,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       if(this.entityData.get(POSE)!=pose) this.entityData.set(POSE,pose);
       // captain aura every second
       double ar=com.example.mynpc.core.OrgModel.auraRadius(rankValue);
+      if(!RelationService.rule(level,"magic")) ar=0; // alpha5.5 隔離開關
       if(ar>0 && now%20==Math.floorMod(getUUID().hashCode(),20) && isAlive() && !isSleepPhase() && !isSleeping()){
         for(CustomNpc ally: level.getEntitiesOfClass(CustomNpc.class,getBoundingBox().inflate(ar),
             a->a!=this&&a.isAlive()&&com.example.mynpc.core.OrgTree.auraApplies(orgId,rankValue,a.orgId,a.rankValue))){ // 光環只給同組織低階
@@ -1561,7 +1562,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       }
       // mage real magic: beam instant + bolt projectile-like particles, no terrain damage, friendly exempt
       LivingEntity t=getTarget();
-      if(isMage()&&t!=null&&t.isAlive()&&now>=nextMagicTick&&!isSleepPhase()&&!isSleeping()&&tradingPlayer==null
+      if(RelationService.rule(level,"magic")&&isMage()&&t!=null&&t.isAlive()&&now>=nextMagicTick&&!isSleepPhase()&&!isSleeping()&&tradingPlayer==null
           &&distanceToSqr(t)<=24*24&&hasLineOfSight(t)){
         boolean friendlyTarget=t instanceof CustomNpc cn
           &&com.example.mynpc.core.OrgModel.magicFriendlyExempt(orgId,cn.orgId,squadId,cn.squadId);
@@ -1582,6 +1583,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
       }
     }
     private void particleSkillTick(ServerLevel level) {
+        if (!RelationService.rule(level, "particles")) return; // alpha5.5 隔離開關
         if (particleSkills.isEmpty() || !this.isAlive()) return;
         long now = level.getGameTime();
         if (now < nextParticleSkillTick) return;
@@ -4083,6 +4085,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
 
     /** 閒置台詞：附近 12 格有玩家、冷卻到（至少間隔 60 秒）才冒一句進聊天欄。 */
     private void maybeIdleLine(ServerLevel level) {
+        if (!RelationService.rule(level, "idleLines")) return; // alpha5.5 隔離開關
         if (data.idleLines.isEmpty()) return;
         long now = level.getGameTime();
         if (nextIdleTick < 0) {

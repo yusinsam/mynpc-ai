@@ -195,6 +195,38 @@ public final class ModCommands {
                         ctx.getSource().sendSuccess(() -> Component.literal(msg), true);
                         return 1;
                     })))
+                // alpha5.5 閹割隔離：on=只留核心整天流程（作息/站位/睡覺/交易），
+                // 關社交/八卦/閒置台詞/粒子/魔法/隨機事件/反擊；off=全部恢復。不刪碼。
+                .then(Commands.literal("isolate").requires(src -> src.hasPermission(2))
+                    .then(Commands.literal("on").executes(ctx -> {
+                        var reg = com.example.mynpc.platform.relation.NpcRegistryData.get(
+                                ctx.getSource().getServer().overworld());
+                        for (String r : new String[]{"social","gossip","idleLines","particles",
+                                "magic","randomEvents","retaliate"}) reg.setRule(r, false);
+                        reg.setRule("schedule", true);
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                "[MyNPC] isolate ON：核心流程隔離（社交/八卦/台詞/粒子/魔法/事件/反擊關，作息開）"), true);
+                        return 1;
+                    }))
+                    .then(Commands.literal("off").executes(ctx -> {
+                        var reg = com.example.mynpc.platform.relation.NpcRegistryData.get(
+                                ctx.getSource().getServer().overworld());
+                        for (String r : new String[]{"social","gossip","idleLines","particles",
+                                "magic","randomEvents","retaliate","schedule"}) reg.setRule(r, true);
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                "[MyNPC] isolate OFF：全部系統恢復"), true);
+                        return 1;
+                    }))
+                    .executes(ctx -> {
+                        var reg = com.example.mynpc.platform.relation.NpcRegistryData.get(
+                                ctx.getSource().getServer().overworld());
+                        StringBuilder sb = new StringBuilder("[MyNPC] isolate status");
+                        for (String r : new String[]{"schedule","social","gossip","idleLines",
+                                "particles","magic","randomEvents","retaliate"})
+                            sb.append(' ').append(r).append('=').append(reg.rule(r));
+                        ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
+                        return 1;
+                    }))
                 .then(Commands.literal("daytest").requires(src -> src.hasPermission(2)).executes(ctx -> {
                     var r = com.example.mynpc.core.NpcStateMachine.simulateDay();
                     // 真行為稽核：掃全維度已載入 NPC 的即時狀態與計數，不只純函式模擬
