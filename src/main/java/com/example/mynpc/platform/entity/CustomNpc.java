@@ -1595,7 +1595,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
               atAssignedStandSpot(),
               tradingPlayer!=null || isHired() || getTarget()!=null || isSleeping()
                       || !getNavigation().isDone(),
-              now, getUUID().hashCode())) return 3;
+              now, getUUID().hashCode())
+              && brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.WAVE)) return 3; // 3C Brain閘門
       return 0;
     }
     /** daytest 物理斷言用：立刻跑一輪行為（與 BehaviorGoal 同一路徑）。 */
@@ -4202,7 +4203,8 @@ public class CustomNpc extends PathfinderMob implements Merchant {
         // 被吵醒後 currentPhase 變 REST 且不在床上，自然恢復；玩家主動對話走 ChatService 不受影響。
         if (this.isSleeping()
                 || (!ephemeral && Depth.idleTalkBlocked(currentPhase(), isNightWatch(), isHired()))
-                || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)) {
+                || !canDoNow(com.example.mynpc.core.NpcStateMachine.Action.SPEAK_IDLE)
+                || !brainCanDo(com.example.mynpc.core.brain.NpcBrain.Act.SPEAK_IDLE)) { // 3C
             nextIdleTick = level.getGameTime() + 1200;
             return "";
         }
