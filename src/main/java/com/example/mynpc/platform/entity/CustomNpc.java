@@ -1129,10 +1129,7 @@ public class CustomNpc extends PathfinderMob implements Merchant {
     // 狀態機真行為計數（daytest/診斷讀）：擋下次數、擋下沒給原因次數、違規組合次數
     private int stateBlockedCount = 0, stateSilentCount = 0, illegalObservedCount = 0;
     private long lastIllegalLogTick = -1200;
-    /** Step1: 任何傳送後 fallDistance 必歸零，單一入口保證不摔死。 */
-    @Override public void teleportTo(double x, double y, double z) {
-        super.teleportTo(x, y, z); this.fallDistance = 0.0F;
-    }
+    @Override public void teleportTo(double x,double y,double z){super.teleportTo(x,y,z);fallDistance=0.0F;} // Step1傳送不摔死
     public int stateBlockedCount() { return stateBlockedCount; }
     public int stateSilentCount() { return stateSilentCount; }
     public int illegalObservedCount() { return illegalObservedCount; }
