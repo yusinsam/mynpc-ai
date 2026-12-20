@@ -519,7 +519,7 @@ public final class ModNetworking {
                         counterMissing, bedMissing, workMissing, blocked, npc.isHired(), phase,
                         badStand, npc.roleDisplayName(),
                         npc.getStallPos() != null || npc.getWorkSpotPos() != null
-                                || npc.getPostPos() != null));
+                                || npc.getPostPos() != null, npc.bedStateForHud()));
             }
         } catch (Exception ignored) { }
         return "";

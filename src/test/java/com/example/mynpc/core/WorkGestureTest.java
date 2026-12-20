@@ -72,6 +72,19 @@ class WorkGestureTest{
   // 站崗保護：0.42/0.55 還沒站準也算站崗，社交不准拖離
   assertTrue(PlaceModel.onDutyStandGuard(0.55*0.55,0.0));
   assertFalse(PlaceModel.onDutyStandGuard(4.0*4.0,0.0));}
+ @Test void bedOccupiedHudAndSettleSemantics(){
+  // 米米實測：兩床被占滿，HUD不得只寫睡覺時間
+  String occ=Diagnosis.line(new Diagnosis.State("米米","",false,false,
+   false,false,false,false,false,"睡覺時間",false,"村民",true,"occupied"));
+  assertTrue(occ.contains("找不到空床"),occ);assertTrue(occ.contains("床被占滿"),occ);
+  String none=Diagnosis.line(new Diagnosis.State("米米","",false,false,
+   false,false,false,false,false,"睡覺時間",false,"村民",true,"notFound"));
+  assertTrue(none.contains("附近沒有床"),none);
+  // settle語意：夜間11.705格不得沿用白天settle舊標籤
+  assertEquals("off-duty",PlaceModel.standDiagLabel(11.705,false,"settle dist=0.190"));
+  assertEquals("away",PlaceModel.standDiagLabel(2.300,true,"settle dist=0.190"));
+  assertEquals("settled",PlaceModel.standDiagLabel(0.190,true,"none"));
+  assertEquals("settle dist=0.300",PlaceModel.standDiagLabel(0.300,true,"settle dist=0.300"));}
  @Test void nightIdleTalkBlocked(){
   assertTrue(Depth.idleTalkBlocked(Depth.Phase.SLEEP,false,false)); // 阿嬤半夜不講話
   assertFalse(Depth.idleTalkBlocked(Depth.Phase.SLEEP,true,false)); // 夜哨站崗可講

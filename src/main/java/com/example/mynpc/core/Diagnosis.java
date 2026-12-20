@@ -6,25 +6,32 @@ public final class Diagnosis {
     public record State(String npcName, String placeName, boolean sleeping, boolean trading,
                         boolean counterMissing, boolean bedMissing, boolean workSpotMissing,
                         boolean blocked, boolean hired, String phaseLabel, boolean badStand, String roleName,
-                        boolean hasStand) {
+                        boolean hasStand, String bedState) {
         public State(String npcName, String placeName, boolean sleeping, boolean trading,
                      boolean counterMissing, boolean bedMissing, boolean workSpotMissing,
                      boolean blocked, boolean hired, String phaseLabel) {
             this(npcName, placeName, sleeping, trading, counterMissing, bedMissing,
-                    workSpotMissing, blocked, hired, phaseLabel, false, "", false);
+                    workSpotMissing, blocked, hired, phaseLabel, false, "", false, "");
         }
         public State(String npcName, String placeName, boolean sleeping, boolean trading,
                      boolean counterMissing, boolean bedMissing, boolean workSpotMissing,
                      boolean blocked, boolean hired, String phaseLabel, boolean badStand) {
             this(npcName, placeName, sleeping, trading, counterMissing, bedMissing,
-                    workSpotMissing, blocked, hired, phaseLabel, badStand, "", false);
+                    workSpotMissing, blocked, hired, phaseLabel, badStand, "", false, "");
         }
         public State(String npcName, String placeName, boolean sleeping, boolean trading,
                      boolean counterMissing, boolean bedMissing, boolean workSpotMissing,
                      boolean blocked, boolean hired, String phaseLabel, boolean badStand,
                      String roleName) {
             this(npcName, placeName, sleeping, trading, counterMissing, bedMissing,
-                    workSpotMissing, blocked, hired, phaseLabel, badStand, roleName, false);
+                    workSpotMissing, blocked, hired, phaseLabel, badStand, roleName, false, "");
+        }
+        public State(String npcName, String placeName, boolean sleeping, boolean trading,
+                     boolean counterMissing, boolean bedMissing, boolean workSpotMissing,
+                     boolean blocked, boolean hired, String phaseLabel, boolean badStand,
+                     String roleName, boolean hasStand) {
+            this(npcName, placeName, sleeping, trading, counterMissing, bedMissing,
+                    workSpotMissing, blocked, hired, phaseLabel, badStand, roleName, hasStand, "");
         }
     }
     public static String line(State s) {
@@ -37,6 +44,8 @@ public final class Diagnosis {
         else if (s.badStand()) out = who + "：站位不平，換個平坦地板";
         else if (s.blocked()) out = who + "：路被堵住，過不去";
         else if (s.sleeping()) out = who + "：正在睡覺";
+        else if ("occupied".equals(s.bedState())) out = who + "：找不到空床，床被占滿了";
+        else if ("notFound".equals(s.bedState())) out = who + "：附近沒有床，沒地方睡";
         else if (s.trading()) out = who + "：正在櫃台營業";
         else if (s.hired()) out = who + "：僱傭中，跟著僱主";
         else if (((s.roleName() != null && !s.roleName().isBlank()) || s.hasStand())

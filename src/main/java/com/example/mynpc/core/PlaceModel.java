@@ -109,6 +109,13 @@ public final class PlaceModel {
      *  貼著 0.34–0.35 外緣停下沒緩衝、Day2 反算 0.352 跨門檻。
      *  最後接近繼續往中心收斂到 0.20 格內才停，門檻不放寬。 */
     public static final double STAND_SETTLE_DIST_SQ = 0.04D; // 0.20^2
+    /** standDiag標籤語意：依當下距離/時段現算，夜間離站位11格不得沿用白天settle舊標籤。 */
+    public static String standDiagLabel(double dist, boolean workPhase, String navDiag) {
+        if (!workPhase) return "off-duty";
+        if (dist <= 0.20D) return "settled";
+        if (dist <= 0.35D) return navDiag != null && navDiag.startsWith("settle") ? navDiag : "at-stand";
+        return navDiag == null || navDiag.isBlank() || navDiag.startsWith("settle") ? "away" : navDiag;
+    }
     public static boolean standSettled(double distSq, double dy) {
         return distSq <= STAND_SETTLE_DIST_SQ + 1.0E-9D && Math.abs(dy) <= 0.6D; // epsilon 防 0.2*0.2 浮點溢出
     }
