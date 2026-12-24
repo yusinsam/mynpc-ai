@@ -2,6 +2,8 @@
 
 Minecraft Java 版 AI NPC 模組：玩家自創有身分、個性、記憶與自主行為的 NPC，AI 依玩家寫的世界觀與人設扮演。
 
+接手開發前請先讀 [HANDOFF.md](HANDOFF.md)（專案理念、現況、已拍板規格與驗收標準）。
+
 > [!WARNING]
 > **使用警語（1.10.0 起）**：本模組可以改用你電腦上的 Claude Code CLI、Google Antigravity 或 Gemini CLI 讓 NPC 回話。
 > - 玩家對 NPC 說的話、人設與記憶會送到 Anthropic 或 Google，用的是**執行遊戲那台電腦上登入的帳號與額度**。請自行確認符合各服務條款。
