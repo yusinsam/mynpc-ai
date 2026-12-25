@@ -27,7 +27,13 @@
     "dispute_side_vendor": "櫃台佔了上風，顧客悻悻離開。櫃台道了謝。",
     "dispute_side_vendor_return": "你幫了櫃台。",
     "reward_capped": "今日謝禮已達上限，對方改以道謝代替。",
-    "reward_given": "獲得謝禮 {count} 信用點（綠寶石）。"
+    "reward_given": "獲得謝禮 {count} 信用點（綠寶石）。",
+    "ambush_rob_done": "幫派倒下，你把信用點全收走，連居民的那份也沒還。",
+    "gossip_robbed": "玩家趁亂把{name}的信用點也拿走了",
+    "gossip_ignored": "玩家看到{name}被幫派堵卻走開了",
+    "gossip_rescued": "玩家從幫派手上救了{name}",
+    "gossip_guided": "玩家幫外區旅客{name}找回導航",
+    "gossip_mediated": "玩家幫{name}擺平了假晶片的爭執"
   },
   "note": "街道事件賽博台詞覆寫：改完打 /mynpc reload 生效；刪掉這個檔或改壞了會自動用回預設台詞，不會崩。金額仍是綠寶石（信用點）。",
   "options": {
@@ -40,7 +46,7 @@
     "mediate": "出面調停（查晶片序號）",
     "pay": "給 3 信用點（綠寶石）打發幫派",
     "refuse": "拒絕，繼續趕路",
-    "rob": "反搶幫派",
+    "rob": "反搶幫派（拿得多，但會傳出去）",
     "side_customer": "幫顧客說話",
     "side_vendor": "幫櫃台說話"
   },

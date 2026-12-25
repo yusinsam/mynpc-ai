@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
+ * LOCKED 排隊順序先到先過：性格只影響讓到哪一格（yieldScore），不得插隊或改順序。
  * alpha6.4 DoorCoordinator：把 Phase1 的 DOOR FIFO 租約接上真移動。
  * 兩隻同時擠 1 格門時只有持有者能下穿越導航；排隊者停下並退到同側
  * 讓路格，持有者清出門檻後自動遞補並續跑原目的地，不靠外界干涉。
@@ -241,7 +242,7 @@ final class DoorCoordinator {
                 Vec3 center = Vec3.atCenterOf(cell);
                 double score = DoorPolicy.yieldScore(npcSide, side(center, doorCenter, facing),
                         center.distanceTo(doorCenter), npc.position().distanceTo(center),
-                        lateral(center, doorCenter, facing));
+                        lateral(center, doorCenter, facing), npc.profile().doorYield());
                 if (score >= bestScore) continue;
                 Path path = npc.getNavigation().createPath(cell, 0);
                 if (path == null || !path.canReach()
@@ -295,7 +296,7 @@ final class DoorCoordinator {
         return false;
     }
 
-    private static BlockPos passageAt(ServerLevel level, BlockPos pos) {
+    static BlockPos passageAt(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof DoorBlock) {
             return state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER

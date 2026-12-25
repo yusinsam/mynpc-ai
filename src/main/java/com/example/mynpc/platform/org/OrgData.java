@@ -7,7 +7,15 @@ public final class OrgData extends SavedData{
  public static final Factory<OrgData> FACTORY=new Factory<>(OrgData::new,OrgData::load);
  private final Map<String,OrgModel.Org> orgs=new LinkedHashMap<>();
  private final Map<String,OrgModel.Squad> squads=new LinkedHashMap<>();
- public static OrgData get(ServerLevel l){return l.getDataStorage().computeIfAbsent(FACTORY,DATA_NAME);}
+ private boolean merged=false;
+ /** ANCHOR 整個伺服器只有一份，放主世界。舊版每個維度各存一份，第一次讀取時把別維度的補進來。 */
+ public static OrgData get(ServerLevel l){
+  ServerLevel main=l.getServer().overworld();OrgData d=main.getDataStorage().computeIfAbsent(FACTORY,DATA_NAME);
+  if(!d.merged){d.merged=true;for(ServerLevel other:l.getServer().getAllLevels()){if(other==main)continue;
+   OrgData old=other.getDataStorage().get(FACTORY,DATA_NAME);if(old==null)continue;
+   old.orgs.forEach((k,v)->{if(d.orgs.putIfAbsent(k,v)==null)d.setDirty();});
+   old.squads.forEach((k,v)->{if(d.squads.putIfAbsent(k,v)==null)d.setDirty();});}}
+  return d;}
  public Collection<OrgModel.Org> orgs(){return orgs.values();}
  public Collection<OrgModel.Squad> squads(){return squads.values();}
  public OrgModel.Org org(String id){return orgs.get(id);}

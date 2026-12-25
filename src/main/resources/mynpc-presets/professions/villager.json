@@ -6,14 +6,7 @@
   "activityRadius": 24,
   "depth": {
     "patienceMax": 65,
-    "temperament": 2,
-    "growthRate": 2,
-    "grudgeSensitivity": 1,
-    "skills": {
-      "craft": 1,
-      "gather": 1,
-      "trade": 1
-    }
+    "temperament": 2
   },
   "schedule": {
     "workStart": 0,

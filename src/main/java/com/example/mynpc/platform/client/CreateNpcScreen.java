@@ -2,6 +2,7 @@ package com.example.mynpc.platform.client;
 
 import com.example.mynpc.core.BehaviorModules;
 import com.example.mynpc.core.Factions;
+import com.example.mynpc.core.RelationKinds;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.platform.network.CreateNpcPayload;
 import com.example.mynpc.platform.spawn.NpcSpawner;
@@ -49,6 +50,9 @@ public class CreateNpcScreen extends Screen {
     private String name;
     private String persona;
     private int skinId;
+    private String localSkin = ""; // 本機皮膚檔名，空＝內建外觀
+    private List<LocalSkins.Skin> localSkins = List.of(); // 開頁或重新讀取時才掃資料夾
+    private boolean localSkinPage = false; // 外觀頁裡的「我的皮膚」
     private boolean slimSkin = false; // 1.13a classic/slim
     private final List<String[]> professions = new ArrayList<>();
     private int professionIdx = 0;
@@ -60,6 +64,8 @@ public class CreateNpcScreen extends Screen {
     private int patience = 65;
     private String secretTopic = "";
     private String secretEvade = "";
+    private final List<String[]> worldRows = new ArrayList<>(); // {id, 名稱}
+    private String worldId = "", initialWorldId = "";
     private final Set<String> selectedTraits = new LinkedHashSet<>();
     private final Set<String> selectedWeaknesses = new LinkedHashSet<>(); // water/fire/thunder/dark，行為弱點多選
     private boolean advancedPage = false;
@@ -71,6 +77,9 @@ public class CreateNpcScreen extends Screen {
     private boolean tradePage = false;
     private boolean interactionPage = false; // 1.15 身分互動多選＋血量
     private boolean equipmentPage = false; // alpha1.5 裝備分頁（只限編輯已選NPC）
+    private boolean relationPage = false; // 認識誰：NPC 名單 → 選關係種類
+    private RelationRow relationTarget = null; // 非 null＝正在替這位選關係
+    private final List<RelationRow> relationRows = new ArrayList<>();
     private int initialProfessionIdx = -1; // 編輯時職業沒換就保留原作息/交易
     private String schedulePreset = "profession"; // profession/early/nightowl/guard/custom
     private int workStartHour = 6, workEndHour = 18, sleepStartHour = 22;
@@ -88,6 +97,7 @@ public class CreateNpcScreen extends Screen {
             {"cooked_beef","熟牛肉"},{"sugar","糖"},{"wheat","小麥"},{"egg","雞蛋"},
             {"milk_bucket","牛奶桶"}};
     private final Set<String> selectedModules = new LinkedHashSet<>(); // 行為模塊多選
+    private boolean modulesWereManual = false; private String initialBehavior = ""; // 編輯時的原值：沒改就不送
     private boolean modulesTouched = false; // 沒碰過模塊就不送欄位（自動推導預設）
     private String selectedBehavior = ""; // ""=依職業預設
     // 1.15 互動多選：沒碰過依職業預設顯示，第一次點以預設為底再開關
@@ -95,6 +105,9 @@ public class CreateNpcScreen extends Screen {
     private boolean selTrade, selHire, selQuest, selRevive;
     private int maxHealth = 20;
     private String statusLine = "";
+    private int savedTemperament = -1; // 編輯既有 NPC 才有
+    private String savedProfession = "";
+    private boolean savedCanFight = false;
     private boolean aiWaiting = false;
     private int aiWaitTicks = 0;
     private String backupPersona;
@@ -112,6 +125,23 @@ public class CreateNpcScreen extends Screen {
     private int label1Y, label2Y, label3Y;
     private boolean suppressNextSaveBoxes = false; // AI 回填/還原後 init 不可用舊框覆寫
 
+    /** 關係名單的一列；kind 跟 original 不同才送 Server，模板寫好的關係沒碰就不會被覆寫。 */
+    private static final class RelationRow {
+        final String uuid, name, detail, original, originalLabel;
+        String kind;
+
+        RelationRow(String uuid, String name, String detail, String original, String originalLabel) {
+            this.uuid = uuid; this.name = name; this.detail = detail;
+            this.original = original; this.originalLabel = originalLabel;
+            this.kind = original;
+        }
+        boolean known() { return !RelationKinds.NONE.equals(kind); }
+        String kindLabel() {
+            return RelationKinds.byId(kind).map(RelationKinds.Kind::label)
+                    .orElse(originalLabel.isBlank() ? "原本的關係" : originalLabel);
+        }
+    }
+
     private EditBox nameBox;
     private EditBox personaBox;
     private EditBox secretBox;
@@ -119,12 +149,13 @@ public class CreateNpcScreen extends Screen {
     private Button confirmButton;
     private Button aiButton;
 
-    public CreateNpcScreen(boolean canUseAi, String professionsJson) {
-        this(null, "", "", 0, "", canUseAi, professionsJson);
+    public CreateNpcScreen(boolean canUseAi, String professionsJson, String worldsJson, String relationsJson) {
+        this(null, "", "", 0, "", canUseAi, professionsJson, worldsJson, relationsJson);
     }
 
     public CreateNpcScreen(String editUuid, String name, String persona, int skinId,
-                           String extraJson, boolean canUseAi, String professionsJson) {
+                           String extraJson, boolean canUseAi, String professionsJson,
+                           String worldsJson, String relationsJson) {
         super(Component.literal(editUuid == null ? "創建 NPC" : "編輯 NPC"));
         this.editUuid = editUuid;
         this.canUseAi = canUseAi;
@@ -132,7 +163,9 @@ public class CreateNpcScreen extends Screen {
         this.persona = persona == null ? "" : persona;
         this.skinId = Math.max(0, Math.min(NpcSpawner.SKIN_COUNT - 1, skinId));
         loadProfessions(professionsJson);
+        loadWorlds(worldsJson);
         parseExtra(extraJson);
+        loadRelations(relationsJson);
         initialProfessionIdx = professionIdx;
     }
 
@@ -155,6 +188,43 @@ public class CreateNpcScreen extends Screen {
         }
     }
 
+    /** 世界觀清單由 Server 送來；第一格固定是「不指定」。 */
+    private void loadWorlds(String json) {
+        worldRows.add(new String[]{"", "不指定"});
+        try {
+            for (var el : JsonParser.parseString(json).getAsJsonArray()) {
+                JsonObject o = el.getAsJsonObject();
+                worldRows.add(new String[]{o.get("id").getAsString(), o.get("name").getAsString()});
+            }
+        } catch (RuntimeException e) {
+            statusLine = "世界觀清單讀不到，這次先不能換；關掉再開一次試試。";
+        }
+    }
+
+    private Component worldLabel() {
+        String shown = worldId; // 清單裡沒有（檔案被刪）就直接顯示 id
+        for (String[] w : worldRows) if (w[0].equals(worldId)) shown = w[1];
+        return Component.literal(font.plainSubstrByWidth("世界觀：" + shown + "（點我換）", layContentW - 10));
+    }
+
+    /** 可設關係的 NPC 名單由 Server 送來；壞掉就當沒有名單，並講明白。 */
+    private void loadRelations(String json) {
+        if (json == null || json.isBlank()) return;
+        try {
+            for (var el : JsonParser.parseString(json).getAsJsonArray()) {
+                JsonObject o = el.getAsJsonObject();
+                int dist = o.get("m").getAsInt();
+                String job = o.get("p").getAsString();
+                relationRows.add(new RelationRow(o.get("u").getAsString(), o.get("n").getAsString(),
+                        (job.isBlank() ? "" : job + "，") + (dist < 0 ? "在別的世界" : dist + " 格外"),
+                        o.get("r").getAsString(), o.get("l").getAsString()));
+            }
+        } catch (RuntimeException e) {
+            relationRows.clear();
+            statusLine = "關係名單讀不到，這次先不能設關係；關掉再開一次試試。";
+        }
+    }
+
     private void parseExtra(String json) {
         if (json == null || json.isBlank()) return;
         try {
@@ -167,6 +237,11 @@ public class CreateNpcScreen extends Screen {
             if (!foundProf && !prof.isBlank()) {
                 professions.add(new String[]{prof, prof + "（自訂）"});
                 professionIdx = professions.size() - 1;
+            }
+            if (o.has("temperament")) {
+                savedTemperament = o.get("temperament").getAsInt();
+                savedProfession = prof;
+                savedCanFight = o.has("canFight") && o.get("canFight").getAsBoolean();
             }
             if (o.has("traits") && o.get("traits").isJsonArray()) {
                 for (var el : o.getAsJsonArray("traits")) {
@@ -182,11 +257,13 @@ public class CreateNpcScreen extends Screen {
                 for (String m : o.get("behaviorModules").getAsString().split(",")) {
                     if (!m.isBlank()) selectedModules.add(m.strip());
                 }
-                modulesTouched = true;
+                modulesTouched = modulesWereManual = true;
             }
+            if (o.has("worldId")) worldId = initialWorldId = o.get("worldId").getAsString();
+            if (o.has("localSkin")) localSkin = o.get("localSkin").getAsString();
             if (o.has("skinModel")) slimSkin = "slim".equals(o.get("skinModel").getAsString());
             if (o.has("behavior") && o.get("behavior").isJsonPrimitive()) {
-                selectedBehavior = o.get("behavior").getAsString();
+                selectedBehavior = initialBehavior = o.get("behavior").getAsString();
             }
             if (o.has("patience")) patience = Math.max(20, Math.min(100, o.get("patience").getAsInt()));
             if (o.has("interactions") && o.get("interactions").isJsonObject()) {
@@ -246,7 +323,7 @@ public class CreateNpcScreen extends Screen {
         if (suppressNextSaveBoxes) { suppressNextSaveBoxes = false; return; }
         boolean basic = !advancedPage && !skinPage && !professionPage && !factionPage
                 && !behaviorPage && !schedulePage && !tradePage && !interactionPage
-                && !equipmentPage;
+                && !equipmentPage && !relationPage;
         if (basic && nameBox != null) name = nameBox.getValue();
         if (basic && personaBox != null) persona = personaBox.getValue();
         if (advancedPage && !factionPage && secretBox != null) secretTopic = secretBox.getValue();
@@ -259,17 +336,20 @@ public class CreateNpcScreen extends Screen {
     private int contentHeight() {
         int h = layH, g = layGap;
         if (professionPage) { int rows = Math.max(1, (professions.size() + 2) / 3); return 11 + rows * (h + g) - g + g + h; }
-        if (skinPage) return 11 + 8 * (h + g) - g + g + h + g + h; // 31 skin 8 列+模型切換+返回
+        if (skinPage && localSkinPage) return 11 + (Math.max(1, (localSkins.size() + 1) / 2) + 2) * (h + g) + h; // 檔案列+工具列+手臂+返回
+        if (skinPage) return h + g + 11 + 8 * (h + g) - g + g + h + g + h; // 31 skin 8 列+模型切換+返回
         if (factionPage) return 11 + 4 * (h + g) - g + g
                 + (factionCustomEditing ? h + g : 0) + h; // 7 勢力+自訂 / 2 欄 = 4 列
         if (behaviorPage) return 11 + 4 * (h + g) - g + g + 11 + 3 * (h + g) - g + g + h; // 模塊4列+行為3列+返回
         if (schedulePage) return 11 + 2 * (h + g) - g + g + 3 * (h + g) - g + g + h; // 預設2列+3滑桿+返回
         if (tradePage) return 11 + 2 * (h + g) - g + g + 11 + 4 * (h + g) - g + g + (h + g) + 2 * (h + g) - g + g + h; // 預設2列+物品4列+手持上架1列+2滑桿+返回
         if (interactionPage) return 11 + 2 * (h + g) - g + g + 11 + (h + g) - g + g + h + g + h; // 互動2列+血量預設1列+滑桿+返回
-        if (equipmentPage) return 11 + 5 * (h + g) - g + g + h; // 裝備範本4列+清除+返回
-        if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + h + g + h; // 特質4列+耐心+秘密+勢力列
-        // 基本頁：3 標籤＋9 列，編輯時多 1 列裝備分頁入口
-        return 33 + (editUuid == null ? 9 : 10) * h + (editUuid == null ? 8 : 9) * g;
+        if (equipmentPage) return 11 + 6 * (h + g) - g + g + h; // 裝備範本4列+清除+返回
+        if (relationPage && relationTarget != null) return 11 + 3 * (h + g) + h; // 9 種 3 列+返回
+        if (relationPage) return 11 + relationRows.size() * (h + g) + h; // 一人一列+返回
+        if (advancedPage) return 11 + 4 * (h + g) - g + g + h + g + 11 + 2 * (h + g) + h; // 特質4列+耐心+秘密+世界觀+勢力列
+        // 基本頁：3 標籤＋10 列，編輯時多 1 列裝備分頁入口
+        return 33 + (editUuid == null ? 10 : 11) * h + (editUuid == null ? 9 : 10) * g;
     }
 
     private void computeLayout() {
@@ -296,9 +376,10 @@ public class CreateNpcScreen extends Screen {
     }
 
     private String pageKey() {
-        return skinPage ? "skin" : professionPage ? "prof" : factionPage ? "faction"
+        return skinPage ? localSkinPage ? "localSkin" : "skin" : professionPage ? "prof" : factionPage ? "faction"
                 : behaviorPage ? "behavior" : schedulePage ? "schedule" : tradePage ? "trade"
                 : interactionPage ? "interaction" : equipmentPage ? "equipment"
+                : relationPage ? (relationTarget == null ? "relation" : "relationKind")
                 : advancedPage ? "advanced" : "basic";
     }
 
@@ -333,7 +414,9 @@ public class CreateNpcScreen extends Screen {
         computeLayout();
         contentBaseY.clear();
         label1 = ""; label2 = ""; label3 = "";
-        if (skinPage) initSkin();
+        if (!skinPage) localSkinPage = false;
+        if (skinPage && localSkinPage) initLocalSkin();
+        else if (skinPage) initSkin();
         else if (professionPage) initProfession();
         else if (factionPage) initFaction();
         else if (behaviorPage) initBehavior();
@@ -341,6 +424,8 @@ public class CreateNpcScreen extends Screen {
         else if (tradePage) initTrade();
         else if (interactionPage) initInteraction();
         else if (equipmentPage) initEquipment();
+        else if (relationPage && relationTarget != null) initRelationKind();
+        else if (relationPage) initRelation();
         else if (!advancedPage) initBasic();
         else initAdvanced();
         for (var child : children()) {
@@ -349,11 +434,11 @@ public class CreateNpcScreen extends Screen {
         applyScroll();
         int cancelW = Math.min(70, Math.max(48, layContentW / 4));
         int confirmW = layContentW - cancelW - 6;
-        confirmButton = Button.builder(
-                Component.literal(editUuid == null ? "✔ 創建（就這樣）" : "✔ 存檔修改"), b -> confirm())
+        confirmButton = UiButton.of(
+                Component.literal(editUuid == null ? "✔ 創建（就這樣）" : "✔ 存檔修改"), b -> confirm()).kind(UiButton.Kind.PRIMARY)
                 .bounds(layX, layBottomY, confirmW, layH).build();
         addRenderableWidget(confirmButton);
-        addRenderableWidget(Button.builder(Component.literal("取消"), b -> onClose())
+        addRenderableWidget(UiButton.of(Component.literal("取消"), b -> onClose())
                 .bounds(layX + confirmW + 6, layBottomY, cancelW, layH).build());
         updateConfirmState();
     }
@@ -374,13 +459,13 @@ public class CreateNpcScreen extends Screen {
         personaBox.setValue(persona);
         addRenderableWidget(personaBox); y += h + g;
         int aiW = backupPersona != null ? w - 116 : Math.min(220, w);
-        aiButton = Button.builder(Component.literal(aiWaiting ? "AI 思考中…"
+        aiButton = UiButton.of(Component.literal(aiWaiting ? "AI 思考中…"
                         : canUseAi ? "✨ AI 幫我完善人設" : "✨ AI 完善（需先填金鑰）"), b -> askAi())
                 .bounds(x, y, aiW, h).build();
         aiButton.active = canUseAi && !aiWaiting;
         addRenderableWidget(aiButton);
         if (backupPersona != null) {
-            addRenderableWidget(Button.builder(Component.literal("還原我的原稿"), b -> {
+            addRenderableWidget(UiButton.of(Component.literal("還原我的原稿"), b -> {
                         persona = backupPersona; secretTopic = backupTopic; secretEvade = backupEvade;
                         backupPersona = null; statusLine = "已還原你寫的版本。";
                         suppressNextSaveBoxes = true; // init 的 saveBoxes 不可拿 AI 版框覆寫還原
@@ -393,7 +478,7 @@ public class CreateNpcScreen extends Screen {
         int weakW = (w - 18) / 4;
         for (int i = 0; i < weaks.length; i++) {
             String wid = weaks[i][0];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                     (selectedWeaknesses.contains(wid) ? "✔ " : "") + weaks[i][1]), b -> {
                         if (!selectedWeaknesses.remove(wid)) selectedWeaknesses.add(wid);
                         saveBoxes(); rebuildWidgets();
@@ -402,36 +487,40 @@ public class CreateNpcScreen extends Screen {
         y += h + g;
         int half = (w - 6) / 2;
         // 外觀：點開列表直接選（不再循環點 21 次，比照職業選單）
-        addRenderableWidget(Button.builder(skinLabel(), b -> {
+        addRenderableWidget(UiButton.of(skinLabel(), b -> {
                     saveBoxes(); skinPage = true; rebuildWidgets();
                 }).bounds(x, y, half, h).build());
         // 職業：點開列表直接選（不再循環點九次）
-        addRenderableWidget(Button.builder(professionLabel(), b -> {
+        addRenderableWidget(UiButton.of(professionLabel(), b -> {
                     saveBoxes(); professionPage = true; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(behaviorLabel(), b -> {
-                    saveBoxes(); behaviorPage = true; rebuildWidgets();
+        addRenderableWidget(UiButton.of(behaviorLabel(), b -> {
+                    saveBoxes(); behaviorPage = true; statusLine = profileLine(); rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(scheduleLabel(), b -> {
+        addRenderableWidget(UiButton.of(scheduleLabel(), b -> {
                     saveBoxes(); schedulePage = true; rebuildWidgets();
                 }).bounds(x, y, half, h).build());
-        addRenderableWidget(Button.builder(tradeLabel(), b -> {
+        addRenderableWidget(UiButton.of(tradeLabel(), b -> {
                     saveBoxes(); tradePage = true; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(interactionLabel(), b -> {
+        addRenderableWidget(UiButton.of(interactionLabel(), b -> {
                     saveBoxes(); interactionPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         y += h + g;
+        addRenderableWidget(UiButton.of(relationLabel(), b -> {
+                    saveBoxes(); relationPage = true; relationTarget = null; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        y += h + g;
         if (editUuid != null) {
-            addRenderableWidget(Button.builder(Component.literal("🛡 穿裝備（複製範本，不耗背包）→"), b -> {
+            addRenderableWidget(UiButton.of(Component.literal("🛡 穿裝備（複製範本，不耗背包）→"), b -> {
                         saveBoxes(); equipmentPage = true; rebuildWidgets();
                     }).bounds(x, y, w, h).build());
             y += h + g;
         }
-        addRenderableWidget(Button.builder(Component.literal("進階（特質/耐心/秘密/勢力，平常不用開）→"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("進階（特質/耐心/秘密/勢力，平常不用開）→"), b -> {
                     saveBoxes(); advancedPage = true; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
         setInitialFocus(nameBox);
@@ -447,11 +536,12 @@ public class CreateNpcScreen extends Screen {
                 {"minecraft:iron_sword", "鐵劍（主手）"}, {"minecraft:diamond_sword", "鑽石劍（主手）"},
                 {"minecraft:shield", "盾牌（副手）"}, {"minecraft:iron_helmet", "鐵頭盔"},
                 {"minecraft:iron_chestplate", "鐵胸甲"}, {"minecraft:iron_leggings", "鐵護腿"},
-                {"minecraft:iron_boots", "鐵靴子"}, {"minecraft:diamond_chestplate", "鑽石胸甲"}};
+                {"minecraft:iron_boots", "鐵靴子"}, {"minecraft:diamond_chestplate", "鑽石胸甲"},
+                {"minecraft:bow", "弓（主手，會遠射）"}, {"minecraft:crossbow", "弩（主手，會遠射）"}};
         int half = (w - 6) / 2;
         for (int i = 0; i < templates.length; i++) {
             String item = templates[i][0];
-            addRenderableWidget(Button.builder(Component.literal(templates[i][1]), b -> {
+            addRenderableWidget(UiButton.of(Component.literal(templates[i][1]), b -> {
                 net.neoforged.neoforge.network.PacketDistributor.sendToServer(
                         new com.example.mynpc.platform.network.PlacePayloads.Action(
                                 "equip_template", "{\"npcUuid\":\"" + editUuid
@@ -459,8 +549,8 @@ public class CreateNpcScreen extends Screen {
                 statusLine = "已送出穿裝備（看聊天訊息確認）";
             }).bounds(x + (i % 2) * (half + 6), y + (i / 2) * (h + g), half, h).build());
         }
-        y += 4 * (h + g);
-        addRenderableWidget(Button.builder(Component.literal("清除全部裝備"), b -> {
+        y += 5 * (h + g);
+        addRenderableWidget(UiButton.of(Component.literal("清除全部裝備"), b -> {
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(
                     new com.example.mynpc.platform.network.PlacePayloads.Action(
                             "equip_template", "{\"npcUuid\":\"" + editUuid
@@ -468,7 +558,7 @@ public class CreateNpcScreen extends Screen {
             statusLine = "已送出清除裝備";
         }).bounds(x, y, w, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
             equipmentPage = false; rebuildWidgets();
         }).bounds(x, y, w, h).build());
     }
@@ -483,7 +573,7 @@ public class CreateNpcScreen extends Screen {
             final int idx = i;
             int bx = x + (i % 3) * (colW + 6);
             int by = y + (i / 3) * (h + g);
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (idx == professionIdx ? "✔ " : "") + professions.get(idx)[1]), b -> {
                         professionIdx = idx;
                         professionPage = false;
@@ -492,7 +582,7 @@ public class CreateNpcScreen extends Screen {
                     }).bounds(bx, by, colW, h).build());
         }
         y += Math.max(1, (professions.size() + 2) / 3) * (h + g) - g + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡（不改職業）"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡（不改職業）"), b -> {
                     professionPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -501,32 +591,95 @@ public class CreateNpcScreen extends Screen {
     private void initSkin() {
         int x = layX, w = layContentW, h = layH, g = layGap;
         int y = layContentY;
-        label1 = "選外觀（點一個就好）"; label1Y = y; label2 = ""; y += 11;
+        addRenderableWidget(UiButton.of(Component.literal(
+                        (localSkin.isEmpty() ? "" : "✔ " + localSkin + "・") + "我的皮膚（自己放的 PNG）▶"), b -> {
+                    localSkinPage = true; localSkins = LocalSkins.list(); rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+        y += h + g;
+        label1 = "內建外觀（點一個就好）"; label1Y = y; label2 = ""; y += 11;
         int colW = (w - 18) / 4;
         int count = Math.min(SKIN_NAMES.length, NpcSpawner.SKIN_COUNT);
         for (int i = 0; i < count; i++) {
             final int idx = i;
             int bx = x + (i % 4) * (colW + 6);
             int by = y + (i / 4) * (h + g);
-            addRenderableWidget(Button.builder(Component.literal(
-                            (idx == skinId ? "✔ " : "") + SKIN_NAMES[idx]), b -> {
-                        skinId = idx;
+            addRenderableWidget(UiButton.of(Component.literal(
+                            (idx == skinId && localSkin.isEmpty() ? "✔ " : "") + SKIN_NAMES[idx]), b -> {
+                        skinId = idx; localSkin = "";
                         skinPage = false;
                         statusLine = "外觀選好了：" + SKIN_NAMES[idx] + "。";
                         rebuildWidgets();
                     }).bounds(bx, by, colW, h).build());
         }
         y += 8 * (h + g) - g + g;
-        addRenderableWidget(Button.builder(Component.literal(
+        addRenderableWidget(armButton(x, y, w, h));
+        y += h + g;
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡（不改外觀）"), b -> {
+                    skinPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    private Button armButton(int x, int y, int w, int h) {
+        return UiButton.of(Component.literal(
                         "手臂粗細：" + (slimSkin ? "細手臂 Slim（3px）" : "粗手臂 Classic（4px）") + "（點我切換）"), b -> {
                     slimSkin = !slimSkin;
                     statusLine = "手臂改成" + (slimSkin ? "細手臂 Slim" : "粗手臂 Classic") + "。";
                     rebuildWidgets();
-                }).bounds(x, y, w, h).build());
+                }).bounds(x, y, w, h).build();
+    }
+
+    /** 我的皮膚：config/mynpc/skins 裡的 PNG，兩欄；壞掉的也列出來並說原因，但不能選。 */
+    private void initLocalSkin() {
+        int x = layX, w = layContentW, h = layH, g = layGap, y = layContentY, half = (w - 6) / 2;
+        List<LocalSkins.Skin> skins = localSkins;
+        label1 = skins.isEmpty() ? "資料夾是空的：放 64×64 的 PNG 進去再按重新讀取" : "我的皮膚（共 " + skins.size() + " 張，只有你的電腦看得到圖）";
+        label1Y = y; label2 = ""; y += 11;
+        for (int i = 0; i < skins.size(); i++) {
+            LocalSkins.Skin s = skins.get(i);
+            addRenderableWidget(new LocalSkinButton(s, x + (i % 2) * (half + 6), y + (i / 2) * (h + g), half, h));
+        }
+        y += Math.max(1, (skins.size() + 1) / 2) * (h + g);
+        addRenderableWidget(UiButton.of(Component.literal("開啟資料夾"), b -> {
+                    LocalSkins.list(); // 確保資料夾存在
+                    net.minecraft.Util.getPlatform().openPath(LocalSkins.folder());
+                    statusLine = "位置：config/mynpc/skins（在遊戲資料夾裡）";
+                }).bounds(x, y, half, h).build());
+        addRenderableWidget(UiButton.of(Component.literal("重新讀取"), b -> {
+                    LocalSkins.reload(); localSkins = LocalSkins.list();
+                    statusLine = "已重新讀取 config/mynpc/skins。";
+                    rebuildWidgets();
+                }).bounds(x + half + 6, y, w - half - 6, h).build());
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡（不改外觀）"), b -> {
-                    skinPage = false; rebuildWidgets();
+        addRenderableWidget(armButton(x, y, w, h));
+        y += h + g;
+        addRenderableWidget(UiButton.of(Component.literal("← 回外觀"), b -> {
+                    localSkinPage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
+    }
+
+    /** 左邊畫臉、右邊檔名；壞檔變灰，滑鼠移上去看原因。 */
+    private final class LocalSkinButton extends UiButton {
+        private final LocalSkins.Skin skin;
+        LocalSkinButton(LocalSkins.Skin skin, int x, int y, int w, int h) {
+            super(x, y, w, h, Component.literal((skin.texture() == null ? "⚠ " : skin.name().equals(localSkin) ? "✔ " : "")
+                    + CreateNpcScreen.this.font.plainSubstrByWidth(skin.name(), w - 2 * h - 14)), b -> {
+                localSkin = skin.name();
+                localSkinPage = false; skinPage = false;
+                statusLine = "外觀選好了：" + skin.name() + "。沒有這個檔案的玩家會看到「" + SKIN_NAMES[skinId] + "」。";
+                rebuildWidgets();
+            }, null);
+            this.skin = skin;
+            active = skin.texture() != null;
+            setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                    active ? skin.name() : skin.name() + "\n" + skin.problem())));
+        }
+        @Override protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float pt) {
+            super.renderWidget(g, mouseX, mouseY, pt);
+            if (skin.texture() == null) return;
+            int s = getHeight() - 6;
+            g.blit(skin.texture(), getX() + 3, getY() + 3, s, s, 8, 8, 8, 8, 64, 64);
+            g.blit(skin.texture(), getX() + 3, getY() + 3, s, s, 40, 8, 8, 8, 64, 64);
+        }
     }
 
     /**
@@ -544,7 +697,7 @@ public class CreateNpcScreen extends Screen {
         int colW = (w - 6) / 2;
         for (int i = 0; i < mods.size(); i++) {
             BehaviorModules.Module m = mods.get(i);
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (effectiveModules().contains(m.id()) ? "✔ " : "") + m.name()), b -> {
                         if (!modulesTouched) { // 第一次手選：先以自動結果為底再開關，不默默丟掉其他自動模塊
                             selectedModules.clear();
@@ -552,7 +705,7 @@ public class CreateNpcScreen extends Screen {
                             modulesTouched = true;
                         }
                         if (!selectedModules.remove(m.id())) selectedModules.add(m.id());
-                        statusLine = m.name() + "：" + m.mechanism();
+                        statusLine = m.name() + "：" + m.mechanism() + "。" + profileLine();
                         rebuildWidgets();
                     }).bounds(x + (i % 2) * (colW + 6), y + (i / 2) * (h + g), colW, h).build());
         }
@@ -565,7 +718,7 @@ public class CreateNpcScreen extends Screen {
         for (int i = 0; i < behaviors.length; i++) {
             String bid = behaviors[i][0];
             String bname = behaviors[i][1];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (bid.equals(selectedBehavior) ? "✔ " : "") + behaviors[i][1]), b -> {
                         selectedBehavior = bid;
                         statusLine = bid.isEmpty() ? "預設行為跟職業走。"
@@ -575,14 +728,14 @@ public class CreateNpcScreen extends Screen {
         }
         y += 3 * (h + g) - g + g;
         int halfB = (w - 6) / 2;
-        Button autoBtn = Button.builder(Component.literal("↺ 改回自動推導"), b -> {
+        Button autoBtn = UiButton.of(Component.literal("↺ 改回自動推導"), b -> {
                     modulesTouched = false; selectedModules.clear();
-                    statusLine = "已改回自動推導：" + BehaviorModules.names(autoModules()) + "。";
+                    statusLine = "已改回自動推導。" + profileLine();
                     rebuildWidgets();
                 }).bounds(x, y, halfB, h).build();
         autoBtn.active = modulesTouched;
         addRenderableWidget(autoBtn);
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
                     behaviorPage = false; rebuildWidgets();
                 }).bounds(x + halfB + 6, y, w - halfB - 6, h).build());
     }
@@ -590,11 +743,32 @@ public class CreateNpcScreen extends Screen {
     /** 自動推導預覽：與 Server 同規則（職業脾氣/特質/弱點等級2/守衛），只顯示不寫入。 */
     private Set<String> autoModules() {
         String prof = professions.get(professionIdx)[0];
-        int temperament = (prof.equals("blacksmith") || prof.equals("mercenary")) ? 3 : 1;
-        return BehaviorModules.defaults(temperament, new ArrayList<>(selectedTraits),
+        return BehaviorModules.defaults(previewTemperament(), new ArrayList<>(selectedTraits),
                 prof.equals("guard") ? "守衛" : "",
                 selectedWeaknesses.contains("dark") ? 2 : 0,
                 selectedWeaknesses.contains("thunder") ? 2 : 0, 0);
+    }
+
+    /** 編輯時用他真正的脾氣；新建或改了職業就用內建職業的預設。 */
+    private int previewTemperament() {
+        String prof = professions.get(professionIdx)[0];
+        if (savedTemperament >= 0 && prof.equals(savedProfession)) return savedTemperament;
+        return switch (prof) {
+            case "blacksmith", "mercenary" -> 3;
+            case "guard", "merchant", "herbalist", "priest", "wanderer" -> 1;
+            default -> 2;
+        };
+    }
+
+    /** 「照目前的特質和模塊，他遇到事會怎麼做」，與 Server 同一套換算。 */
+    private String profileLine() {
+        String[] prof = professions.get(professionIdx);
+        boolean fighter = effectiveModules().contains("guard_post")
+                || (savedTemperament >= 0 && prof[0].equals(savedProfession) ? savedCanFight
+                        : com.example.mynpc.core.PlaceModel.canFightProfession(prof[0], prof[1], null));
+        return "他會：" + com.example.mynpc.core.BehaviorProfile
+                .resolve(previewTemperament(), new ArrayList<>(selectedTraits), fighter)
+                .playerSummary(effectiveModules());
     }
 
     private Set<String> effectiveModules() {
@@ -605,13 +779,13 @@ public class CreateNpcScreen extends Screen {
         String shown = modulesTouched
                 ? BehaviorModules.names(selectedModules)
                 : "自動（" + BehaviorModules.names(autoModules()) + "）";
-        return Component.literal("他平常會做什麼（自動推導，可改）：" + shown + " ▼");
+        return Component.literal("平常會：" + shown + " ▼");
     }
 
     private Component scheduleLabel() {
         String shown = switch (schedulePreset) {
             case "early" -> "早起店家"; case "nightowl" -> "夜貓子"; case "guard" -> "守夜";
-            case "custom" -> workStartHour + "點上班 " + workEndHour + "點下班 " + sleepStartHour + "點睡";
+            case "custom" -> workStartHour + "～" + workEndHour + " 點・" + sleepStartHour + " 點睡";
             default -> "依職業";
         };
         return Component.literal("班表：" + shown + " ▼");
@@ -674,7 +848,7 @@ public class CreateNpcScreen extends Screen {
         int colW = (w - 6) / 2;
         for (int i = 0; i < 4; i++) {
             final int idx = i;
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (eff[idx] ? "✔ " : "") + opts[idx][0]), b -> {
                         if (!interactionsTouched) {
                             boolean[] d = interactionDefaults();
@@ -697,7 +871,7 @@ public class CreateNpcScreen extends Screen {
         int presetW = (w - 18) / 4;
         for (int i = 0; i < presets.length; i++) {
             int v = presets[i];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (maxHealth == v ? "✔ " : "") + v), b -> {
                         maxHealth = v;
                         statusLine = "血量上限 " + v + "（" + (v / 2) + " 顆心）。";
@@ -715,8 +889,61 @@ public class CreateNpcScreen extends Screen {
             }
         });
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
                     interactionPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    private Component relationLabel() {
+        List<String> known = new ArrayList<>();
+        for (RelationRow r : relationRows) if (r.known()) known.add(r.name + "・" + r.kindLabel());
+        String shown = known.isEmpty() ? "還沒有（設了才聽得到彼此的八卦）"
+                : known.size() <= 2 ? String.join("、", known)
+                : known.get(0) + "、" + known.get(1) + " 等 " + known.size() + " 人";
+        return Component.literal("他認識誰：" + shown + " ▼");
+    }
+
+    /** 關係頁：一列一位 NPC，點了選關係。已有關係的在最前面，其餘由近到遠（Server 排好）。 */
+    private void initRelation() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        label1 = relationRows.isEmpty() ? "現在沒有別的 NPC。先創好別人，再 Shift+右鍵他回來設。"
+                : relationRows.size() >= RelationKinds.MAX_LISTED
+                        ? "他認識誰？只列最近的 " + RelationKinds.MAX_LISTED + " 位"
+                        : "他認識誰？認識了才聽得到彼此的八卦";
+        label1Y = y; y += 11;
+        for (RelationRow r : relationRows) {
+            addRenderableWidget(UiButton.of(Component.literal((r.known() ? "✔ " : "") + r.name
+                            + "（" + r.detail + "）：" + r.kindLabel() + " ▼"), b -> {
+                        relationTarget = r; statusLine = ""; rebuildWidgets();
+                    }).bounds(x, y, w, h).build());
+            y += h + g;
+        }
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
+                    relationPage = false; rebuildWidgets();
+                }).bounds(x, y, w, h).build());
+    }
+
+    /** 選關係種類（9 種一次攤開）；選完回名單，存檔才真的生效。 */
+    private void initRelationKind() {
+        int x = layX, w = layContentW, h = layH, g = layGap;
+        int y = layContentY;
+        RelationRow row = relationTarget;
+        label1 = "「" + row.name + "」是他的誰？（現在：" + row.kindLabel() + "）"; label1Y = y; y += 11;
+        int colW = (w - 12) / 3, i = 0;
+        for (RelationKinds.Kind k : RelationKinds.ALL.values()) {
+            addRenderableWidget(UiButton.of(Component.literal(
+                            (k.id().equals(row.kind) ? "✔ " : "") + k.label()), b -> {
+                        row.kind = k.id();
+                        relationTarget = null;
+                        statusLine = row.name + "＝" + k.label() + "：" + k.effect() + "。";
+                        rebuildWidgets();
+                    }).bounds(x + (i % 3) * (colW + 6), y + (i / 3) * (h + g), colW, h).build());
+            i++;
+        }
+        y += 3 * (h + g);
+        addRenderableWidget(UiButton.of(Component.literal("← 回名單（不改）"), b -> {
+                    relationTarget = null; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
 
@@ -737,7 +964,7 @@ public class CreateNpcScreen extends Screen {
         int colW = (w - 12) / 3;
         for (int i = 0; i < presets.length; i++) {
             String pid = presets[i][0];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (pid.equals(schedulePreset) ? "✔ " : "") + presets[i][1]), b -> {
                         schedulePreset = pid; scheduleTouched = true;
                         if (pid.equals("early")) { workStartHour = 6; workEndHour = 18; sleepStartHour = 22; }
@@ -753,7 +980,7 @@ public class CreateNpcScreen extends Screen {
         y += g;
         y = hourSlider(x, y, w, h, "睡覺", sleepStartHour, v -> sleepStartHour = v);
         y += g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
                     schedulePage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -795,7 +1022,7 @@ public class CreateNpcScreen extends Screen {
         int colW = (w - 12) / 3;
         for (int i = 0; i < presets.length; i++) {
             String pid = presets[i][0];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (pid.equals(tradePreset) ? "✔ " : "") + presets[i][1]), b -> {
                         tradePreset = pid; tradeTouched = true; rebuildWidgets();
                     }).bounds(x + (i % 3) * (colW + 6), y + (i / 3) * (h + g), colW, h).build());
@@ -805,7 +1032,7 @@ public class CreateNpcScreen extends Screen {
         int itemW = (w - 18) / 4;
         for (int i = 0; i < TRADE_ITEMS.length; i++) {
             String iid = TRADE_ITEMS[i][0];
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (selectedTradeItems.contains(iid) ? "✔ " : "") + TRADE_ITEMS[i][1]), b -> {
                         if (!selectedTradeItems.remove(iid)) selectedTradeItems.add(iid);
                         tradePreset = "custom"; tradeTouched = true; rebuildWidgets();
@@ -814,7 +1041,7 @@ public class CreateNpcScreen extends Screen {
         y += 4 * (h + g) - g + g;
         // Slice 0 手持上架：拿著任何模組的物品按這顆就加入自訂交易表（Server 再驗註冊表+黑名單）
         String handId = handItemId();
-        addRenderableWidget(Button.builder(Component.literal(
+        addRenderableWidget(UiButton.of(Component.literal(
                         handId.isEmpty() ? "✋ 手持上架（先把要賣的東西拿在手上）"
                                 : (selectedTradeItems.contains(handId) ? "✔ 已上架 " : "✋ 手持上架 ")
                                         + handId), b -> {
@@ -855,7 +1082,7 @@ public class CreateNpcScreen extends Screen {
             }
         });
         y += h + g;
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
                     tradePage = false; rebuildWidgets();
                 }).bounds(x, y, w, h).build());
     }
@@ -874,7 +1101,7 @@ public class CreateNpcScreen extends Screen {
             final int idx = i;
             int bx = x + (i % 2) * (colW + 6);
             int by = y + (i / 2) * (h + g);
-            addRenderableWidget(Button.builder(Component.literal(
+            addRenderableWidget(UiButton.of(Component.literal(
                             (!customFaction && idx == factionIdx ? "✔ " : "")
                                     + Factions.name(FACTION_IDS[idx])), b -> {
                         factionIdx = idx;
@@ -886,7 +1113,7 @@ public class CreateNpcScreen extends Screen {
                     }).bounds(bx, by, colW, h).build());
         }
         int customIdx = FACTION_IDS.length; // 第 8 格
-        addRenderableWidget(Button.builder(Component.literal(
+        addRenderableWidget(UiButton.of(Component.literal(
                         (customFaction ? "✔ " : "") + "✏ 自訂勢力…"), b -> {
                     saveBoxes();
                     if (customFaction && !factionCustomEditing) {
@@ -904,7 +1131,7 @@ public class CreateNpcScreen extends Screen {
             factionBox.setHint(Component.literal("新勢力名字（最多 16 字）"));
             factionBox.setValue(customFactionDraft);
             addRenderableWidget(factionBox);
-            addRenderableWidget(Button.builder(Component.literal("用這個勢力"), b -> {
+            addRenderableWidget(UiButton.of(Component.literal("用這個勢力"), b -> {
                         saveBoxes();
                         if (applyCustomFactionDraft()) {
                             factionPage = false;
@@ -915,7 +1142,7 @@ public class CreateNpcScreen extends Screen {
             setInitialFocus(factionBox);
             y += h + g;
         }
-        addRenderableWidget(Button.builder(Component.literal("← 回進階設定（不改勢力）"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回進階設定（不改勢力）"), b -> {
                     saveBoxes();
                     factionCustomEditing = false;
                     factionPage = false;
@@ -948,7 +1175,7 @@ public class CreateNpcScreen extends Screen {
             Traits.Trait t = all.get(i);
             int bx = x + (i % 4) * (colW + 6);
             int by = y + (i / 4) * (h + g);
-            addRenderableWidget(Button.builder(traitLabel(t), b -> {
+            addRenderableWidget(UiButton.of(traitLabel(t), b -> {
                         if (selectedTraits.contains(t.id())) {
                             selectedTraits.remove(t.id());
                         } else if (selectedTraits.contains(t.opposite())) {
@@ -979,18 +1206,26 @@ public class CreateNpcScreen extends Screen {
         secretBox.setValue(secretTopic);
         addRenderableWidget(secretBox);
         y += h + g;
+        addRenderableWidget(UiButton.of(worldLabel(), b -> {
+                    int now = 0;
+                    for (int i = 0; i < worldRows.size(); i++) if (worldRows.get(i)[0].equals(worldId)) now = i;
+                    worldId = worldRows.get((now + 1) % worldRows.size())[0];
+                    b.setMessage(worldLabel());
+                }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                        "他活在哪個世界：聊天時會照這個世界的背景說話"))).bounds(x, y, w, h).build());
+        y += h + g;
         int half = (w - 6) / 2;
         // 勢力：點開列表選（既有 7 個＋自訂輸入），不再循環點
-        addRenderableWidget(Button.builder(factionLabel(), b -> {
+        addRenderableWidget(UiButton.of(factionLabel(), b -> {
                     saveBoxes(); factionPage = true; rebuildWidgets();
                 }).bounds(x, y, half, h).build());
-        addRenderableWidget(Button.builder(Component.literal("← 回人卡"), b -> {
+        addRenderableWidget(UiButton.of(Component.literal("← 回人卡"), b -> {
                     saveBoxes(); advancedPage = false; rebuildWidgets();
                 }).bounds(x + half + 6, y, w - half - 6, h).build());
     }
 
     private Component skinLabel() {
-        return Component.literal("外觀：" + SKIN_NAMES[skinId] + (slimSkin ? "・細手臂" : "・粗手臂") + " ▼");
+        return Component.literal("外觀：" + (localSkin.isEmpty() ? SKIN_NAMES[skinId] : localSkin) + (slimSkin ? "・細手臂" : "・粗手臂") + " ▼");
     }
 
     private Component professionLabel() {
@@ -1072,10 +1307,12 @@ public class CreateNpcScreen extends Screen {
         JsonObject o = new JsonObject();
         o.addProperty("professionId", professions.get(professionIdx)[0]);
         o.addProperty("skinModel", slimSkin ? "slim" : "classic");
+        o.addProperty("localSkin", localSkin);
         JsonArray arr = new JsonArray();
         selectedTraits.forEach(arr::add);
         o.add("traits", arr);
         o.addProperty("patience", patience);
+        if (!worldId.equals(initialWorldId)) o.addProperty("worldId", worldId);
         o.addProperty("secretTopic", secretTopic);
         o.addProperty("secretEvade", secretEvade);
         // 自訂勢力沿用既有 factionId 字串欄位，custom: 前綴與既有 id 區隔
@@ -1083,10 +1320,11 @@ public class CreateNpcScreen extends Screen {
         o.addProperty("factionId", customFaction && !customFactionName.isBlank()
                 ? "custom:" + customFactionName : FACTION_IDS[factionIdx]);
         if (modulesTouched) o.addProperty("behaviorModules", String.join(",", selectedModules));
-        if (!selectedBehavior.isBlank()) o.addProperty("behavior", selectedBehavior);
-        // 作息/交易：碰過選單才送；編輯且職業沒換時送目前值保留原設定
-        boolean keepExisting = editUuid != null && professionIdx == initialProfessionIdx;
-        if (scheduleTouched || keepExisting) {
+        else if (modulesWereManual) o.addProperty("behaviorModules", "PROFESSION"); // 按了改回自動推導
+        // 行為/作息/交易：碰過才送。沒碰就不送，伺服器才不會把庫存、貨幣、家的位置重設
+        if (!selectedBehavior.equals(initialBehavior))
+            o.addProperty("behavior", selectedBehavior.isBlank() ? "PROFESSION" : selectedBehavior);
+        if (scheduleTouched) {
             JsonObject sc = new JsonObject();
             sc.addProperty("preset", schedulePreset);
             sc.addProperty("workStart", workStartHour);
@@ -1094,31 +1332,20 @@ public class CreateNpcScreen extends Screen {
             sc.addProperty("sleepStart", sleepStartHour);
             o.add("schedule", sc);
         }
-        if (tradeTouched || keepExisting) {
+        if (tradeTouched) {
             JsonObject tr = new JsonObject();
             tr.addProperty("preset", tradePreset);
             JsonArray custom = new JsonArray();
-            if (!tradeTouched && !parsedTrades.isEmpty()) {
-                // 沒碰交易頁：原交易表逐筆原樣送回，不壓成同一價格
-                for (String[] row : parsedTrades) {
-                    JsonObject c = new JsonObject();
-                    c.addProperty("sell", row[0]);
-                    c.addProperty("price", Integer.parseInt(row[1]));
-                    c.addProperty("count", Integer.parseInt(row[2]));
-                    custom.add(c);
-                }
-            } else {
-                for (String item : selectedTradeItems) {
-                    if (handheldPicked && item.equals(handheldPickedId)) continue;
-                    JsonObject c = new JsonObject();
-                    c.addProperty("sell", item);
-                    c.addProperty("price", tradePrice);
-                    c.addProperty("count", tradeCount);
-                    custom.add(c);
-                }
+            for (String item : selectedTradeItems) {
+                if (handheldPicked && item.equals(handheldPickedId)) continue;
+                JsonObject c = new JsonObject();
+                c.addProperty("sell", item);
+                c.addProperty("price", tradePrice);
+                c.addProperty("count", tradeCount);
+                custom.add(c);
             }
             tr.add("custom", custom);
-            if (handheldPicked && tradeTouched) {
+            if (handheldPicked) {
                 // 只送旗標＋價格數量，不送 id：Server 自己讀主手，防偽造
                 JsonObject hh = new JsonObject();
                 hh.addProperty("price", tradePrice);
@@ -1136,6 +1363,9 @@ public class CreateNpcScreen extends Screen {
         inter.addProperty("revive", eff[3]);
         o.add("interactions", inter);
         o.addProperty("maxHealth", maxHealth);
+        JsonObject rel = new JsonObject(); // 只送改過的人
+        for (RelationRow r : relationRows) if (!r.kind.equals(r.original)) rel.addProperty(r.uuid, r.kind);
+        if (rel.size() > 0) o.add("relations", rel);
         return o.toString();
     }
 
@@ -1151,6 +1381,7 @@ public class CreateNpcScreen extends Screen {
             advancedPage = false; professionPage = false;
             skinPage = false; factionPage = false; factionCustomEditing = false; behaviorPage = false;
             schedulePage = false; tradePage = false; interactionPage = false; equipmentPage = false;
+            relationPage = false; relationTarget = null;
             rebuildWidgets();
             return;
         }
@@ -1180,11 +1411,14 @@ public class CreateNpcScreen extends Screen {
             if (factionPage) {
                 saveBoxes(); factionPage = false; rebuildWidgets(); return true;
             }
+            if (relationPage && relationTarget != null) {
+                relationTarget = null; rebuildWidgets(); return true;
+            }
             if (skinPage || professionPage || behaviorPage || schedulePage || tradePage
-                    || interactionPage || equipmentPage || advancedPage) {
+                    || interactionPage || equipmentPage || relationPage || advancedPage) {
                 saveBoxes();
                 skinPage = professionPage = behaviorPage = schedulePage = tradePage
-                        = interactionPage = equipmentPage = advancedPage = false;
+                        = interactionPage = equipmentPage = relationPage = advancedPage = false;
                 rebuildWidgets(); return true;
             }
         }
@@ -1203,16 +1437,21 @@ public class CreateNpcScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
+        super.renderBackground(g, mouseX, mouseY, pt);
+        int panelW = Math.min(360, Math.max(160, this.width - 16)); // 與 computeLayout 同公式
+        UiComponents.panel(g, this.width / 2 - panelW / 2, layPanelTop, panelW, layPanelBottom - layPanelTop, 0);
+    }
+
+    @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         computeLayout();
         int cx = this.width / 2;
-        int panelW = Math.min(360, Math.max(160, this.width - 16)); // 與 computeLayout 同公式
-        g.fill(cx - panelW / 2, layPanelTop, cx + panelW / 2, layPanelBottom, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(font, skinPage ? "選外觀" : professionPage ? "選職業"
+        g.drawCenteredString(font, skinPage ? localSkinPage ? "我的皮膚" : "選外觀" : professionPage ? "選職業"
                 : factionPage ? "選勢力" : behaviorPage ? "行為模塊"
                 : schedulePage ? "作息" : tradePage ? "交易" : interactionPage ? "互動與血量"
-                : equipmentPage ? "裝備" : advancedPage ? "進階設定" : title.getString(),
+                : equipmentPage ? "裝備" : relationPage ? "他認識誰" : advancedPage ? "進階設定" : title.getString(),
                 cx, layTitleY, 0xFFFFFF);
         if (!label1.isBlank() && label1Y - scrollOffset >= layContentY - 2
                 && label1Y - scrollOffset + 9 <= layViewportBottom + 2)

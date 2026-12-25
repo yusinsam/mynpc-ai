@@ -117,13 +117,13 @@ public final class ModCommands {
                 }))
                 // 騎馬 spike：/mynpc ride "<名字>" 上馬跟隨（僱主優先，否則下令玩家；console 無跟隨目標）
                 .then(Commands.literal("ride").requires(src -> src.hasPermission(2))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                        .then(Commands.argument("name", StringArgumentType.greedyString())
                                 .executes(ctx -> rideNpc(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "name"), true))))
+                                        StringArgumentType.getString(ctx, "name").replace("\"", "").strip(), true))))
                 .then(Commands.literal("unride").requires(src -> src.hasPermission(2))
-                        .then(Commands.argument("name", StringArgumentType.string())
+                        .then(Commands.argument("name", StringArgumentType.greedyString())
                                 .executes(ctx -> rideNpc(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "name"), false))))
+                                        StringArgumentType.getString(ctx, "name").replace("\"", "").strip(), false))))
                 .then(Commands.literal("encounter")
                     .then(Commands.literal("status").executes(ctx -> {
                         ServerLevel level = ctx.getSource().getLevel() != null
@@ -201,9 +201,7 @@ public final class ModCommands {
                     .then(Commands.literal("on").executes(ctx -> {
                         var reg = com.example.mynpc.platform.relation.NpcRegistryData.get(
                                 ctx.getSource().getServer().overworld());
-                        for (String r : new String[]{"social","gossip","idleLines","particles",
-                                "magic","randomEvents","retaliate"}) reg.setRule(r, false);
-                        reg.setRule("schedule", true);
+                        reg.isolate();
                         ctx.getSource().sendSuccess(() -> Component.literal(
                                 "[MyNPC] isolate ON：核心流程隔離（社交/八卦/台詞/粒子/魔法/事件/反擊關，作息開）"), true);
                         return 1;
@@ -211,10 +209,10 @@ public final class ModCommands {
                     .then(Commands.literal("off").executes(ctx -> {
                         var reg = com.example.mynpc.platform.relation.NpcRegistryData.get(
                                 ctx.getSource().getServer().overworld());
-                        for (String r : new String[]{"social","gossip","idleLines","particles",
-                                "magic","randomEvents","retaliate","schedule"}) reg.setRule(r, true);
-                        ctx.getSource().sendSuccess(() -> Component.literal(
-                                "[MyNPC] isolate OFF：全部系統恢復"), true);
+                        boolean was = reg.endIsolate();
+                        ctx.getSource().sendSuccess(() -> Component.literal(was
+                                ? "[MyNPC] isolate OFF：已恢復成隔離前的設定"
+                                : "[MyNPC] 現在沒有在隔離，法則沒有變動"), true);
                         return 1;
                     }))
                     .executes(ctx -> {
@@ -883,7 +881,7 @@ public final class ModCommands {
                                 "GUI 只能在遊戲裡開，主控台請用 /mynpc spawn"));
                         return 0;
                     }
-                    PacketDistributor.sendToPlayer(player, new OpenCreateGuiPayload(com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(), com.example.mynpc.platform.config.PresetStore.professionListJson()));
+                    PacketDistributor.sendToPlayer(player, new OpenCreateGuiPayload(com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(), com.example.mynpc.platform.config.PresetStore.professionListJson(), com.example.mynpc.platform.config.PresetStore.worldListJson(), com.example.mynpc.platform.relation.RelationService.choicesJson(player.serverLevel(), player.position(), null)));
                     return 1;
                 }))
                 .then(Commands.literal("spawn").requires(src -> src.hasPermission(2))
@@ -1231,10 +1229,6 @@ public final class ModCommands {
                                                 return 0;
                                             }
                                             var offered = new net.minecraft.world.item.ItemStack(item);
-                                            if (CustomNpc.isRangedWeapon(offered)) {
-                                                ctx.getSource().sendFailure(Component.literal("弓弩還不支援（遠程 AI 未做）"));
-                                                return 0;
-                                            }
                                             var old = npc.swapEquipment(offered);
                                             if (old == null) {
                                                 ctx.getSource().sendFailure(Component.literal(
@@ -1329,7 +1323,7 @@ public final class ModCommands {
                                 com.example.mynpc.platform.god.GodService.open(player);
                             } else {
                                 String json = com.example.mynpc.platform.god.GodService
-                                        .buildSnapshot(ctx.getSource().getLevel(), null, 3, 0, "", "", 1);
+                                        .buildSnapshot(ctx.getSource().getLevel(), null, 3, 0, "", "", "", 1);
                                 ctx.getSource().sendSuccess(() -> Component.literal(
                                         "god snapshot bytes=" + json.length() + " " + json), false);
                             }
@@ -1351,17 +1345,21 @@ public final class ModCommands {
                                 .then(Commands.argument("value", StringArgumentType.string())
                                         .executes(ctx -> {
                                             String name = StringArgumentType.getString(ctx, "name");
-                                            boolean on = "on".equalsIgnoreCase(
-                                                    StringArgumentType.getString(ctx, "value"));
+                                            String value = StringArgumentType.getString(ctx, "value");
+                                            boolean on = "on".equalsIgnoreCase(value);
+                                            if (!on && !"off".equalsIgnoreCase(value)) {
+                                                ctx.getSource().sendFailure(Component.literal("法則只收 on 或 off，沒有改動"));
+                                                return 0;
+                                            }
                                             var reg = com.example.mynpc.platform.relation.NpcRegistryData
                                                     .get(ctx.getSource().getLevel());
                                             if (!reg.setRule(name, on)) {
                                                 ctx.getSource().sendFailure(Component.literal(
-                                                        "法則名不對：gossip/canDie/schedule/retaliate/patience/affinityPrice"));
+                                                        "法則名不對，可用：" + String.join("/", com.example.mynpc.platform.god.GodService.RULE_NAMES)));
                                                 return 0;
                                             }
                                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                                    "世界法則 " + name + "=" + (on ? "開" : "關")), true);
+                                                    "世界法則「" + com.example.mynpc.platform.god.GodService.ruleLabel(name) + "」＝" + (on ? "開" : "關")), true);
                                             return 1;
                                         }))))
                 .then(Commands.literal("help").executes(ctx -> {

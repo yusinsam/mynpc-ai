@@ -28,7 +28,7 @@
 | `id` | 小寫英文/數字/底線，全域唯一；撞名後載入的會被跳過 | `"mage"` |
 | `name` | GUI 選單顯示名 | `"魔法師"` |
 | `defaultBehavior` | 只能 `STAY`（待著）/`PATROL`（巡邏）/`WANDER`（遊走）/`HOME`（守家附近）/`SCHEDULE`（照作息） | `"HOME"` |
-| `activityRadius` | 活動半徑 8~256 | `16` |
+| `activityRadius` | 活動半徑 8~256。**目前只會存起來，還不影響行為** | `16` |
 
 `id` 或 `defaultBehavior` 寫錯，**整份檔案會被跳過**（log 會寫
 `職業檔整份跳過`），這是最常見的匯入失敗原因。
@@ -41,8 +41,8 @@
 - `schedule`：tick 制，`0`=早上 6 點、`1000`=7 點、`6000`=中午、`12000`=傍晚 6 點、
   `13000`=入夜、`18000`=半夜。工作/休息/睡覺三段各至少 1 小時（1000 tick），
   商人打烊判定看工作時段。跨午夜可以寫（例睡覺 `22000`→`6000`）。
-- 注意：`depth.skills`、`growthRate`、`grudgeSensitivity` 目前**只是文件標記，
-  不影響數值**，寫了不會變強，不要在設計裡宣稱它有效。
+- 舊檔的 `depth.skills`、`growthRate`、`grudgeSensitivity` 從來沒有作用，2.0.0-alpha7
+  起已從內建職業移除；舊檔留著不會出錯，新職業不要再寫。
 
 ## 4. 填台詞、裝備
 
@@ -56,9 +56,9 @@
 - `canFight`：戰鬥標籤。`true`（或 `"tags": ["combat"]`）=能打，可派夜哨；雇傭兵/守衛/士兵/魔法師等內建分類沒寫也算，寫 `false` 則不算
   （有交易表＝可交易、有僱傭＝可僱傭、`priest`＝可復活且不交易）。
   想要「能復活又能賣東西的新職業」就明寫三個開關，不要只改 id。
-- `trades`：最多 16 筆。`buy`/`sell` 物品 id 要存在；綠寶石換綠寶石會被丟棄
+- `trades`：最多 24 筆。`buy`/`sell` 物品 id 要存在；綠寶石換綠寶石會被丟棄
   （防套利）；同物品只留最便宜一筆；`maxUses` 每日上限、隔天補貨。
-- `questPool`：交付任務最多 8 個，`need` 交什麼、`reward` 給什麼、
+- `questPool`：可加 `offerLine`（託付時說的話）、`completeLine`（完成時說的話），各 120 字內。交付任務最多 8 個，`need` 交什麼、`reward` 給什麼、
   `affinity` 好感、`cooldownDays` 冷卻天數；任務鏈用 `requires`/`next` 串。
 - `hire`：`price`＋`durationMinutes`（1~480）必填，寫錯整份僱傭無效變不可僱傭。
   `hireLines` 的 `{price}`、`{minutes}` 會自動代入。
@@ -112,7 +112,7 @@ python3 tools/validate_profession.py config/mynpc/professions/mage.json
 > 你是 MyNPC AI 的職業設計師。照 `docs/職業設計SOP.md` 產出一份職業 JSON：
 > formatVersion=3，id 小寫英文加底線，defaultBehavior 只能
 > STAY/PATROL/WANDER/HOME/SCHEDULE，particleSkills 最多 4 條且 particle/trigger
-> 只能用 SOP 第 6 節白名單，trades 最多 16 筆且不寫綠寶石換綠寶石，
+> 只能用 SOP 第 6 節白名單，trades 最多 24 筆且不寫綠寶石換綠寶石，
 > schedule 用 tick（0=早上6點、12000=傍晚6點）三段各至少 1000。
 > 只輸出 JSON 本體，不要 code fence、不要說明文字。
 > 不要宣稱粒子有傷害、不要寫 skills 數值效果、不要發明欄位。
@@ -124,7 +124,6 @@ AI 產出後跑第 7 步驗證，ERROR 修完再匯入。
 - 自訂新行為 Goal、法術傷害/召喚/傳送、粒子造成傷害或狀態。
 - 職業層自訂秘密/弱點（那是個人欄位，在創建 GUI 進階頁填）。
 - 外部圖片換皮（1.13b 之後）、任意 URL 粒子/貼圖。
-- `depth.skills` 等標記欄位不影響數值（見第 3 節）。
 
 ## 9. 身分與互動（GUI 先行，1.15 beta）
 

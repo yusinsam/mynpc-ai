@@ -48,7 +48,7 @@ public class ReviveScreen extends Screen {
         int bw = panelW() - 40;
         page = Math.max(0, Math.min(pages() - 1, page));
         if (entries.isEmpty()) {
-            addRenderableWidget(Button.builder(Component.literal("知道了"), b -> onClose())
+            addRenderableWidget(UiButton.of(Component.literal("知道了"), b -> onClose())
                     .bounds(cx - 60, listTop() + 28, 120, 20).build());
             return;
         }
@@ -61,7 +61,7 @@ public class ReviveScreen extends Screen {
             String label = o.get("name").getAsString() + "（" + o.get("profession").getAsString()
                     + "）・" + o.get("cost").getAsInt() + " 顆綠寶石";
             label = font.plainSubstrByWidth("🕯 請回 " + label, bw - 8);
-            addRenderableWidget(Button.builder(Component.literal(label), b -> {
+            addRenderableWidget(UiButton.of(Component.literal(label), b -> {
                 PacketDistributor.sendToServer(new MenuPayloads.Action("revive_pick", uuid));
                 onClose();
             }).bounds(cx - bw / 2, y + 12, bw, 20).build());
@@ -71,19 +71,25 @@ public class ReviveScreen extends Screen {
         int cancelW = pages() > 1 ? 84 : 120;
         if (pages() > 1) {
             int pageW = Math.max(48, (bw - cancelW - 12) / 2);
-            Button prev = Button.builder(Component.literal("← 上一頁"), b -> {
+            Button prev = UiButton.of(Component.literal("← 上一頁"), b -> {
                 if (page > 0) { page--; rebuildWidgets(); }
             }).bounds(cx - bw / 2, buttonRowY(), pageW, 20).build();
             prev.active = page > 0;
             addRenderableWidget(prev);
-            Button next = Button.builder(Component.literal("下一頁 →"), b -> {
+            Button next = UiButton.of(Component.literal("下一頁 →"), b -> {
                 if (page < pages() - 1) { page++; rebuildWidgets(); }
             }).bounds(cx + bw / 2 - pageW, buttonRowY(), pageW, 20).build();
             next.active = page < pages() - 1;
             addRenderableWidget(next);
         }
-        addRenderableWidget(Button.builder(Component.literal("先不要（Esc）"), b -> onClose())
+        addRenderableWidget(UiButton.of(Component.literal("先不要（Esc）"), b -> onClose())
                 .bounds(cx - cancelW / 2, buttonRowY(), cancelW, 20).build());
+    }
+
+    @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
+        super.renderBackground(g, mouseX, mouseY, pt);
+        int top = listTop() - 34, bottom = entries.isEmpty() ? listTop() + 60 : this.height - 8;
+        UiComponents.panel(g, this.width / 2 - panelW() / 2, top, panelW(), bottom - top, 24);
     }
 
     @Override
@@ -91,12 +97,11 @@ public class ReviveScreen extends Screen {
         int cx = this.width / 2;
         int pw = panelW();
         int top = listTop() - 34;
-        g.fill(cx - pw / 2, top, cx + pw / 2, this.height - 8, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, font.plainSubstrByWidth(
                 priestName + "：「要請誰回來？」"
                         + (pages() > 1 ? "（" + (page + 1) + "/" + pages() + " 頁）" : ""),
-                pw - 16), cx, top + 10, 0xFFFFFF);
+                pw - 16), cx, top + 9, 0xFFFFFF);
         if (entries.isEmpty()) {
             g.drawCenteredString(font, "目前沒有需要回來的人。村裡都平安。", cx, listTop() + 4, 0xE0E0E0);
         } else {

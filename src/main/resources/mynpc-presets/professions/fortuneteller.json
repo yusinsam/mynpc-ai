@@ -6,14 +6,7 @@
   "activityRadius": 16,
   "depth": {
     "patienceMax": 60,
-    "temperament": 2,
-    "growthRate": 1,
-    "grudgeSensitivity": 2,
-    "skills": {
-      "perform": 3,
-      "intel": 3,
-      "trade": 1
-    }
+    "temperament": 2
   },
   "schedule": {
     "workStart": 4000,

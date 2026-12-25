@@ -13,7 +13,8 @@ import net.minecraft.resources.ResourceLocation;
 
 /**
  * 1.13a 內建換皮：31 張原創貼圖依 skinId 切換，skinModel classic（4px 臂）/
- * slim（3px 臂）雙模型＋對應盔甲層。不做外部讀圖/網路 Skin（1.13b 以後再議）。
+ * slim（3px 臂）雙模型＋對應盔甲層。
+ * 玩家自己的 PNG 見 LocalSkins（只讀本機資料夾，不從網路下載）。
  */
 public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerModel<CustomNpc>> {
     private static final ResourceLocation[] TEXTURES = new ResourceLocation[31];
@@ -62,7 +63,7 @@ public class CustomNpcRenderer extends HumanoidMobRenderer<CustomNpc, PlayerMode
     public ResourceLocation getTextureLocation(CustomNpc entity) {
         // 缺圖/越界 fallback 第 0 張，不出紫黑塊
         int id = entity.getSkinId();
-        return TEXTURES[id < 0 || id >= TEXTURES.length ? 0 : id];
+        return LocalSkins.textureOr(entity.getLocalSkin(), TEXTURES[id < 0 || id >= TEXTURES.length ? 0 : id]);
     }
 
     /** Slice2 4組姿態：雙手施法/舉盾/工作擺臂/點頭。 */

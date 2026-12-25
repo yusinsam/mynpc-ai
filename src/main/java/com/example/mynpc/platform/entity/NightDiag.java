@@ -31,7 +31,7 @@ final class NightDiag {
             + " standDist=" + npc.standDiag()
             + " homePos=" + (npc.getHomePos() == null ? "null" : npc.getHomePos().toShortString())
             + " schedule=sleep" + npc.getSchedule().sleepStart() + "-" + npc.getSchedule().sleepEnd()
-            + " modules=" + npc.behaviorModulesCsv();
+            + " modules=" + npc.behaviorModulesCsv() + " profile=" + npc.profile().diag();
     }
 
     /** alpha6.1 怕怪後退：真實距離 8 格、20 tick 冷卻；睡覺時段往家跑

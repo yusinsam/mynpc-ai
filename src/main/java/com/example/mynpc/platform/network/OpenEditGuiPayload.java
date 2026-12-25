@@ -10,7 +10,7 @@ import net.minecraft.resources.ResourceLocation;
  * 1.16.3 加 professionsJson（Server 職業清單含自訂職業，GUI 不再寫死 9 種）；
  * 欄位 7 個超過 StreamCodec.composite 上限 6，改手寫 codec。 */
 public record OpenEditGuiPayload(String npcUuid, String name, String persona, int skinId, String extra,
-                                 boolean canUseAi, String professionsJson)
+                                 boolean canUseAi, String professionsJson, String worldsJson, String relationsJson)
         implements CustomPacketPayload {
     public static final Type<OpenEditGuiPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "open_edit_gui"));
@@ -22,7 +22,7 @@ public record OpenEditGuiPayload(String npcUuid, String name, String persona, in
                     return new OpenEditGuiPayload(
                             buf.readUtf(36), buf.readUtf(64), buf.readUtf(1024),
                             buf.readVarInt(), buf.readUtf(8192), buf.readBoolean(),
-                            buf.readUtf(8192));
+                            buf.readUtf(8192), buf.readUtf(8192), buf.readUtf(32767));
                 }
 
                 @Override
@@ -34,6 +34,8 @@ public record OpenEditGuiPayload(String npcUuid, String name, String persona, in
                     buf.writeUtf(p.extra(), 8192);
                     buf.writeBoolean(p.canUseAi());
                     buf.writeUtf(p.professionsJson() == null ? "[]" : p.professionsJson(), 8192);
+                    buf.writeUtf(p.worldsJson(), 8192);
+                    buf.writeUtf(p.relationsJson() == null ? "[]" : p.relationsJson(), 32767);
                 }
             };
 

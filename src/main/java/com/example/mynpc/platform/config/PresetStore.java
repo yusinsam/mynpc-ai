@@ -65,6 +65,7 @@ public final class PresetStore {
             "scavenger_tiepi", "water_merchant_aquan", "mechanic_laojin",
             "doctor_baige", "sentry_heiya", "radio_host_xiaobo", "priest_anser"};
 
+    private static final Map<String, List<String>> reviveLines = new LinkedHashMap<>();
     private static Map<String, WorldData> worlds;
     private static Map<String, NpcData> templates;
     /** D1：模板 id -> 深度預設（耐心/情緒/作息/弱點/台詞）。 */
@@ -574,7 +575,7 @@ public final class PresetStore {
             if (nxt.isBlank()) nxt = strOr(qo, "next");
             quests.add(new EconomyPreset.QuestDef(qid, need, reward,
                     intOr(qo, "affinity", 5), intOr(qo, "cooldownDays", 3), strOr(qo, "title"),
-                    req, nxt));
+                    req, nxt, strOr(qo, "offerLine"), strOr(qo, "completeLine")).clamped());
         }
         return quests;
     }
@@ -650,6 +651,7 @@ public final class PresetStore {
         } catch (Exception e) {
             LOGGER.warn("[MyNPC] 情緒台詞載入失敗：{}", e.toString());
         }
+        mergeEmotionConfig(lines);
         // 內嵌預設打底
         parseDepthFile(resourceText("/mynpc-presets/presets-depth.json"), lines, out);
         // config 覆寫（第一次釋出，使用者改了就用他的）
@@ -702,6 +704,42 @@ public final class PresetStore {
         }
         LOGGER.info("[MyNPC] depth presets loaded count={}", out.size());
         return out;
+    }
+
+    /** 玩家改過的 config/mynpc/emotion-lines.json 蓋過內建台詞；檔案壞了就用內建並記 log。 */
+    private static void mergeEmotionConfig(Map<String, Map<String, String>> lines) {
+        Path file = FMLPaths.CONFIGDIR.get().resolve("mynpc").resolve("emotion-lines.json");
+        if (!Files.isRegularFile(file)) return;
+        try {
+            JsonObject all = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                    .getAsJsonObject().getAsJsonObject("lines");
+            if (all == null) return;
+            all.entrySet().forEach(npc -> npc.getValue().getAsJsonObject().entrySet().forEach(line ->
+                    lines.computeIfAbsent(npc.getKey(), k -> new LinkedHashMap<>())
+                            .put(line.getKey(), line.getValue().getAsString())));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("[MyNPC] emotion-lines.json 讀不懂，改用內建台詞：{}", e.toString());
+        }
+    }
+
+    /** 模板的復活台詞（reviveLines），依次數輪流；沒寫回空字串。 */
+    public static synchronized String reviveLine(String templateId, int turn) {
+        ensureLoaded();
+        List<String> own = reviveLines.getOrDefault(templateId == null ? "" : templateId, List.of());
+        return own.isEmpty() ? "" : own.get(Math.floorMod(turn, own.size()));
+    }
+
+    /** 給創建/編輯畫面選的世界觀清單 [{id,name}]。 */
+    public static synchronized String worldListJson() {
+        ensureLoaded();
+        com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+        worlds.values().stream().limit(40).forEach(w -> {
+            JsonObject o = new JsonObject();
+            o.addProperty("id", w.id);
+            o.addProperty("name", w.name == null || w.name.isBlank() ? w.id : w.name);
+            arr.add(o);
+        });
+        return arr.toString();
     }
 
     private static String resourceText(String path) {
@@ -937,12 +975,18 @@ public final class PresetStore {
 
     private static Map<String, EconomyPreset> loadEconomyPresets() {
         Map<String, EconomyPreset> out = new LinkedHashMap<>();
+        reviveLines.clear();
         for (Path file : jsonFiles(npcsDir())) {
             try {
                 JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
                         .getAsJsonObject();
                 if (!root.has("id")) continue;
                 String id = root.get("id").getAsString();
+                if (root.has("reviveLines") && root.get("reviveLines").isJsonArray()) {
+                    List<String> own = new ArrayList<>();
+                    for (JsonElement l : root.getAsJsonArray("reviveLines")) own.add(l.getAsString());
+                    reviveLines.put(id, own);
+                }
                 EconomyPreset builtin = EconomyPreset.builtin(id);
                 // 7e 覆寫順序：職業預設 → NPC 模板整包覆寫（trades/questPool/hire）
                 ProfessionPreset prof = professionOfTemplateQuiet(id);

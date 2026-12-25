@@ -12,6 +12,15 @@ import java.util.function.IntConsumer;
 public final class UiComponents {
     private UiComponents() {}
 
+    /** 全模組共用面板：實底、細邊、標題列。titleH=0 不畫標題列。要在 renderBackground 裡畫，才不會被背景模糊糊掉。 */
+    public static void panel(GuiGraphics g, int x, int y, int w, int h, int titleH) {
+        g.fill(x, y, x + w, y + h, 0xFF454E5A);
+        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xF0171A1F);
+        if (titleH <= 0) return;
+        g.fill(x + 1, y + 1, x + w - 1, y + titleH, 0xFF232931);
+        g.fill(x + 1, y + titleH, x + w - 1, y + titleH + 1, 0xFFB08D2E);
+    }
+
     public static final class Dropdown {
         public String key;
         public int scroll, x, y, w, visible, selected = -1;

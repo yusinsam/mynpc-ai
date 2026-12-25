@@ -1,5 +1,5 @@
 {
- "description": "31 隻範例 NPC 的深度系統預設值，依 docs/NPC深度設計.md 量表：patienceMax 20-100；temperament/技能/弱點/記仇敏感度/成長速度 0-4 級；作息用 Minecraft dayTime（0=清晨6點，6000=正午，12000=黃昏，18000=午夜）。模板預設，生成時複製進活體 NBT，改這裡不影響已生成的 NPC。",
+ "description": "31 隻範例 NPC 的深度系統預設值，依 docs/NPC深度設計.md 量表：patienceMax 20-100；temperament/弱點 0-4 級；作息用 Minecraft dayTime（0=清晨6點，6000=正午，12000=黃昏，18000=午夜）。模板預設，生成時複製進活體 NBT，改這裡不影響已生成的 NPC。",
  "formatVersion": 2,
  "npcs": {
   "blacksmith_hammer": {
@@ -7,8 +7,6 @@
     "dominant": "IRRITATED",
     "temperament": 3
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 3,
    "name": "鐵匠・老錘",
    "patienceMax": 45,
    "schedule": {
@@ -28,11 +26,6 @@
      "evade": "耳背？你說什麼我聽不清。年紀大了，爐火吵的。"
     }
    ],
-   "skills": {
-    "combat": 1,
-    "craft": 4,
-    "trade": 2
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -55,8 +48,6 @@
     "dominant": "CALM",
     "temperament": 2
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 2,
    "name": "漁夫・阿海",
    "patienceMax": 55,
    "schedule": {
@@ -76,11 +67,6 @@
      "evade": "魚價？還行還行……商人壓價這種事，講了也沒用，喝茶喝茶。"
     }
    ],
-   "skills": {
-    "combat": 1,
-    "gather": 3,
-    "trade": 1
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -103,8 +89,6 @@
     "dominant": "HAPPY",
     "temperament": 2
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 2,
    "name": "占卜師・星婆",
    "patienceMax": 60,
    "schedule": {
@@ -124,11 +108,6 @@
      "evade": "我怎麼知道的？星星說的。至於星星怎麼知道的，你別問。"
     }
    ],
-   "skills": {
-    "intel": 3,
-    "perform": 3,
-    "trade": 1
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -146,8 +125,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 2,
    "name": "守衛・磚頭",
    "patienceMax": 70,
    "schedule": {
@@ -167,11 +144,6 @@
      "evade": "盾牌後面？什麼都沒有。那是……裝備，清單上有，你不用看。"
     }
    ],
-   "skills": {
-    "combat": 2,
-    "guard": 3,
-    "intel": 1
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -189,8 +161,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 1,
    "name": "藥師・青囊",
    "patienceMax": 85,
    "schedule": {
@@ -210,11 +180,6 @@
      "evade": "我吃過了，你別擔心我。"
     }
    ],
-   "skills": {
-    "craft": 2,
-    "gather": 3,
-    "heal": 3
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -237,8 +202,6 @@
     "dominant": "CALM",
     "temperament": 2
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 2,
    "name": "鯨鯨",
    "patienceMax": 50,
    "schedule": {
@@ -258,11 +221,6 @@
      "evade": "我沒在偷懶，我在想事情。想事情跟發呆長得一樣，是你的問題。"
     }
    ],
-   "skills": {
-    "intel": 3,
-    "perform": 2,
-    "trade": 0
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -280,8 +238,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 2,
    "name": "圖書管理員・墨先生",
    "patienceMax": 75,
    "schedule": {
@@ -301,11 +257,6 @@
      "evade": "禁書區？規矩就是規矩，裡面有什麼不重要，重要的是你不能進去。借書去那邊排隊。"
     }
    ],
-   "skills": {
-    "craft": 1,
-    "intel": 3,
-    "perform": 1
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -328,8 +279,6 @@
     "dominant": "CALM",
     "temperament": 3
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 3,
    "name": "雇傭兵・凱",
    "patienceMax": 40,
    "schedule": {
@@ -355,11 +304,6 @@
      "evade": "除名的事，軍令如山，沒什麼好講的。"
     }
    ],
-   "skills": {
-    "combat": 3,
-    "gather": 1,
-    "guard": 2
-   },
    "weaknesses": [
     {
      "level": 3,
@@ -378,8 +322,6 @@
     "dominant": "HAPPY",
     "temperament": 1
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 1,
    "name": "阿嬤商人・林好",
    "patienceMax": 90,
    "schedule": {
@@ -405,11 +347,6 @@
      "evade": "攤子喔，開久了就捨不得換位置啦，吃飽沒？"
     }
    ],
-   "skills": {
-    "craft": 1,
-    "intel": 3,
-    "trade": 4
-   },
    "weaknesses": [
     {
      "level": 1,
@@ -433,8 +370,6 @@
     "dominant": "HAPPY",
     "temperament": 4
    },
-   "growthRate": 4,
-   "grudgeSensitivity": 2,
    "name": "貴族小孩・小爵爺",
    "patienceMax": 35,
    "schedule": {
@@ -454,9 +389,6 @@
      "evade": "家裡的事不能跟外人講！這是父親大人定的規矩，我才不會說呢。"
     }
    ],
-   "skills": {
-    "perform": 1
-   },
    "weaknesses": [
     {
      "level": 3,
@@ -479,8 +411,6 @@
     "dominant": "HAPPY",
     "temperament": 3
    },
-   "growthRate": 3,
-   "grudgeSensitivity": 3,
    "name": "改邪歸正的盜賊・小六",
    "patienceMax": 50,
    "schedule": {
@@ -500,12 +430,6 @@
      "evade": "以前的事別提了，我現在金盆洗手，站直做人。你要送貨就說，不送我走了。"
     }
    ],
-   "skills": {
-    "combat": 1,
-    "gather": 1,
-    "intel": 2,
-    "perform": 1
-   },
    "weaknesses": [
     {
      "level": 3,
@@ -528,8 +452,6 @@
     "dominant": "IRRITATED",
     "temperament": 2
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 3,
    "name": "老兵廚師・鍋爺",
    "patienceMax": 55,
    "schedule": {
@@ -549,12 +471,6 @@
      "evade": "我沒事，老傷而已。先吃飯，再談命——我的命不用談。"
     }
    ],
-   "skills": {
-    "combat": 2,
-    "craft": 3,
-    "heal": 1,
-    "trade": 2
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -577,8 +493,6 @@
     "dominant": "HAPPY",
     "temperament": 3
    },
-   "growthRate": 3,
-   "grudgeSensitivity": 1,
    "name": "村民・米米",
    "patienceMax": 65,
    "schedule": {
@@ -598,11 +512,6 @@
      "evade": "半夜麵包店只是夢啦，夢不用錢。先吃這塊，剛出爐的。"
     }
    ],
-   "skills": {
-    "craft": 2,
-    "gather": 1,
-    "trade": 2
-   },
    "weaknesses": [
     {
      "level": 3,
@@ -620,8 +529,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 0,
    "name": "神秘旅人・無名",
    "patienceMax": 55,
    "schedule": {
@@ -641,10 +548,6 @@
      "evade": "種子？口袋裡只有風。等找到對的土，你自然會知道。"
     }
    ],
-   "skills": {
-    "intel": 2,
-    "perform": 3
-   },
    "weaknesses": [
     {
      "level": 2,
@@ -673,11 +576,6 @@
     "sleepStart": 13000,
     "sleepEnd": 0
    },
-   "skills": {
-    "gather": 3,
-    "trade": 2,
-    "combat": 1
-   },
    "weaknesses": [
     {
      "type": "dark",
@@ -693,8 +591,6 @@
      "evade": "撿東西有撿東西的規矩。別問了。"
     }
    ],
-   "grudgeSensitivity": 2,
-   "growthRate": 3,
    "traits": [
     "brave",
     "content"
@@ -716,10 +612,6 @@
     "sleepStart": 14000,
     "sleepEnd": 0
    },
-   "skills": {
-    "trade": 4,
-    "intel": 2
-   },
    "weaknesses": [
     {
      "type": "custom",
@@ -735,8 +627,6 @@
      "evade": "水就是水，哪來的半杯。喝你的。"
     }
    ],
-   "grudgeSensitivity": 2,
-   "growthRate": 2,
    "traits": [
     "greedy",
     "chatty"
@@ -758,11 +648,6 @@
     "sleepStart": 13000,
     "sleepEnd": 1000
    },
-   "skills": {
-    "craft": 4,
-    "trade": 2,
-    "combat": 1
-   },
    "weaknesses": [
     {
      "type": "custom",
@@ -778,8 +663,6 @@
      "evade": "不修就是不修，手藝人的事少打聽。"
     }
    ],
-   "grudgeSensitivity": 3,
-   "growthRate": 1,
    "traits": [
     "smart",
     "quiet"
@@ -801,11 +684,6 @@
     "sleepStart": 13000,
     "sleepEnd": 0
    },
-   "skills": {
-    "heal": 4,
-    "gather": 2,
-    "intel": 2
-   },
    "weaknesses": [
     {
      "type": "monster",
@@ -821,8 +699,6 @@
      "evade": "以前的事不提了。哪裡不舒服？"
     }
    ],
-   "grudgeSensitivity": 1,
-   "growthRate": 2,
    "traits": [
     "kind",
     "brave"
@@ -844,11 +720,6 @@
     "sleepStart": 18000,
     "sleepEnd": 4000
    },
-   "skills": {
-    "guard": 3,
-    "combat": 2,
-    "trade": 1
-   },
    "weaknesses": [
     {
      "type": "monster",
@@ -864,8 +735,6 @@
      "evade": "少打聽幫派的事，對你沒好處。"
     }
    ],
-   "grudgeSensitivity": 3,
-   "growthRate": 2,
    "traits": [
     "ruthless",
     "brave"
@@ -887,11 +756,6 @@
     "sleepStart": 17000,
     "sleepEnd": 11000
    },
-   "skills": {
-    "intel": 3,
-    "perform": 3,
-    "trade": 1
-   },
    "weaknesses": [
     {
      "type": "custom",
@@ -907,8 +771,6 @@
      "evade": "聽眾多得很，數不過來。下一首歌！"
     }
    ],
-   "grudgeSensitivity": 1,
-   "growthRate": 2,
    "traits": [
     "chatty",
     "smart"
@@ -919,8 +781,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 1,
    "name": "牧師・安瑟",
    "patienceMax": 85,
    "schedule": {
@@ -940,11 +800,6 @@
      "truth": "在王都大教堂主持復活時救回一個不該救的人，被調來邊境村莊，名義上是歷練"
     }
    ],
-   "skills": {
-    "combat": 0,
-    "heal": 3,
-    "intel": 2
-   },
    "weaknesses": [
     {
      "level": 1,
@@ -963,12 +818,6 @@
    "emotionTendency": {
     "dominant": "CALM",
     "temperament": 1
-   },
-   "growthRate": 1,
-   "grudgeSensitivity": 2,
-   "skills": {
-    "guard": 3,
-    "intel": 2
    },
    "schedule": {
     "workStart": 11000,
@@ -1012,13 +861,6 @@
     "dominant": "HAPPY",
     "temperament": 3
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 1,
-   "skills": {
-    "craft": 3,
-    "trade": 2,
-    "intel": 3
-   },
    "schedule": {
     "workStart": 0,
     "workEnd": 10000,
@@ -1060,13 +902,6 @@
    "emotionTendency": {
     "dominant": "CALM",
     "temperament": 2
-   },
-   "growthRate": 2,
-   "grudgeSensitivity": 3,
-   "skills": {
-    "combat": 2,
-    "guard": 2,
-    "gather": 1
    },
    "schedule": {
     "workStart": 0,
@@ -1110,12 +945,6 @@
     "dominant": "HAPPY",
     "temperament": 3
    },
-   "growthRate": 3,
-   "grudgeSensitivity": 3,
-   "skills": {
-    "trade": 4,
-    "intel": 3
-   },
    "schedule": {
     "workStart": 0,
     "workEnd": 10000,
@@ -1157,13 +986,6 @@
    "emotionTendency": {
     "dominant": "CALM",
     "temperament": 1
-   },
-   "growthRate": 3,
-   "grudgeSensitivity": 1,
-   "skills": {
-    "intel": 3,
-    "perform": 2,
-    "trade": 1
    },
    "schedule": {
     "workStart": 4000,
@@ -1207,13 +1029,6 @@
     "dominant": "CALM",
     "temperament": 2
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 2,
-   "skills": {
-    "trade": 3,
-    "craft": 2,
-    "heal": 1
-   },
    "schedule": {
     "workStart": 0,
     "workEnd": 11000,
@@ -1255,13 +1070,6 @@
    "emotionTendency": {
     "dominant": "CALM",
     "temperament": 1
-   },
-   "growthRate": 2,
-   "grudgeSensitivity": 2,
-   "skills": {
-    "combat": 2,
-    "guard": 3,
-    "gather": 2
    },
    "schedule": {
     "workStart": 0,
@@ -1305,13 +1113,6 @@
     "dominant": "CALM",
     "temperament": 1
    },
-   "growthRate": 2,
-   "grudgeSensitivity": 1,
-   "skills": {
-    "heal": 3,
-    "gather": 3,
-    "trade": 2
-   },
    "schedule": {
     "workStart": 0,
     "workEnd": 11000,
@@ -1354,13 +1155,6 @@
     "dominant": "CALM",
     "temperament": 2
    },
-   "growthRate": 1,
-   "grudgeSensitivity": 3,
-   "skills": {
-    "craft": 4,
-    "combat": 1,
-    "trade": 2
-   },
    "schedule": {
     "workStart": 0,
     "workEnd": 11000,
@@ -1402,13 +1196,6 @@
    "emotionTendency": {
     "dominant": "HAPPY",
     "temperament": 4
-   },
-   "growthRate": 3,
-   "grudgeSensitivity": 1,
-   "skills": {
-    "intel": 2,
-    "perform": 2,
-    "gather": 1
    },
    "schedule": {
     "workStart": 0,

@@ -6,7 +6,20 @@ public final class OrgModel {
  public enum Tier{HERO,UNIT}
  public enum Pose{NONE,CAST_TWO_HANDS,SHIELD_GUARD,WORK_SWING,NOD}
  public record Org(String id,String name,String color,int diplomacy){}
- public record Squad(String id,String orgId,String name,String leaderUuid,String order){}
+ /** order 是最後一次命令；orderAt／orderBy 讓當時不在場的隊員回來後補做。 */
+ public record Squad(String id,String orgId,String name,String leaderUuid,String order,long orderAt,String orderBy,String post){
+  public Squad(String id,String orgId,String name,String leaderUuid,String order){this(id,orgId,name,leaderUuid,order,0L,"","");}
+  public Squad ordered(String newOrder,long at,String by){return ordered(newOrder,at,by,"");}
+  /** post 只有守點命令才有（見 Formation.Post）；換成別的命令就清掉。 */
+  public Squad ordered(String newOrder,long at,String by,String post){return new Squad(id,orgId,name,leaderUuid,newOrder,at,by==null?"":by,post==null?"":post);}
+  /** 這個隊員還沒做過最新命令？舊存檔 orderAt=0，不會突然翻舊帳。 */
+  public boolean unseenBy(long seenAt){return orderAt>seenAt;}}
+ /** 批次造兵的稱呼：照組織走，賽博保全不會冒出魔法師。 */
+ public record BatchLook(String captain,String soldier,String mage,String profession){}
+ public static BatchLook batchLook(String orgName){return switch(orgName==null?"":orgName){
+  case "賽博保全"->new BatchLook("保全隊長","保全","","賽博保全");
+  case "商會護衛"->new BatchLook("護衛隊長","護衛","","護衛");
+  default->new BatchLook("隊長","士兵","魔法師","士兵");};}
  public record Rank(int value,String title){public Rank clamped(){return new Rank(Math.max(0,Math.min(100,value)),clean(title,16));}}
  public static String clean(String s,int max){if(s==null)return "";s=s.replaceAll("[|\\p{Cntrl}]","").strip();return s.length()>max?s.substring(0,max):s;}
  public static String id(String s){s=clean(s,32).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_\\u4e00-\\u9fff-]","_");return s.isBlank()?"org":s;}
@@ -34,7 +47,8 @@ public final class OrgModel {
  public static Org decodeOrg(String s){if(s==null)return null;String[]p=s.split("\\|",-1);if(p.length<2)return null;
    int d=0;try{d=p.length>3?Integer.parseInt(p[3]):0;}catch(Exception ignored){}
    return new Org(id(p[0]),clean(p[1],24),p.length>2?clean(p[2],12):"",Math.max(-1,Math.min(1,d)));}
- public static String encodeSquad(Squad q){return id(q.id())+"|"+id(q.orgId())+"|"+clean(q.name(),24)+"|"+clean(q.leaderUuid(),40)+"|"+clean(q.order(),16);}
+ public static String encodeSquad(Squad q){return id(q.id())+"|"+id(q.orgId())+"|"+clean(q.name(),24)+"|"+clean(q.leaderUuid(),40)+"|"+clean(q.order(),16)+"|"+Math.max(0,q.orderAt())+"|"+clean(q.orderBy(),40)+"|"+clean(q.post(),120);}
  public static Squad decodeSquad(String s){if(s==null)return null;String[]p=s.split("\\|",-1);if(p.length<3)return null;
-   return new Squad(id(p[0]),id(p[1]),clean(p[2],24),p.length>3?clean(p[3],40):"",p.length>4?clean(p[4],16):"FOLLOW");}
+   long at=p.length>5&&p[5].matches("\\d{1,18}")?Long.parseLong(p[5]):0L;
+   return new Squad(id(p[0]),id(p[1]),clean(p[2],24),p.length>3?clean(p[3],40):"",p.length>4?clean(p[4],16):"FOLLOW",at,p.length>6?clean(p[6],40):"",p.length>7?clean(p[7],120):"");}
 }

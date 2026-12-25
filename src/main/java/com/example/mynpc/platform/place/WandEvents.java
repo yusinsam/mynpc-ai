@@ -17,7 +17,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 @EventBusSubscriber(modid = MyNpcMod.MOD_ID)
 public final class WandEvents {
     private WandEvents() {}
-    private static boolean holdingWand(net.minecraft.world.entity.player.Player p) {
+    static boolean holdingWand(net.minecraft.world.entity.player.Player p) {
         return p.getMainHandItem().is(ModItems.PLACE_WAND.get());
     }
     @SubscribeEvent
@@ -60,10 +60,12 @@ public final class WandEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         WandService.clearSession(event.getEntity().getUUID());
+        com.example.mynpc.platform.org.BatonService.forget(event.getEntity().getUUID());
     }
     /** 換維度取消站位指定與角1（綁維度，不跨維度亂設）。 */
     @SubscribeEvent
     public static void onChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         PlaceService.cancelStandMode(event.getEntity().getUUID());
+        if (event.getEntity() instanceof ServerPlayer p) WandService.onDimensionChanged(p);
     }
 }

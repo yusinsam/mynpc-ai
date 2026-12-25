@@ -10,8 +10,9 @@ public final class ClientPayloadHandlers {
     private ClientPayloadHandlers() {
     }
 
-    public static void openCreateGui(boolean canUseAi, String professionsJson) {
-        Minecraft.getInstance().setScreen(new CreateNpcScreen(canUseAi, professionsJson));
+    public static void openCreateGui(com.example.mynpc.platform.network.OpenCreateGuiPayload payload) {
+        Minecraft.getInstance().setScreen(new CreateNpcScreen(
+                payload.canUseAi(), payload.professionsJson(), payload.worldsJson(), payload.relationsJson()));
     }
 
     public static void personaResult(com.example.mynpc.platform.network.PersonaPayloads.Result payload) {
@@ -20,6 +21,8 @@ public final class ClientPayloadHandlers {
             screen.applyRefined(payload.resultJson(), payload.ok());
         }
     }
+
+    public static void batonState(com.example.mynpc.platform.network.BatonPayloads.State payload) { ClientBaton.apply(payload); }
 
     public static void openReviveList(String json) {
         Minecraft.getInstance().setScreen(new ReviveScreen(json));
@@ -80,11 +83,13 @@ public final class ClientPayloadHandlers {
             ClientPlaceSelection.apply(payload.json());
         } else if (mc.screen instanceof PlaceScreen screen) {
             screen.applyResult(payload);
+        } else if ("error".equals(payload.kind()) && mc.player != null) {
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(payload.json()), false); // 畫面關了也要看得到失敗原因
         }
     }
     public static void openEditGui(com.example.mynpc.platform.network.OpenEditGuiPayload payload) {
         Minecraft.getInstance().setScreen(new CreateNpcScreen(
                 payload.npcUuid(), payload.name(), payload.persona(), payload.skinId(),
-                payload.extra(), payload.canUseAi(), payload.professionsJson()));
+                payload.extra(), payload.canUseAi(), payload.professionsJson(), payload.worldsJson(), payload.relationsJson()));
     }
 }

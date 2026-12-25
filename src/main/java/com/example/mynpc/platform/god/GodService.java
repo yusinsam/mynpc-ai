@@ -32,9 +32,16 @@ public final class GodService {
     public static final int PAGE_SIZE = 12;
     private static final Set<UUID> OPEN = new HashSet<>();
     public static final String[] RULE_NAMES =
-            {"gossip", "canDie", "schedule", "retaliate", "patience", "affinityPrice"};
+            {"gossip", "canDie", "schedule", "retaliate", "patience", "affinityPrice",
+             "randomEvents", "social", "idleLines", "particles", "magic"};
     public static final String[] RULE_LABELS =
-            {"八卦傳播", "NPC 可死亡", "作息睡覺", "被攻擊反擊", "耐心消耗", "好感影響價格"};
+            {"八卦傳播", "NPC 可死亡", "作息睡覺", "被攻擊反擊", "耐心消耗", "好感影響價格",
+             "隨機事件", "居民互相聊天", "自言自語", "粒子特效", "魔法與光環"};
+    /** 法則的中文名；不認得就原樣回傳。 */
+    public static String ruleLabel(String name) {
+        int i = java.util.Arrays.asList(RULE_NAMES).indexOf(name);
+        return i < 0 ? name : RULE_LABELS[i];
+    }
 
     private GodService() {}
 
@@ -44,7 +51,7 @@ public final class GodService {
     /** /mynpc god：驗 OP 後開訂閱並送第一份快照。 */
     public static void open(ServerPlayer player) {
         OPEN.add(player.getUUID());
-        sendSnapshot(player, 0, 0, "", "", 1);
+        sendSnapshot(player, 0, 0, "", "", "", 1);
         LOGGER.info("[MyNPC] god view opened player={}", player.getGameProfile().getName());
     }
 
@@ -52,7 +59,7 @@ public final class GodService {
         if (!player.hasPermissions(2)) return;
         OPEN.add(player.getUUID());
         sendSnapshot(player, Math.max(0, Math.min(2, req.kind())),
-                Math.max(0, Math.min(999, req.page())), req.selected(), req.center(), req.seq());
+                Math.max(0, Math.min(999, req.page())), req.selected(), req.center(), req.search(), req.seq());
     }
 
     public static void handleAction(ServerPlayer player, GodPayloads.Action act) {
@@ -90,7 +97,9 @@ public final class GodService {
                         npc.getData().personaPrompt, npc.getSkinId(),
                         com.example.mynpc.platform.spawn.AdvancedOptions.toJson(npc),
                         com.example.mynpc.platform.chat.ChatService.canUseAiEnrich(),
-                        com.example.mynpc.platform.config.PresetStore.professionListJson()));
+                        com.example.mynpc.platform.config.PresetStore.professionListJson(), com.example.mynpc.platform.config.PresetStore.worldListJson(),
+                        com.example.mynpc.platform.relation.RelationService
+                                .choicesJson((ServerLevel) npc.level(), npc.position(), npc)));
             }
             case "rule" -> {
                 NpcRegistryData registry = NpcRegistryData.get(level);
@@ -100,9 +109,9 @@ public final class GodService {
                     LOGGER.info("[MyNPC] world rule {}={} by={}", name, next,
                             player.getGameProfile().getName());
                     player.sendSystemMessage(Component.literal(
-                            "世界法則 " + name + " = " + (next ? "開" : "關")));
+                            "世界法則「" + ruleLabel(name) + "」＝" + (next ? "開" : "關")));
                     // Server 權威回寫：確認快照才翻轉 Client 按鈕
-                    sendSnapshot(player, 0, 0, "", "", act.seq());
+                    sendSnapshot(player, 0, 0, "", "", "", act.seq());
                 }
             }
             case "orgOrder" -> {
@@ -122,7 +131,7 @@ public final class GodService {
                 player.sendSystemMessage(Component.literal(result));
                 LOGGER.info("[MyNPC] god orgOrder player={} org={} squad={} order={} result={}",
                         player.getGameProfile().getName(), p[0], p[1], p[2], result);
-                sendSnapshot(player, 0, 0, "", "", act.seq());
+                sendSnapshot(player, 0, 0, "", "", "", act.seq());
             }
             default -> { }
         }
@@ -140,21 +149,21 @@ public final class GodService {
     }
 
     public static void sendSnapshot(ServerPlayer player, int kind, int page, String selected,
-                                    String center, int seq) {
-        String json = buildSnapshot(player, kind, page, selected, center, seq);
+                                    String center, String search, int seq) {
+        String json = buildSnapshot(player, kind, page, selected, center, search, seq);
         PacketDistributor.sendToPlayer(player, new GodPayloads.Snapshot(json));
     }
 
     /** 快照組裝（主控台 god 指令也用來驗證大小）。 */
     public static String buildSnapshot(ServerPlayer player, int kind, int page, String selected,
-                                       String center, int seq) {
+                                       String center, String search, int seq) {
         ServerLevel level = player == null ? null : player.serverLevel();
-        return buildSnapshot(level, player, kind, page, selected, center, seq);
+        return buildSnapshot(level, player, kind, page, selected, center, search, seq);
     }
 
     /** kind: 0 總覽+法則（輕量）/1 詳情+關係圖/2 年表/3 全部（主控台驗證用）。 */
     public static String buildSnapshot(ServerLevel level, ServerPlayer player, int kind, int page,
-                                       String selected, String center, int seq) {
+                                       String selected, String center, String search, int seq) {
         NpcRegistryData registry = NpcRegistryData.get(level);
         // 同步已載入 NPC 的最新摘要（位置/情緒/耐心）
         for (ServerLevel l : level.getServer().getAllLevels()) {
@@ -165,6 +174,9 @@ public final class GodService {
             }
         }
         List<NpcRegistryData.Entry> all = new ArrayList<>(registry.entries().values());
+        String q = search == null ? "" : search.strip().toLowerCase(java.util.Locale.ROOT);
+        if (!q.isEmpty()) all.removeIf(e -> !e.name.toLowerCase(java.util.Locale.ROOT).contains(q)
+                && !String.valueOf(e.profession).toLowerCase(java.util.Locale.ROOT).contains(q));
         all.sort(Comparator.comparing((NpcRegistryData.Entry e) -> !e.alive)
                 .thenComparing(e -> e.name));
         int total = all.size();

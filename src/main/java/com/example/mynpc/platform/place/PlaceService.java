@@ -108,7 +108,8 @@ public final class PlaceService {
                     new PlaceModel.Pos(pos.getX(), pos.getY(), pos.getZ()))) return pl;
         return null;
     }
-    public static String wandClick(ServerPlayer player, BlockPos pos, boolean radiusMode) {
+    /** 站位指定中點了一格地板。 */
+    public static String wandClick(ServerPlayer player, BlockPos pos) {
         if (!player.hasPermissions(2)) return "認領建築需要管理員權限（單人請先開作弊）";
         boolean hadStand = STAND_MODE.containsKey(player.getUUID());
         StandMode standMode = liveStandMode(player.getUUID());
@@ -142,34 +143,7 @@ public final class PlaceService {
             return "站位設好了：" + who
                     + " 之後就站在 " + feet.toShortString() + "（粉紅標記）";
         }
-        PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
-        String hint = saved == null ? ""
-                : "（這裡已存店面「" + saved.name() + "」，按 N 選「我的店面」直接管理，不用重圈）";
-        if (radiusMode) {
-            Bounds b = new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8));
-            CORNER1.remove(player.getUUID()); // 半徑圈選清掉舊角1，不殘留金色標記誤導
-            PENDING.put(player.getUUID(), new Pending(b,
-                    player.serverLevel().dimension().location().toString()));
-            return "已用中心半徑 8 格圈好（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
-        }
-        Corner corner = CORNER1.remove(player.getUUID());
-        String dim = player.serverLevel().dimension().location().toString();
-        if (corner == null || !corner.dimension().equals(dim)) {
-            CORNER1.put(player.getUUID(), new Corner(pos.immutable(), dim));
-            return "第一個角記好了（金色標記），移動準星會預覽範圍，再點建築對角完成" + hint;
-        }
-        BlockPos first = corner.pos();
-        Bounds b = new Bounds(
-                new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
-                        Math.min(first.getZ(), pos.getZ())),
-                new BlockPos(Math.max(first.getX(), pos.getX()), Math.max(first.getY(), pos.getY()),
-                        Math.max(first.getZ(), pos.getZ())));
-        if (b.max().getX() - b.min().getX() + 1 > PlaceModel.MAX_X
-                || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
-                || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
-            return "圈太大了（最多寬32、高16、深32格），重新點兩個角";
-        PENDING.put(player.getUUID(), new Pending(b, dim));
-        return "圈好了（藍色框就是範圍），不急著進選單：按 N「繼續認領剛圈的建築」再掃描存店" + hint;
+        return "站位指定已經結束了，回店面頁重新點一次站位";
     }
     public static Bounds pending(UUID player) {
         Pending p = PENDING.get(player);
@@ -185,40 +159,41 @@ public final class PlaceService {
         }
         return p.bounds();
     }
-    /** alpha1.5 建築模式左鍵=角1（統一極性，左設定右完成）。 */
-    public static String wandCorner1(ServerPlayer player, BlockPos pos) {
+    /** 同維度才算數的第一角。 */
+    static Optional<BlockPos> cornerIn(UUID player, String dimension) {
+        Corner c = CORNER1.get(player);
+        return c == null || !c.dimension().equals(dimension) ? Optional.empty() : Optional.of(c.pos());
+    }
+    /** 圈到一半和圈好還沒存的都清掉。 */
+    static void clearClaim(UUID player) {
+        CORNER1.remove(player);
+        PENDING.remove(player);
+    }
+    /** 圈房子左鍵＝第一角；重新圈就把上次圈好沒存的放掉。 */
+    static String wandCorner1(ServerPlayer player, BlockPos pos) {
+        clearClaim(player.getUUID());
         CORNER1.put(player.getUUID(), new Corner(pos.immutable(),
                 player.serverLevel().dimension().location().toString()));
         PlaceModel.Place saved = placeAt(player.serverLevel(), pos);
-        return "角1記好了（金色標記），右鍵點建築對角完成圈選"
-                + (saved == null ? "" : "（這裡已存店面「" + saved.name() + "」，不用重圈）");
+        return saved == null ? "" : "這裡已經是「" + saved.name() + "」；要重圈就繼續點對角，存的時候可以選更新它";
     }
-    /** alpha1.5 建築模式右鍵=角2完成圈選。 */
-    public static String wandCorner2(ServerPlayer player, BlockPos pos) {
-        Corner corner = CORNER1.remove(player.getUUID());
+    /** 圈房子右鍵＝對角。太大不收，第一角留著，換近一點再點就好。 */
+    static String wandCorner2(ServerPlayer player, BlockPos pos) {
         String dim = player.serverLevel().dimension().location().toString();
-        if (corner == null || !corner.dimension().equals(dim))
-            return "還沒記角1：先左鍵點建築第一個角，再右鍵點對角";
-        BlockPos first = corner.pos();
-        Bounds b = new Bounds(
-                new BlockPos(Math.min(first.getX(), pos.getX()), Math.min(first.getY(), pos.getY()),
-                        Math.min(first.getZ(), pos.getZ())),
-                new BlockPos(Math.max(first.getX(), pos.getX()), Math.max(first.getY(), pos.getY()),
-                        Math.max(first.getZ(), pos.getZ())));
-        if (b.max().getX() - b.min().getX() + 1 > PlaceModel.MAX_X
-                || b.max().getY() - b.min().getY() + 1 > PlaceModel.MAX_Y
-                || b.max().getZ() - b.min().getZ() + 1 > PlaceModel.MAX_Z)
-            return "圈太大了（最多寬32、高16、深32格），左鍵重新記角1";
-        PENDING.put(player.getUUID(), new Pending(b, dim));
-        return "圈好了（藍色框就是範圍），按 N「繼續認領剛圈的建築」掃描存店";
+        BlockPos first = cornerIn(player.getUUID(), dim).orElse(pos);
+        ClaimBox b = ClaimBox.corners(first.getX(), first.getY(), first.getZ(), pos.getX(), pos.getY(), pos.getZ());
+        if (b.tooBig()) return ClaimText.TOO_BIG + "，右鍵點近一點；第一角還留著";
+        clearClaim(player.getUUID());
+        setPending(player.getUUID(), new Bounds(new BlockPos(b.minX(), b.minY(), b.minZ()),
+                new BlockPos(b.maxX(), b.maxY(), b.maxZ())), dim);
+        return "圈好了，再按一次右鍵認領" + (Math.abs(first.getY() - pos.getY()) < 2 ? "（高度先幫你補成 5 格）" : "");
     }
-    /** alpha1.5 建築模式 Shift+左鍵=中心半徑 8。 */
-    public static String wandRadius(ServerPlayer player, BlockPos pos) {
-        CORNER1.remove(player.getUUID()); // 半徑圈選清舊角1
-        PENDING.put(player.getUUID(), new Pending(
-                new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8)),
-                player.serverLevel().dimension().location().toString()));
-        return "已用中心半徑 8 格圈好（藍色框），按 N「繼續認領剛圈的建築」掃描存店";
+    /** 圈房子 Shift+左鍵＝以這格為中心圈一塊。 */
+    static String wandRadius(ServerPlayer player, BlockPos pos) {
+        clearClaim(player.getUUID());
+        setPending(player.getUUID(), new Bounds(pos.offset(-8, -3, -8), pos.offset(8, 5, 8)),
+                player.serverLevel().dimension().location().toString());
+        return "以這格為中心圈好了，再按一次右鍵認領";
     }
     public static void setPending(UUID player, Bounds b) { setPending(player, b, ""); }
     public static void setPending(UUID player, Bounds b, String dimension) {
@@ -287,19 +262,29 @@ public final class PlaceService {
                 || b instanceof StairBlock || b instanceof RotatedPillarBlock || st.is(BlockTags.PLANKS);
     }
     /** alpha6.7 腰高櫃台：上方空、下方有地板、同類水平鄰居至少一格。
-     * 排除木牆（上方還有木板）、屋頂（下方空）、樹幹（下方原木）。 */
+     * 排除木牆（上方還有木板）、屋頂（下方空）、樹幹（下方原木）。
+     * 屋頂下面掛著燈或壓在石牆上時「下方有地板」擋不住，所以旁邊同高度還要有地方站人。 */
     private static boolean isWaistCounter(ServerLevel level, BlockPos pos, BlockState st) {
         if (!level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()) return false;
         BlockState below = level.getBlockState(pos.below());
         if (below.getCollisionShape(level, pos.below()).isEmpty() || isCounterBlock(below)
                 && (below.getBlock() instanceof RotatedPillarBlock || below.is(BlockTags.PLANKS))) return false;
         for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL)
-            if (isCounterBlock(level.getBlockState(pos.relative(d)))) return true;
+            if (isCounterBlock(level.getBlockState(pos.relative(d)))) return standsBeside(level, pos);
+        return false;
+    }
+    private static boolean standsBeside(ServerLevel level, BlockPos pos) {
+        for (BlockPos p : BlockPos.betweenClosed(pos.offset(-1, 0, -1), pos.offset(1, 0, 1)))
+            if (!p.equals(pos) && isFlatStand(level, p)) return true;
         return false;
     }
 
     /** 槽位健康：方塊消失=MISSING、頭頂兩格被堵=BLOCKED；資料保留不刪。 */
     public static PlaceModel.Place refreshStatus(ServerLevel level, PlaceModel.Place place) {
+        return refreshStatus(level, place, true);
+    }
+    /** rescan=false 只看現有槽位好不好用，不整間重掃（定期檢查用）。 */
+    private static PlaceModel.Place refreshStatus(ServerLevel level, PlaceModel.Place place, boolean rescan) {
         List<PlaceModel.Slot> slots = new ArrayList<>();
         for (PlaceModel.Slot s : place.slots()) {
             BlockPos pos = new BlockPos(s.pos().x(), s.pos().y(), s.pos().z());
@@ -329,15 +314,18 @@ public final class PlaceService {
                         && !level.getBlockState(pos.above(2)).getCollisionShape(level, pos.above(2)).isEmpty())
                     // 家具槽位：上方兩格全堵=家具被埋住用不了（只堵一格還能站旁邊用）
                     status = PlaceModel.SlotStatus.BLOCKED;
+                else if (s.type() == PlaceModel.SlotType.COUNTER && s.label() != null && s.label().contains("原木")
+                        && !standsBeside(level, pos)) status = PlaceModel.SlotStatus.BLOCKED; // 舊存檔把屋頂存成櫃台的，不再派人去
                 else status = PlaceModel.SlotStatus.OK;
             }
             slots.add(s.withStatus(status));
         }
         // alpha6.7 既有場所自癒：補掃原木櫃台槽（舊掃描不認原木，店主被派去外圍柵欄）
-        if (slots.size() < PlaceModel.MAX_SLOTS) {
+        if (rescan && slots.size() < PlaceModel.MAX_SLOTS) {
             var found = scan(level, new Bounds(
                     new BlockPos(place.min().x(), place.min().y(), place.min().z()),
                     new BlockPos(place.max().x(), place.max().y(), place.max().z())));
+            if (found.skipped() == 0) PlaceData.get(level).markScanned(place.id(), level.getGameTime());
             for (var c : found.candidates()) {
                 if (c.type() != PlaceModel.SlotType.COUNTER || !c.label().contains("原木")) continue;
                 if (slots.stream().anyMatch(sl -> sl.type() == c.type() && sl.pos().equals(c.pos()))) continue;
@@ -349,12 +337,30 @@ public final class PlaceService {
         }
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(), place.dimension(),
                 place.min(), place.max(), slots, place.noRandomEvents());
-        PlaceData.get(level).put(updated);
+        if (!updated.equals(PlaceData.get(level).place(place.id()))) PlaceData.get(level).put(updated);
         return updated;
     }
 
     public static Path archetypeDir() {
         return Paths.get("config", "mynpc", "archetypes");
+    }
+    /** 存過的居民範本（自己做過的＋範例包放進來的），新的在前；壞檔跳過並記 log。 */
+    public static String archetypeListJson() {
+        com.google.gson.JsonArray out = new com.google.gson.JsonArray();
+        if (Files.isDirectory(archetypeDir())) {
+            try (var files = Files.list(archetypeDir())) {
+                for (Path f : files.filter(p -> p.toString().endsWith(".json") && Files.isRegularFile(p))
+                        .sorted(java.util.Comparator.comparingLong((Path p) -> p.toFile().lastModified()).reversed())
+                        .limit(40).toList()) {
+                    RoleArchetype.Archetype a = Files.size(f) > 65536 ? null : RoleArchetype.fromJson(Files.readString(f));
+                    if (a == null) LOGGER.warn("[MyNPC] archetype unreadable file={}", f.getFileName());
+                    else out.add(com.google.gson.JsonParser.parseString(RoleArchetype.toJson(a)));
+                }
+            } catch (java.io.IOException e) {
+                LOGGER.warn("[MyNPC] archetype list failed: {}", e.toString());
+            }
+        }
+        return out.toString();
     }
     /** 存藍圖（零座標）；檔名 sanitize 擋路徑穿越。 */
     public static String saveArchetype(RoleArchetype.Archetype a) {
@@ -720,7 +726,7 @@ public final class PlaceService {
     }
     /** 平坦地板站位：腳下完整方塊（頂面齊平）、腳與頭兩格全空、無液體，
      * 半磚/樓梯/柵欄/牆/床/門等家具頂一律不合格。 */
-    public static boolean isFlatStand(ServerLevel level, BlockPos feet) {
+    public static boolean isFlatStand(net.minecraft.world.level.Level level, BlockPos feet) {
         if (!level.hasChunk(feet.getX() >> 4, feet.getZ() >> 4)) return false;
         BlockPos floorPos = feet.below();
         var floor = level.getBlockState(floorPos);
@@ -756,6 +762,17 @@ public final class PlaceService {
     /** 把已有 NPC 綁進已儲存的場所上班（不用重創）。睡覺另外選：
      * HOME=回自己家（homePlaceId 指定住家場所，空=沿用既有住家不覆蓋）、
      * WORK=明確住店裡、NONE=不指定不睡商店。預設沿用既有住家，沒有就 NONE。 */
+    /** 場所中央站得住的那一格；沒綁場所、不同維度或整棟都沒地板就是空的。 */
+    public static Optional<BlockPos> floorCenter(ServerLevel level, String placeId) {
+        var p = placeId == null || placeId.isBlank() ? null : PlaceData.get(level).place(placeId);
+        if (p == null || !level.dimension().location().toString().equals(p.dimension())) return Optional.empty();
+        int x = (p.min().x() + p.max().x()) / 2, z = (p.min().z() + p.max().z()) / 2;
+        for (int y = p.min().y(); y <= p.max().y(); y++) {
+            BlockPos c = new BlockPos(x, y, z);
+            if (CustomNpc.isSafeStandCell(level, c)) return Optional.of(c);
+        }
+        return Optional.empty();
+    }
     public static String bindExisting(ServerLevel level, CustomNpc npc,
                                       PlaceModel.Place place, PlaceModel.Role role) {
         PlaceModel.SleepMode def = "HOME".equals(npc.getSleepMode())
@@ -996,7 +1013,7 @@ public final class PlaceService {
         // alpha6.7 站位離指派槽太遠（舊掃描派去柵欄）也自癒重排，不等玩家重派
         boolean stale = false;
         if (!dup) {
-            var fresh = refreshStatus(level, pl);
+            var fresh = refreshStatus(level, pl, PlaceData.get(level).scanDue(pl.id(), level.getGameTime()));
             var slot = slotForNpc(level, fresh, npc);
             if (slot.isPresent() && (slot.get().label() == null
                     || !slot.get().label().startsWith("手動站位:"))) {
@@ -1208,6 +1225,13 @@ public final class PlaceService {
         o.addProperty("dutyLabel", PlaceModel.dutyModeLabel(dutyMode));
         BlockPos stand = primaryStand(n);
         o.addProperty("stand", stand == null ? "未指定" : stand.toShortString());
+        var standStatus = BindingHealth.stand(level, n);
+        var bedStatus = BindingHealth.bed(level, n);
+        var routeStatus = BindingHealth.route(level, n);
+        o.addProperty("binding", standStatus.label("站位") + (stand == null ? "" : " " + stand.toShortString())
+                + (bedStatus.state() == com.example.mynpc.core.BindingStatus.State.NONE ? "" : "｜" + bedStatus.label("床"))
+                + (routeStatus.state() == com.example.mynpc.core.BindingStatus.State.NONE ? "" : "｜" + routeStatus.label("巡邏路線")));
+        o.addProperty("broken", standStatus.broken() || bedStatus.broken() || routeStatus.broken());
         var sc = n.getSchedule();
         o.addProperty("schedule", dutyMode == PlaceModel.DutyMode.RESIDENT
                 ? "晚上站崗・白天休息"
@@ -1220,7 +1244,43 @@ public final class PlaceService {
         o.addProperty("homeLabel", dutyMode == PlaceModel.DutyMode.RESIDENT ? "常駐，不用住家"
                 : "WORK".equals(n.getSleepMode()) ? "住店裡"
                 : home != null ? "住家：" + home.name() : "住家：無");
+        o.add("duties", dutiesJson(n, o, standStatus, bedStatus, routeStatus));
         return o;
+    }
+
+    /** 人員職責頁四個分頁的文字；前面加「!」代表要玩家處理，畫面標橘色。 */
+    private static JsonObject dutiesJson(CustomNpc n, JsonObject m, com.example.mynpc.core.BindingStatus stand,
+                                         com.example.mynpc.core.BindingStatus bed, com.example.mynpc.core.BindingStatus route) {
+        var p = n.profile();
+        boolean watch = n.isNightWatch(), routed = n.getRoutePoints().size() >= 2;
+        String title = m.get("jobTitle").getAsString();
+        JsonObject d = new JsonObject();
+        d.add("WORK", lines("職位：" + (title.isBlank() ? "未指定" : title) + "（" + n.getProfessionName() + "）",
+                "時間：" + m.get("schedule").getAsString(), routed ? "站位：不固定，照巡邏路線走" : mark(stand, "站位"),
+                n.getRoutePoints().isEmpty() ? "巡邏路線：沒有設定" : mark(route, "巡邏路線") + "，共 " + n.getRoutePoints().size() + " 點"));
+        d.add("NIGHT", watch ? lines("晚上站崗，白天休息", routed ? mark(route, "巡邏路線") : mark(stand, "哨點"),
+                "怪物：" + Math.round(p.aggroRange()) + " 格內會打，追到 " + Math.round(p.nightLeash()) + " 格",
+                "不受歡迎的玩家：" + p.nightTier().label + "（不會攻擊玩家）")
+                : lines("他不守夜。要守夜，回成員表按「改派」選夜哨",
+                n.canFight() ? "他會打架，可以當夜哨" : "他不會打架，不能當夜哨"));
+        d.add("SLEEP", watch ? lines("夜哨晚上不睡覺") : lines(m.get("homeLabel").getAsString(), mark(bed, "床"),
+                p.bedMode() == com.example.mynpc.core.BehaviorProfile.BedMode.STRICT_OWNER
+                        ? "只睡自己的床，被占就在旁邊等" : "自己的床被占會換別張",
+                "都沒空床時，在床邊或靠牆休息"));
+        d.add("SOCIAL", lines("交易：" + (n.canTrade() ? "可以" : "不做"),
+                "僱傭：" + (n.isPlaceBound() ? "在店裡上班，不能僱用" : n.canHire() ? "可以" : "不接"),
+                "復活別人：" + (n.canRevive() ? "可以" : "不會"), "認識 " + n.getRelations().size() + " 個人"));
+        return d;
+    }
+
+    private static String mark(com.example.mynpc.core.BindingStatus s, String what) {
+        return (s.broken() ? "!" : "") + s.label(what);
+    }
+
+    private static JsonArray lines(String... text) {
+        JsonArray a = new JsonArray();
+        for (String t : text) a.add(t);
+        return a;
     }
     private static String tickHour(int tick) {
         int hour = Math.floorMod(tick / 1000 + 6, 24);

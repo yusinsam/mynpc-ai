@@ -2,9 +2,10 @@
   "entity.mynpc.npc": "自訂 NPC",
   "item.mynpc.place_wand": "✨ 認領魔杖（圈房子・點站位）",
   "screen.mynpc.place.title": "存好這間店",
-  "screen.mynpc.place.scan": "掃描建築找家具",
+  "screen.mynpc.place.scan": "重新掃描",
   "screen.mynpc.place.apply": "存好這間店（之後再派人）",
   "screen.mynpc.place.spawn": "確認，讓他住進來",
   "key.mynpc.menu": "MyNPC 選單",
-  "key.categories.mynpc": "MyNPC"
+  "key.categories.mynpc": "MyNPC",
+  "item.mynpc.command_baton": "⚔ 指揮棒（指揮兵團）"
 }

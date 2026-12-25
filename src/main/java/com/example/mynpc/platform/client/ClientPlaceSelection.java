@@ -1,103 +1,143 @@
 package com.example.mynpc.platform.client;
 
 import com.example.mynpc.MyNpcMod;
-import com.example.mynpc.platform.registry.ModItems;
+import com.example.mynpc.core.ClaimBox;
+import com.example.mynpc.core.WandMode;
+import com.example.mynpc.platform.place.PlaceService;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import org.joml.Vector3f;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** 魔杖選區視覺化（alpha1.2）：粒子邊框讓玩家直觀看到圈了哪裡。
- * 第一角點後：金色角點標記＋綠色預覽框跟著準星即時變；
- * 蹲下拿魔杖指建築：黃色半徑 8 預覽框；圈好/認領套用後藍框顯示 6 秒。 */
+/**
+ * 認領魔杖在世界裡畫的線：金框＝已認領（附店名）、藍框＝圈好還沒存（黃色那面可以推拉）、
+ * 綠框＝點對角的預覽（太大變紅）、紫格＝巡邏點、綠／紅格＝這裡能不能站、粉紅格＝剛設好的站位。
+ */
 @EventBusSubscriber(modid = MyNpcMod.MOD_ID, value = Dist.CLIENT)
 public final class ClientPlaceSelection {
-    private static BlockPos corner = null;
-    private static BlockPos appliedMin = null, appliedMax = null;
-    private static long appliedUntil = 0;
-    private static BlockPos standMark = null;
-    private static long standUntil = 0;
-    private static long tick = 0;
     private ClientPlaceSelection() {}
 
-    public static void apply(String json) {
-        try {
-            var o = JsonParser.parseString(json).getAsJsonObject();
-            String mode = o.has("mode") ? o.get("mode").getAsString() : "";
-            if ("corner".equals(mode)) {
-                corner = new BlockPos(o.get("x").getAsInt(), o.get("y").getAsInt(), o.get("z").getAsInt());
-            } else if ("applied".equals(mode)) {
-                corner = null;
-                appliedMin = new BlockPos(o.get("minX").getAsInt(), o.get("minY").getAsInt(), o.get("minZ").getAsInt());
-                appliedMax = new BlockPos(o.get("maxX").getAsInt(), o.get("maxY").getAsInt(), o.get("maxZ").getAsInt());
-                appliedUntil = System.currentTimeMillis() + 6000;
-            } else if ("stand".equals(mode)) {
-                standMark = new BlockPos(o.get("x").getAsInt(), o.get("y").getAsInt(), o.get("z").getAsInt());
-                standUntil = System.currentTimeMillis() + 10000;
-            } else if ("clear".equals(mode)) {
-                corner = null; appliedMin = appliedMax = null;
-            }
-        } catch (Exception ignored) {}
+    private static final class Marks {
+        ClaimBox applied;
+        BlockPos stand;
+        long appliedUntil, standUntil;
+    }
+    private static final Marks M = new Marks();
+
+    static void apply(String json) {
+        JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+        String mode = o.get("mode").getAsString();
+        if ("applied".equals(mode)) {
+            M.applied = new ClaimBox(o.get("minX").getAsInt(), o.get("minY").getAsInt(), o.get("minZ").getAsInt(),
+                    o.get("maxX").getAsInt(), o.get("maxY").getAsInt(), o.get("maxZ").getAsInt());
+            M.appliedUntil = System.currentTimeMillis() + 6000;
+        } else if ("stand".equals(mode)) {
+            M.stand = new BlockPos(o.get("x").getAsInt(), o.get("y").getAsInt(), o.get("z").getAsInt());
+            M.standUntil = System.currentTimeMillis() + 10000;
+        }
     }
 
     @SubscribeEvent
-    public static void onTick(ClientTickEvent.Post event) {
-        tick++;
+    public static void onRenderLevel(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || tick % 4 != 0) return;
-        boolean wand = mc.player.getMainHandItem().is(ModItems.PLACE_WAND.get());
-        if (!wand && System.currentTimeMillis() > appliedUntil) { corner = null; return; }
-        // 已套用藍框
-        if (appliedMin != null && System.currentTimeMillis() <= appliedUntil)
-            box(mc, appliedMin, appliedMax, 0.2f, 0.6f, 1.0f);
-        if (standMark != null && System.currentTimeMillis() <= standUntil)
-            marker(mc, standMark, 1.0f, 0.3f, 0.9f); // 粉紅站位標記
-        if (!wand) return;
-        BlockPos hit = mc.hitResult instanceof BlockHitResult bhr ? bhr.getBlockPos() : null;
-        if (corner != null) {
-            marker(mc, corner, 1.0f, 0.8f, 0.1f); // 金色第一角
-            if (hit != null) box(mc, min(corner, hit), max(corner, hit), 0.2f, 1.0f, 0.3f); // 綠預覽
-        } else if (mc.player.isShiftKeyDown() && hit != null) {
-            box(mc, hit.offset(-8, -3, -8), hit.offset(8, 5, 8), 1.0f, 0.9f, 0.2f); // 黃半徑預覽
+        long now = System.currentTimeMillis();
+        boolean wand = ClientWand.holding();
+        if (mc.level == null || !wand && now > M.appliedUntil && now > M.standUntil) return;
+        Vec3 cam = event.getCamera().getPosition();
+        PoseStack pose = event.getPoseStack();
+        var buffers = mc.renderBuffers().bufferSource();
+        pose.pushPose();
+        pose.translate(-cam.x, -cam.y, -cam.z);
+        VertexConsumer lines = buffers.getBuffer(RenderType.lines());
+        if (M.applied != null && now < M.appliedUntil) box(pose, lines, M.applied, 0.06D, 0.35F, 1.0F, 0.45F);
+        if (M.stand != null && now < M.standUntil) spot(pose, lines, M.stand, 1.0F, 0.4F, 0.9F);
+        if (wand) drawWand(mc, pose, lines);
+        buffers.endBatch(RenderType.lines());
+        ClaimBox draft = ClientWand.draft();
+        if (wand && draft != null && ClientWand.mode() == WandMode.PLACE && ClientWand.aimed().face() >= 0) {
+            AABB face = face(draft, ClientWand.aimed().face(), cam);
+            LevelRenderer.addChainedFilledBoxVertices(pose, buffers.getBuffer(RenderType.debugFilledBox()),
+                    face.minX, face.minY, face.minZ, face.maxX, face.maxY, face.maxZ, 1.0F, 0.85F, 0.25F, 0.28F);
+            buffers.endBatch(RenderType.debugFilledBox());
+        }
+        if (wand) for (ClientWand.Saved s : ClientWand.places()) name(mc, pose, buffers, event.getCamera(), s);
+        pose.popPose();
+        buffers.endBatch();
+    }
+
+    private static void drawWand(Minecraft mc, PoseStack pose, VertexConsumer lines) {
+        for (ClientWand.Saved s : ClientWand.places()) box(pose, lines, s.box(), 0.03D, 1.0F, 0.78F, 0.25F);
+        BlockPos at = ClientWand.aimed().pos();
+        WandMode mode = ClientWand.mode();
+        if (mode == WandMode.PLACE) {
+            ClaimBox corner = ClientWand.corner(), preview = ClientWand.preview();
+            if (at != null) LevelRenderer.renderLineBox(pose, lines, new AABB(at).inflate(0.004D), 1.0F, 1.0F, 1.0F, 0.8F);
+            if (corner != null) {
+                boolean ok = !preview.tooBig();
+                box(pose, lines, preview, 0.04D, ok ? 0.3F : 1.0F, ok ? 1.0F : 0.25F, ok ? 0.4F : 0.2F);
+                box(pose, lines, corner, 0.02D, 1.0F, 0.85F, 0.2F);
+            } else if (ClientWand.draft() != null) box(pose, lines, ClientWand.draft(), 0.05D, 0.3F, 0.8F, 1.0F);
+        } else if (mode == WandMode.SPOT || mode == WandMode.ROUTE) {
+            for (BlockPos p : ClientWand.route()) spot(pose, lines, p, 0.75F, 0.4F, 1.0F);
+            if (at == null) return;
+            BlockPos feet = !PlaceService.isFlatStand(mc.level, at.above()) && PlaceService.isFlatStand(mc.level, at) ? at : at.above();
+            boolean ok = PlaceService.isFlatStand(mc.level, feet); // 和 Server 同一套判定，亮綠燈就一定點得下去
+            spot(pose, lines, feet, ok ? 0.3F : 1.0F, ok ? 1.0F : 0.25F, ok ? 0.4F : 0.2F);
         }
     }
-    private static BlockPos min(BlockPos a, BlockPos b) {
-        return new BlockPos(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()));
+
+    private static void box(PoseStack pose, VertexConsumer lines, ClaimBox b, double grow, float r, float g, float bl) {
+        LevelRenderer.renderLineBox(pose, lines, new AABB(b.minX(), b.minY(), b.minZ(), b.maxX() + 1, b.maxY() + 1, b.maxZ() + 1).inflate(grow), r, g, bl, 1.0F);
     }
-    private static BlockPos max(BlockPos a, BlockPos b) {
-        return new BlockPos(Math.max(a.getX(), b.getX()), Math.max(a.getY(), b.getY()), Math.max(a.getZ(), b.getZ()));
+    /** 一個人站的位置：腳下一片加上一個人高的框，遠遠也看得到。 */
+    private static void spot(PoseStack pose, VertexConsumer lines, BlockPos p, float r, float g, float b) {
+        LevelRenderer.renderLineBox(pose, lines, new AABB(p.getX() + 0.1D, p.getY() + 0.02D, p.getZ() + 0.1D, p.getX() + 0.9D, p.getY() + 0.1D, p.getZ() + 0.9D), r, g, b, 1.0F);
+        LevelRenderer.renderLineBox(pose, lines, new AABB(p.getX() + 0.3D, p.getY() + 0.1D, p.getZ() + 0.3D, p.getX() + 0.7D, p.getY() + 1.8D, p.getZ() + 0.7D), r, g, b, 0.7F);
     }
-    private static void marker(Minecraft mc, BlockPos p, float r, float g, float b) {
-        var dust = new DustParticleOptions(new Vector3f(r, g, b), 1.4f);
-        for (int i = 0; i <= 4; i++)
-            mc.level.addParticle(dust, p.getX() + 0.5, p.getY() + i * 0.5, p.getZ() + 0.5, 0, 0, 0);
+
+    /** 可以推拉的那一面。人在框裡面時往內縮一格多，不然會被牆擋住看不到。 */
+    private static AABB face(ClaimBox b, int face, Vec3 eye) {
+        AABB all = new AABB(b.minX(), b.minY(), b.minZ(), b.maxX() + 1, b.maxY() + 1, b.maxZ() + 1);
+        double out = all.contains(eye) ? -1.05D : 0.05D;
+        return switch (face) {
+            case 0 -> new AABB(all.minX, all.minY - out, all.minZ, all.maxX, all.minY - out + 0.01D, all.maxZ);
+            case 1 -> new AABB(all.minX, all.maxY + out, all.minZ, all.maxX, all.maxY + out + 0.01D, all.maxZ);
+            case 2 -> new AABB(all.minX, all.minY, all.minZ - out, all.maxX, all.maxY, all.minZ - out + 0.01D);
+            case 3 -> new AABB(all.minX, all.minY, all.maxZ + out, all.maxX, all.maxY, all.maxZ + out + 0.01D);
+            case 4 -> new AABB(all.minX - out, all.minY, all.minZ, all.minX - out + 0.01D, all.maxY, all.maxZ);
+            default -> new AABB(all.maxX + out, all.minY, all.minZ, all.maxX + out + 0.01D, all.maxY, all.maxZ);
+        };
     }
-    /** 12 條邊粒子框（步長 1 格，大框自動放寬步長防粒子爆量）。 */
-    private static void box(Minecraft mc, BlockPos mn, BlockPos mx, float r, float g, float b) {
-        var dust = new DustParticleOptions(new Vector3f(r, g, b), 1.2f);
-        double x0 = mn.getX(), y0 = mn.getY(), z0 = mn.getZ();
-        double x1 = mx.getX() + 1, y1 = mx.getY() + 1, z1 = mx.getZ() + 1;
-        double step = Math.max(1.0, Math.max(x1 - x0, Math.max(y1 - y0, z1 - z0)) / 24.0);
-        for (double x = x0; x <= x1; x += step) {
-            edge(mc, dust, x, y0, z0); edge(mc, dust, x, y1, z0);
-            edge(mc, dust, x, y0, z1); edge(mc, dust, x, y1, z1);
-        }
-        for (double y = y0; y <= y1; y += step) {
-            edge(mc, dust, x0, y, z0); edge(mc, dust, x1, y, z0);
-            edge(mc, dust, x0, y, z1); edge(mc, dust, x1, y, z1);
-        }
-        for (double z = z0; z <= z1; z += step) {
-            edge(mc, dust, x0, y0, z); edge(mc, dust, x1, y0, z);
-            edge(mc, dust, x0, y1, z); edge(mc, dust, x1, y1, z);
-        }
-    }
-    private static void edge(Minecraft mc, DustParticleOptions dust, double x, double y, double z) {
-        mc.level.addParticle(dust, x, y, z, 0, 0, 0);
+
+    private static void name(Minecraft mc, PoseStack pose, MultiBufferSource.BufferSource buffers, Camera cam, ClientWand.Saved s) {
+        double x = (s.box().minX() + s.box().maxX() + 1) / 2.0D, y = s.box().maxY() + 1.9D, z = (s.box().minZ() + s.box().maxZ() + 1) / 2.0D;
+        double dist = Math.sqrt(cam.getPosition().distanceToSqr(x, y, z));
+        float scale = 0.025F * (float) Math.max(1.0D, Math.min(5.0D, dist / 7.0D)); // 遠的放大一點，不然看不清
+        String text = "🏪 " + s.name() + (s.people() > 0 ? "・" + s.people() + " 人" : "・還沒派人");
+        pose.pushPose();
+        pose.translate(x, y, z);
+        pose.mulPose(cam.rotation());
+        pose.scale(scale, -scale, scale);
+        float left = -mc.font.width(text) / 2.0F;
+        // 底色會蓋在同一次畫的字上面，所以先畫底、再畫字
+        mc.font.drawInBatch(text, left, 0, 0x20FFE08A, false, pose.last().pose(), buffers, Font.DisplayMode.SEE_THROUGH, 0xA0171A1F, 0xF000F0);
+        buffers.endBatch();
+        mc.font.drawInBatch(text, left, 0, 0xFFFFE08A, false, pose.last().pose(), buffers, Font.DisplayMode.SEE_THROUGH, 0, 0xF000F0);
+        buffers.endBatch();
+        pose.popPose();
     }
 }

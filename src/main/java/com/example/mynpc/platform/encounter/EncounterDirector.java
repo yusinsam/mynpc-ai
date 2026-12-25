@@ -4,6 +4,7 @@ import com.example.mynpc.core.EncounterLines;
 import com.example.mynpc.core.EncounterPolicy;
 import com.example.mynpc.core.PlaceModel;
 import com.example.mynpc.platform.entity.CustomNpc;
+import com.example.mynpc.platform.entity.Wallet;
 import com.example.mynpc.platform.place.PlaceData;
 import com.example.mynpc.platform.relation.NpcRegistryData;
 import com.example.mynpc.platform.relation.RelationService;
@@ -70,6 +71,7 @@ long farSinceTick = -1;
 boolean engagedAnnounced;
 long lastStageTick = -1;
 boolean rewarded;
+boolean robbing;
 }
 
 private static final Map<String, Event> EVENTS = new LinkedHashMap<>();
@@ -440,7 +442,10 @@ boolean victimAlive = ev.victim!= null
 && level.getEntity(ev.victim) instanceof CustomNpc vn && vn.isAlive();
 boolean anyHostileAlive = ev.hostiles.stream().anyMatch(h ->
 level.getEntity(h) instanceof CustomNpc hn && hn.isAlive() &&!hn.isRemoved());
-if (!victimAlive) resolve(level, ev, false, L("ambush_victim_down", "受害者倒下了……劫匪搶了東西跑了。"), 0, owner);
+// 走遠後受害者可能只是沒載入，不等於倒下，不能算玩家見死不救
+if (!victimAlive && dist > EncounterPolicy.FAR_DESPAWN_DIST) LOGGER.debug("[MyNPC] encounter victim out of sight id={}", ev.id);
+else if (!victimAlive) resolve(level, ev, false, L("ambush_victim_down", "受害者倒下了……劫匪搶了東西跑了。"), 0, owner);
+else if (!anyHostileAlive && ev.robbing) resolve(level, ev, false, L("ambush_rob_done", "劫匪倒下，你把錢袋收走，連受害者的那份也沒還。"), 6, owner);
 else if (!anyHostileAlive) resolve(level, ev, true, L("ambush_robbers_gone", "劫匪被打跑了！受害者連聲道謝。"), 4, owner);
 else stageAmbush(level, ev, now);
 }
@@ -457,7 +462,7 @@ if (next == EncounterPolicy.Phase.DEPARTING && ev.phase!= EncounterPolicy.Phase.
 ev.departStartTick = now;
 ev.phase = next;
 if (ev.phase == EncounterPolicy.Phase.DONE) { finish(level, ev); return;}
-if (ev.phase == EncounterPolicy.Phase.ENGAGED &&!ev.engagedAnnounced && owner!= null) {
+if (ev.phase == EncounterPolicy.Phase.ENGAGED &&!ev.engagedAnnounced &&!ev.resolved && owner!= null) {
 ev.engagedAnnounced = true;
 say(level, ev, openingLine(ev.skeleton));
 sendOptions(owner, ev);
@@ -533,7 +538,7 @@ switch (ev.skeleton) {
 case AMBUSH_RESCUE -> {
 out.add(new Option("help", lines().option("help", "拔刀相助")));
 out.add(new Option("pay", lines().option("pay", "給 3 綠寶石打發劫匪")));
-out.add(new Option("rob", lines().option("rob", "反搶劫匪")));
+out.add(new Option("rob", lines().option("rob", "反搶劫匪（拿得多，但會傳出去）")));
 out.add(new Option("ignore", lines().option("ignore", "漠視離開")));
 }
 case ASK_OR_TRADE -> {
@@ -582,31 +587,13 @@ say(player.serverLevel(), ev, openingLine(ev.skeleton));
 sendOptions(player, ev);
 }
 
-private static boolean takeEmeralds(ServerPlayer player, int count) {
-int have = 0;
-for (ItemStack st: player.getInventory().items)
-if (st.is(Items.EMERALD)) have += st.getCount();
-if (have < count) return false;
-int left = count;
-for (ItemStack st: player.getInventory().items) {
-if (left <= 0) break;
-if (st.is(Items.EMERALD)) {
-int take = Math.min(left, st.getCount());
-st.shrink(take); left -= take;
-}
-}
-return true;
-}
-
-private static void giveItem(ServerPlayer player, ItemStack stack) {
-if (!player.getInventory().add(stack)) player.drop(stack, false);
-}
-
 private static void resolve(ServerLevel level, Event ev, boolean success, String line,
 int wantedEmeralds, ServerPlayer player) {
 if (ev.resolved) return;
 ev.resolved = true;
 ev.success = success;
+// 事情了結就收手：付了錢或走開後，劫匪不該繼續打受害者
+for (UUID h: ev.hostiles) if (level.getEntity(h) instanceof CustomNpc robber) robber.setTarget(null);
 // 解決後留 60 秒邀請/道別窗口；漠視類由 choose 縮短
 ev.departAtTick = level.getGameTime() + 60L * 20;
 say(level, ev, line);
@@ -615,7 +602,7 @@ long day = level.getDayTime() / 24000L;
 int[] daily = NpcRegistryData.get(level).encounterDaily(player.getUUID(), day);
 int give = EncounterPolicy.rewardEmeralds(wantedEmeralds, daily[1], daily[0]);
 if (give > 0) {
-giveItem(player, new ItemStack(Items.EMERALD, give));
+Wallet.give(player, Items.EMERALD, give);
 NpcRegistryData.get(level).addEncounterReward(player.getUUID(), day, give);
 ev.rewarded = true;
 player.sendSystemMessage(Component.literal(L("reward_given", "獲得謝禮 {count} 綠寶石。").replace("{count}", String.valueOf(give))));
@@ -623,8 +610,29 @@ player.sendSystemMessage(Component.literal(L("reward_given", "獲得謝禮 {coun
 player.sendSystemMessage(Component.literal(L("reward_capped", "今日謝禮已達上限，對方改以道謝代替。")));
 }
 }
+if (player!= null) spreadWord(level, ev, success, player);
 if (player!= null && success) sendOptions(player, ev);
 LOGGER.info("[MyNPC] encounter resolve id={} success={} line={}", ev.id, success, line);
+}
+
+/** 幫了路人、或眼看有人被搶卻走開，都會被居民傳開；其他結局沒什麼好說的。 */
+private static void spreadWord(ServerLevel level, Event ev, boolean success, ServerPlayer player) {
+UUID about = ev.victim!= null? ev.victim: ev.invitable!= null? ev.invitable
+: ev.actors.stream().findFirst().orElse(null);
+if (about == null ||!(level.getEntity(about) instanceof CustomNpc actor) ||!actor.isAlive()) return;
+String name = actor.getNpcName();
+if (!success) {
+if (ev.skeleton == EncounterPolicy.Skeleton.AMBUSH_RESCUE)
+RelationService.recordEvent(level, "encounter-ignore", -1, player.getUUID(), actor, 2, ev.robbing
+? L("gossip_robbed", "玩家趁亂把{name}的錢也拿走了").replace("{name}", name)
+: L("gossip_ignored", "玩家看到{name}被搶卻走開了").replace("{name}", name));
+return;
+}
+RelationService.recordEvent(level, "encounter-help", 1, player.getUUID(), actor, 2, (switch (ev.skeleton) {
+case AMBUSH_RESCUE -> L("gossip_rescued", "玩家從劫匪手上救了{name}");
+case ASK_OR_TRADE -> L("gossip_guided", "玩家幫了路過的{name}");
+case DISPUTE -> L("gossip_mediated", "玩家幫{name}擺平了一場爭執");
+}).replace("{name}", name));
 }
 
 /** 玩家點選項（指令入口已驗證玩家身分；這裡再驗事件/距離/狀態）。 */
@@ -656,11 +664,11 @@ for (UUID h: ev.hostiles)
 if (level.getEntity(h) instanceof CustomNpc robber)
 robber.setTarget(player);
 say(level, ev, L("ambush_help", "劫匪轉向你：「想多管閒事？」打跑他們！"));
-if ("rob".equals(option)) ev.rewarded = false;
+ev.robbing = "rob".equals(option);
 return L("ambush_help_return", "劫匪盯上你了——打跑或打倒他們即可解決。");
 }
 case "pay" -> {
-if (player!= null &&!takeEmeralds(player, 3))
+if (player!= null &&!Wallet.take(player, Items.EMERALD, 3))
 return L("ambush_pay_no_money", "你身上沒有 3 顆綠寶石。");
 resolve(level, ev, true, L("ambush_pay_done", "劫匪拿了錢罵罵咧咧地走了，受害者鬆了一口氣。"), 0, player);
 return L("ambush_pay_return", "已給 3 綠寶石打發劫匪。");
@@ -680,9 +688,9 @@ resolve(level, ev, true, L("ask_guide", "旅人聽懂了方向，塞給你一點
 return L("ask_guide_return", "你指了路。");
 }
 case "buy" -> {
-if (player!= null &&!takeEmeralds(player, 2))
+if (player!= null &&!Wallet.take(player, Items.EMERALD, 2))
 return L("ask_buy_no_money", "你身上沒有 2 顆綠寶石。");
-if (player!= null) giveItem(player, new ItemStack(Items.BREAD, 3));
+if (player!= null) Wallet.give(player, Items.BREAD, 3);
 resolve(level, ev, true, L("ask_buy_done", "你買下乾糧，旅人有盤纏繼續趕路了。"), 0, player);
 return L("ask_buy_return", "買到 3 個麵包。");
 }

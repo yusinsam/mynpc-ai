@@ -14,18 +14,17 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** alpha1.5 編輯魔杖（5 模式）：診斷/建築/點位/路線/綁定，預設診斷防誤觸。
- * Ctrl+滾輪切模式、Shift+右鍵空氣開快選面板、診斷模式左鍵選 NPC。
- * 只讀座標不改任何方塊；OP2 才有效。左鍵防破壞/防打人見 WandEvents。 */
+/** 認領魔杖：圈房子、認領店面、點站位。一般玩家的點擊由 ClientWand 攔下、送「指到哪一格」；
+ * 這裡的 useOn／use 是 Client 沒攔到時的後備。只讀座標不改任何方塊；OP2 才有效。 */
 public class PlaceWandItem extends Item {
     public PlaceWandItem(Properties props) { super(props); }
     /** 附魔光效：一眼跟木棍區分（不用真附魔，砂輪剝不掉）。 */
     @Override public boolean isFoil(ItemStack stack) { return true; }
     @Override public void appendHoverText(ItemStack stack, TooltipContext ctx,
             java.util.List<Component> lines, net.minecraft.world.item.TooltipFlag flag) {
-        lines.add(Component.literal("Ctrl＋滾輪切模式（看狀態/圈房子/設站位/巡邏路線/派人上班）"));
-        lines.add(Component.literal("左鍵設定、右鍵移除（站位與alpha1.3相反）"));
-        lines.add(Component.literal("Shift+右鍵空氣快選面板（復原在面板裡）"));
+        lines.add(Component.literal("對房子按右鍵：自動圈好；再按一次：認領"));
+        lines.add(Component.literal("對已認領的店按右鍵：派人、點站位、改名"));
+        lines.add(Component.literal("Ctrl+滾輪：換模式　Shift+右鍵：選單和復原"));
     }
     @Override public InteractionResult useOn(UseOnContext ctx) {
         // 只認主手：副手拿魔杖不觸發，也不擋主手物品正常使用

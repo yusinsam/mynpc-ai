@@ -98,20 +98,18 @@ class GuiAuditTest {
         assertFalse(src.contains("（點切換）"), "點切換循環按又回來了");
         assertFalse(src.contains("hasShiftDown"), "人數 +1/-1 點按又回來了");
         assertTrue(src.contains("new MenuScreen(true)"), "返回應回「我的人」門");
-        // 版面公式鏡像 OrgScreen.rowH/gap/headerH/panelH：Scale2/3/4 與矮視窗不爆版
-        for (int h : new int[]{540, 360, 270, 220, 180}) {
-            int rowH = h >= 340 ? 20 : h >= 240 ? 17 : 14;
-            int gap = h >= 240 ? 4 : 3;
-            int headerH = h < 240 ? 18 : 30;
-            int pad = h < 240 ? 6 : 12;
-            int panelH = pad + headerH + 8 * rowH + 7 * gap + pad;
-            int top = Math.max(4, (h - panelH) / 2);
-            assertTrue(top + panelH <= h - 4, "Org 爆版 h=" + h + " panelH=" + panelH);
-            assertTrue(rowH >= 14, "列高太矮點不到 h=" + h);
+        assertTrue(src.contains("ArmyLayout.compute(width, height"), "兵團畫面沒用共用版面算式");
+        // Scale2/3/4 與矮視窗：不爆版、各區不重疊、名單至少兩列
+        for (int h : new int[]{540, 360, 270, 245, 240, 220, 180}) for (int sw : new int[]{640, 427, 325}) for (int rows : new int[]{0, 1, 4, 12}) {
+            var l = ArmyLayout.compute(sw, h, rows);
+            String at = sw + "x" + h + " rows=" + rows + " " + l;
+            assertTrue(l.top() >= 4 && l.top() + l.h() <= h - 4, "爆版 " + at);
+            assertTrue(l.visible() >= 2 && l.rowH() >= 14, at);
+            assertTrue(l.bodyY() >= l.tabsY() + l.rowH() && l.orderY(0) >= l.listY(l.visible()), at);
+            assertTrue(l.statusY() >= l.orderY(2) + l.rowH() && l.bottomY() >= l.statusY() + 10, at);
+            assertTrue(l.bottomY() + l.rowH() <= l.top() + l.h(), "底排出界 " + at);
+            assertTrue(l.bodyY() + 3 * (l.rowH() + l.gap()) + l.rowH() <= l.statusY(), "造兵頁壓到狀態字 " + at);
         }
-        // 公式字串鎖定：改 OrgScreen 版面公式必須同步上面鏡像，否則此斷言先爆
-        assertTrue(src.contains("height >= 340 ? 20 : height >= 240 ? 17 : 14"));
-        assertTrue(src.contains("pad() + headerH() + ROWS * rowH() + (ROWS - 1) * gap() + pad()"));
     }
 
     @Test void createNpcConfirmAndPanelWidthGuards() throws Exception {

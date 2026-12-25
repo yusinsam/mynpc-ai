@@ -17,6 +17,22 @@ else w += 9;
 }
 return w;
 }
+/** 用全形空白隔開的一段段提示：整段一起換行，不會把「右鍵：選單」拆成兩半。單段就太長才切。 */
+public static List<String> phrases(String s, int maxWidth) {
+List<String> out = new ArrayList<>();
+String line = "";
+for (String part : (s == null ? "" : s).split("　+")) {
+if (part.isBlank()) continue;
+String joined = line.isEmpty() ? part : line + "　" + part;
+if (estWidth(joined) <= maxWidth) { line = joined; continue; }
+if (!line.isEmpty()) out.add(line);
+List<String> cut = wrap(part, maxWidth);
+out.addAll(cut.subList(0, cut.size() - 1));
+line = cut.get(cut.size() - 1);
+}
+if (!line.isEmpty()) out.add(line);
+return out;
+}
 public static List<String> wrap(String s, int maxWidth) {
 List<String> out = new ArrayList<>();
 if (s == null || s.isBlank() || maxWidth <= 0) return out;

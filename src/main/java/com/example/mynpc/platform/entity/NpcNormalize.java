@@ -193,7 +193,7 @@ public final class NpcNormalize {
         boolean priestLike = "priest".equals(tag.getString("ProfessionId"))
                 || "priest_anser".equals(tag.getString("TemplateId"))
                 || tag.getString("Profession").contains("牧師");
-        if (priestLike) {
+        if (priestLike && !tag.getBoolean("InteractionsCustomized")) { // 玩家明確勾過交易/僱傭就照他的
             if (!"priest".equals(tag.getString("ProfessionId"))) { tag.putString("ProfessionId", "priest"); r.add("priestFix"); }
             if (!tag.getBoolean("CanRevive")) { tag.putBoolean("CanRevive", true); r.add("priestFix"); }
             if (tag.getBoolean("CanTrade")) { tag.putBoolean("CanTrade", false); r.add("priestFix"); }
@@ -662,7 +662,7 @@ public final class NpcNormalize {
         ListTag trades = tag.getList("Trades", Tag.TAG_COMPOUND);
         ListTag kept = new ListTag();
         for (Tag el : trades) {
-            if (kept.size() >= 16) { r.add("tradeTrimmed"); continue; }
+            if (kept.size() >= com.example.mynpc.core.TradeCsvPolicy.MAX_TRADES) { r.add("tradeTrimmed"); continue; }
             CompoundTag t = (CompoundTag) el;
             if (t.getString("BuyItem").isBlank() || t.getString("SellItem").isBlank()) {
                 r.add("tradeDropped");
@@ -695,7 +695,7 @@ public final class NpcNormalize {
             kept.add(t);
         }
         // 1.16.2：舊存檔的林好補上牛奶桶交易（新預設有、舊活體不會自動長出來）
-        if ("merchant_ama".equals(tag.getString("TemplateId")) && kept.size() < 16
+        if ("merchant_ama".equals(tag.getString("TemplateId")) && kept.size() < com.example.mynpc.core.TradeCsvPolicy.MAX_TRADES
                 && kept.stream().noneMatch(el -> "minecraft:milk_bucket".equals(
                         ((CompoundTag) el).getString("SellItem")))) {
             CompoundTag milk = new CompoundTag();

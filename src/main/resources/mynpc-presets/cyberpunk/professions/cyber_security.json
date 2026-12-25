@@ -5,13 +5,7 @@
   "canTrade": false,
   "defaultBehavior": "PATROL",
   "depth": {
-    "growthRate": 2,
-    "grudgeSensitivity": 2,
     "patienceMax": 45,
-    "skills": {
-      "combat": 3,
-      "guard": 3
-    },
     "temperament": 2
   },
   "equipment": {

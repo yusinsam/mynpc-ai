@@ -70,7 +70,12 @@ public record EconomyPreset(List<TradeDef> trades, List<QuestDef> quests,
     /** 任務鏈：requiresQuestId=前置（完成才解鎖，空=無）；nextQuestId=完成後自動接的下一段（空=鏈尾）。 */
     public record QuestDef(String id, ItemDef need, ItemDef reward, int affinity,
                            int cooldownDays, String title,
-                           String requiresQuestId, String nextQuestId) {
+                           String requiresQuestId, String nextQuestId,
+                           String offerLine, String completeLine) {
+        public QuestDef(String id, ItemDef need, ItemDef reward, int affinity, int cooldownDays,
+                        String title, String requiresQuestId, String nextQuestId) {
+            this(id, need, reward, affinity, cooldownDays, title, requiresQuestId, nextQuestId, "", "");
+        }
         public QuestDef(String id, ItemDef need, ItemDef reward, int affinity,
                         int cooldownDays, String title) {
             this(id, need, reward, affinity, cooldownDays, title, "", "");
@@ -81,7 +86,11 @@ public record EconomyPreset(List<TradeDef> trades, List<QuestDef> quests,
                     Math.max(1, Math.min(30, cooldownDays)),
                     title == null ? "" : title.strip(),
                     requiresQuestId == null ? "" : requiresQuestId.strip(),
-                    nextQuestId == null ? "" : nextQuestId.strip());
+                    nextQuestId == null ? "" : nextQuestId.strip(), line(offerLine), line(completeLine));
+        }
+        private static String line(String s) {
+            String t = s == null ? "" : s.strip();
+            return t.length() > 120 ? t.substring(0, 120) : t;
         }
         public boolean hasNext() { return nextQuestId != null && !nextQuestId.isBlank(); }
         public boolean hasRequires() { return requiresQuestId != null && !requiresQuestId.isBlank(); }

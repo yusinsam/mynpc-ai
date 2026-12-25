@@ -1,6 +1,7 @@
 package com.example.mynpc.core;
 import java.util.*;
 /** alpha1.16 單一權威狀態機：一隻 NPC 同時恰好一個主狀態。
+ * INVARIANT 主狀態只由 decide() 決定，其他系統只能查 canDo，不得另存一份「正在做什麼」。
  * 優先序 危機>僱傭>互動>勤務作息>待機。發話/交易/僱傭/睡覺/移動/攻擊全查 canDo，
  * 不再各系統存一份布林互打。純邏輯，L1/L2 共用。
  * 真行為接線（CustomNpc）：openTrade/tradeClosedReason 查 TRADE、hireRefusal 查 HIRE

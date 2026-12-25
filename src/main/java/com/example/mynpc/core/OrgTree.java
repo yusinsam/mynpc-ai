@@ -132,9 +132,18 @@ public final class OrgTree {
 
     // ---- 上帝下令 ----
 
-    /** 合法命令：FOLLOW=召集（跟隨下令者）、STAY=待命、PATROL=巡邏。未知命令不靜默當 FOLLOW。 */
+    /**
+     * 合法命令：FOLLOW=召集（跟隨下令者）、STAY=待命（守在現在站的地方）、PATROL=在附近巡邏、
+     * MOVE=去指定地點列隊守著（要附地點）、REST=解散照作息。未知命令不靜默當 FOLLOW。
+     */
     public static boolean validOrder(String order) {
-        return "FOLLOW".equals(order) || "STAY".equals(order) || "PATROL".equals(order);
+        return "FOLLOW".equals(order) || "STAY".equals(order) || "PATROL".equals(order)
+                || "MOVE".equals(order) || "REST".equals(order);
+    }
+
+    /** 這個命令要人留在位子上：日夜都守，不照作息去睡。 */
+    public static boolean holdsPosition(String order) {
+        return "STAY".equals(order) || "MOVE".equals(order);
     }
 
     public static String orderLabel(String order) {
@@ -142,6 +151,8 @@ public final class OrgTree {
             case "FOLLOW" -> "召集";
             case "STAY" -> "待命";
             case "PATROL" -> "巡邏";
+            case "MOVE" -> "守點";
+            case "REST" -> "解散";
             default -> "未下令";
         };
     }
