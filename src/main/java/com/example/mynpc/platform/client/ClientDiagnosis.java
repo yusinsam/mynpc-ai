@@ -6,7 +6,6 @@ import com.example.mynpc.platform.entity.CustomNpc;
 import com.example.mynpc.platform.network.PlacePayloads;
 import com.example.mynpc.platform.registry.ModItems;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.phys.EntityHitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -18,8 +17,7 @@ import java.util.UUID;
 /** Slice 1 一行診斷 HUD：OP 手持魔杖、準星指 NPC（<=16格），Server 回一行白話。
  * 節流：C2S 最小間隔 5 ticks，目標改變也受節流（延到間隔滿才送，不連發）；
  * 同目標每 10 ticks 刷新。目標消失立刻清 line，不留舊診斷。
- * 顯示分工：魔杖操作訊息走聊天（PlaceWandItem sendSystemMessage），
- * 診斷走 HUD 頂部，兩者不互蓋。 */
+ * 顯示分工：魔杖提示框在最上面，診斷接在它下面，兩者不互蓋。 */
 @EventBusSubscriber(modid = MyNpcMod.MOD_ID, value = Dist.CLIENT)
 public final class ClientDiagnosis {
     private static final int MIN_INTERVAL_TICKS = 5;
@@ -48,9 +46,8 @@ public final class ClientDiagnosis {
         if (mc.screen != null) { clear(); return; }
         if (!mc.player.getMainHandItem().is(ModItems.PLACE_WAND.get())) { clear(); return; }
         UUID target = null;
-        if (mc.hitResult instanceof EntityHitResult ehr
-                && ehr.getEntity() instanceof CustomNpc npc
-                && mc.player.distanceTo(npc) <= 16.0D) target = npc.getUUID();
+        CustomNpc npc = ClientWand.aimed().npc();
+        if (npc != null && mc.player.distanceTo(npc) <= 16.0D) target = npc.getUUID();
         if (target == null) { clear(); return; }
         boolean changed = !target.equals(lastTarget);
         long sinceSent = tick - lastSentTick;
@@ -72,8 +69,8 @@ public final class ClientDiagnosis {
         int w = mc.getWindow().getGuiScaledWidth();
         var lines = HudText.wrap(line, Math.max(80, w - 16));
         int tw = Math.min(lines.stream().mapToInt(mc.font::width).max().orElse(0), w - 12);
-        int y = ClientWand.hudBottom + 2;
-        g.fill(w / 2 - tw / 2 - 6, y, w / 2 + tw / 2 + 6, y + lines.size() * 11 + 5, 0xA0000000);
+        int y = ClientWand.hudBottom() + 2;
+        UiComponents.panel(g, w / 2 - tw / 2 - 8, y, tw + 16, lines.size() * 11 + 5, 0);
         for (int i = 0; i < lines.size(); i++)
             g.drawString(mc.font, lines.get(i), w / 2 - mc.font.width(lines.get(i)) / 2, y + 3 + i * 11, 0xFFFFFF);
     }

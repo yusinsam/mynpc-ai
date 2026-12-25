@@ -14,6 +14,7 @@ import java.util.List;
 public final class HireGuardPolicy {
     private HireGuardPolicy() {}
 
+    // INVARIANT 放棄(22) 必須大於鎖定(18)：兩個數字一靠近，傭兵就會在邊界上反覆鎖定又放棄。
     public static final double LOCK_RANGE = 18.0;        // 威脅距僱主 <=18 才鎖
     public static final double ACQUIRE_RANGE = 18.0;     // 主動索敵只打僱主 18 格內
     public static final double ABANDON_TARGET_RANGE = 22.0; // 目標距僱主 >22 放棄
@@ -33,6 +34,11 @@ public final class HireGuardPolicy {
     public static boolean canTeleportCatchUp(boolean employerOnGround, boolean employerFallFlying,
                                              boolean employerInWater, boolean landingSafe) {
         return employerOnGround && !employerFallFlying && !employerInWater && landingSafe;
+    }
+
+    /** 合約結束後做回受僱前的事；沒紀錄或原本就在跟人，回空字串＝用職業預設。 */
+    public static String behaviorAfterHire(String before) {
+        return before == null || "FOLLOW".equals(before) ? "" : before;
     }
 
     // ---- 僱主誤傷滑窗（1.16.4 方案一）----

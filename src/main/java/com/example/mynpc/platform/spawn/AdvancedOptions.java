@@ -30,26 +30,36 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                               String secretTopic, String secretEvade, String factionId,
                               String weaknesses, String behavior, String behaviorModules,
                               Depth.Schedule schedule, List<EconomyPreset.TradeDef> trades,
-                              String skinModel, Interactions interactions, Integer maxHealth,
-                              List<String> notices) {
+                              String skinModel, String localSkin, String worldId, Interactions interactions, Integer maxHealth,
+                              java.util.Map<String, String> relations, List<String> notices) {
     /** 1.15 身分互動多選：四開關獨立可同時開；null=封包沒帶（依職業預設不覆寫）。 */
     public record Interactions(boolean trade, boolean hire, boolean quest, boolean revive) {}
+    // relations=null 表示沒改關係；有值時只含玩家改過的人（對方 UUID → RelationKinds 種類）
     // schedule/trades=null 表示封包沒帶（依職業預設不覆寫）；trades 空清單=明確不賣
 
     /** weaknesses=null 表示封包沒帶欄位（舊 GUI）：不覆寫既有弱點，凱怕水保底不壞。 */
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final AdvancedOptions DEFAULT =
-            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null, List.of());
+            new AdvancedOptions("villager", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null, null, null, null, List.of());
+
+    /** 內容讀不懂。和 DEFAULT 分開，呼叫端才不會把「讀不懂」當成「全部改回預設」。 */
+    public static final AdvancedOptions BROKEN =
+            new AdvancedOptions("", List.of(), 65, "", "", "none", null, null, null, null, null, null, null, null, null, null, null, List.of());
 
     public static AdvancedOptions parse(String json) { return parse(json, null); }
 
-    /** player 非 null 時手持上架以 Server 讀主手為準（不信 Client 宣稱的 id）。 */
+    /** 讀不懂時跟玩家說的話；呼叫端不可以拿預設值蓋掉原本的設定。 */
+    public static final String UNREADABLE = "進階設定讀不懂（內容太長或格式壞了），這次沒有套用";
+    /** 「改回跟職業走」的記號：欄位有送、但要伺服器重新照職業推導。 */
+    private static final String FROM_PROFESSION = "PROFESSION";
+
+    /** player 非 null 時手持上架以 Server 讀主手為準（不信 Client 宣稱的 id）。讀不懂回 BROKEN。 */
     public static AdvancedOptions parse(String json,
             net.minecraft.server.level.ServerPlayer player) {
         if (json == null || json.isBlank()) return DEFAULT;
         // 1.13 防呆：extraJson 大小上限，防惡意 client 塞爆
-        if (json.length() > 8192) { LOGGER.warn("[MyNPC] extraJson too large len={}", json.length()); return DEFAULT; }
+        if (json.length() > 8192) { LOGGER.warn("[MyNPC] extraJson too large len={}", json.length()); return BROKEN; }
         try {
             JsonObject o = JsonParser.parseString(json).getAsJsonObject();
             String prof = str(o, "professionId");
@@ -71,13 +81,18 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             String skinModel = o.has("skinModel")
                     ? com.example.mynpc.core.SkinModel.sanitize(str(o, "skinModel")).id() : null;
             List<String> notices = new ArrayList<>();
-            List<EconomyPreset.TradeDef> trades = parseTrades(o, player, notices);
+            List<EconomyPreset.TradeDef> trades = parseTrades(o, prof, player, notices);
             return new AdvancedOptions(prof, Traits.sanitize(traits), patience, topic, evade, faction,
                     parseWeaknesses(o), parseBehavior(o), parseModules(o),
                     parseSchedule(o, prof, notices), trades, skinModel,
-                    parseInteractions(o), parseMaxHealth(o), notices);
+                    o.has("localSkin") ? com.example.mynpc.core.LocalSkinPolicy.safeName(str(o, "localSkin")) : null,
+                    parseWorld(o),
+                    parseInteractions(o), parseMaxHealth(o),
+                    o.has("relations") && o.get("relations").isJsonObject()
+                            ? parseRelations(o.getAsJsonObject("relations")) : null, notices);
         } catch (Exception e) {
-            return DEFAULT;
+            LOGGER.warn("[MyNPC] extraJson unreadable: {}", e.toString());
+            return BROKEN;
         }
     }
 
@@ -120,7 +135,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         if (!o.has("behavior")) return null;
         String b = str(o, "behavior").toUpperCase();
         return switch (b) {
-            case "SCHEDULE", "FOLLOW", "PATROL", "STAY", "HOME", "WANDER" -> b;
+            case "SCHEDULE", "FOLLOW", "PATROL", "STAY", "HOME", "WANDER", FROM_PROFESSION -> b;
             default -> null;
         };
     }
@@ -128,6 +143,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
     /** 行為模塊：欄位缺席=null（自動推導）；帶字串（含空=全關）以選單為準，未知 token 丟棄。 */
     private static String parseModules(JsonObject o) {
         if (!o.has("behaviorModules")) return null;
+        if (FROM_PROFESSION.equals(str(o, "behaviorModules"))) return FROM_PROFESSION;
         java.util.Set<String> mods = BehaviorModules.parseCsv(str(o, "behaviorModules"));
         return mods == null ? null : BehaviorModules.toCsv(mods);
     }
@@ -275,7 +291,7 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             LOGGER.warn("[MyNPC] custom trades rejected={}", r.rejected());
         return r.trades();
     }
-    private static List<EconomyPreset.TradeDef> parseTrades(JsonObject o,
+    private static List<EconomyPreset.TradeDef> parseTrades(JsonObject o, String prof,
             net.minecraft.server.level.ServerPlayer player, List<String> notices) {
         if (!o.has("trades") || !o.get("trades").isJsonObject()) return null;
         JsonObject t = o.getAsJsonObject("trades");
@@ -286,7 +302,8 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
             if (tradePreset(preset) == null) {
                 // profession/未知=依職業不覆寫；手持上架跟著被拒要明講，不靜默吞
                 if (handheld) notices.add("手持上架沒套用：交易選了「依職業」就不改交易表，改選自訂再存一次");
-                return null;
+                var pp = "profession".equals(preset) ? PresetStore.profession(prof) : null;
+                return pp == null ? null : pp.trades();
             }
             if ("none".equals(preset.strip().toLowerCase())) {
                 if (handheld) notices.add("手持上架沒套用：交易選了「不賣東西」，改選自訂再存一次");
@@ -378,6 +395,13 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         notices.add("已手持上架「" + id + "」");
     }
 
+    /** 世界觀：沒帶欄位或 id 不存在＝不動原本的；空字串＝玩家選「不指定」。 */
+    private static String parseWorld(JsonObject o) {
+        if (!o.has("worldId")) return null;
+        String id = str(o, "worldId").strip();
+        return id.isEmpty() || com.example.mynpc.platform.config.PresetStore.world(id) != null ? id : null;
+    }
+
     /** 互動多選解析：只認布林欄位，缺欄位當關；整個 interactions 缺席回 null 不覆寫。 */
     private static Interactions parseInteractions(JsonObject o) {
         if (!o.has("interactions") || !o.get("interactions").isJsonObject()) return null;
@@ -393,6 +417,15 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         if (!o.has("maxHealth")) return null;
         try { return Math.max(1, Math.min(200, o.get("maxHealth").getAsInt())); }
         catch (Exception e) { return null; }
+    }
+
+    /** 關係：UUID／種類格式在 core 清洗，對象存不存在由 RelationService 驗。 */
+    private static java.util.Map<String, String> parseRelations(JsonObject rel) {
+        java.util.Map<String, String> raw = new java.util.LinkedHashMap<>();
+        for (var e : rel.entrySet()) {
+            if (e.getValue().isJsonPrimitive()) raw.put(e.getKey(), e.getValue().getAsString());
+        }
+        return com.example.mynpc.core.RelationKinds.sanitize(raw);
     }
 
     private static String str(JsonObject o, String key) {
@@ -424,16 +457,21 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         npc.setFactionId(factionId);
         if (weaknesses != null) npc.setWeaknesses(weaknesses);
         // 1.11 行為模塊＋預設行為（在職業套餐之後套，玩家選的贏過職業預設）
-        if (behaviorModules != null) npc.setBehaviorModules(BehaviorModules.parseCsv(behaviorModules));
+        if (behaviorModules != null) npc.setBehaviorModules(FROM_PROFESSION.equals(behaviorModules)
+                ? null : BehaviorModules.parseCsv(behaviorModules));
         if (behavior != null) {
             try {
-                CustomNpc.Behavior b = CustomNpc.Behavior.valueOf(behavior);
+                CustomNpc.Behavior b = !FROM_PROFESSION.equals(behavior) ? CustomNpc.Behavior.valueOf(behavior)
+                        : prof != null ? CustomNpc.Behavior.valueOf(prof.defaultBehavior())
+                        : CustomNpc.defaultBehavior(npc.getData().profession);
                 // FOLLOW 的目標由呼叫端（創建/編輯的玩家）在 applyTo 後補上
                 npc.setBehavior(b, b == CustomNpc.Behavior.FOLLOW ? npc.getFollowTarget() : null);
             } catch (IllegalArgumentException ignored) { }
         }
         // 1.12 作息/交易自訂在職業套餐之後套（玩家選的贏）；沒帶欄位不覆寫
         if (skinModel != null) npc.setSkinModel(skinModel);
+        if (localSkin != null) npc.setLocalSkin(localSkin);
+        if (worldId != null) npc.setWorldId(worldId);
         if (schedule != null) npc.setSchedule(schedule);
         if (trades != null) npc.setCustomTrades(trades);
         if ("priest".equals(professionId) && interactions == null) {
@@ -448,6 +486,9 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
                     interactions.quest(), interactions.revive());
         }
         if (maxHealth != null) npc.setBaseMaxHealth(maxHealth);
+        if (relations != null && npc.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            com.example.mynpc.platform.relation.RelationService.applyChoices(sl, npc, relations, notices);
+        }
         // 診斷 log：GUI 創建/編輯套職業的實際結果（牧師賣麵包排錯用，一行看穿）
         LOGGER.info("[MyNPC] advanced applied npc={} professionId={} profession={} trades={} canTrade={} canHire={} canQuest={} canRevive={} baseMaxHealth={} health={}/{}",
                 npc.getNpcName(), professionId, npc.getData().profession,
@@ -469,9 +510,13 @@ public record AdvancedOptions(String professionId, List<String> traits, int pati
         o.addProperty("weaknesses", npc.weaknessString());
         o.addProperty("behavior", npc.getBehavior().name());
         // 自動推導不送欄位：編輯存檔後仍依個性/弱點/職業推導，不被預填凍結
+        o.addProperty("temperament", npc.getTemperament()); // 只給畫面算「他會怎麼做」，不收回來
+        o.addProperty("canFight", npc.canFight());
         if (npc.manualBehaviorModulesCsv() != null)
             o.addProperty("behaviorModules", npc.manualBehaviorModulesCsv());
         o.addProperty("skinModel", npc.getSkinModel());
+        o.addProperty("localSkin", npc.getLocalSkin());
+        o.addProperty("worldId", npc.getData().worldId);
         // 1.12 編輯預填：目前作息（小時）與交易表
         Depth.Schedule sc = npc.getSchedule();
         JsonObject sched = new JsonObject();

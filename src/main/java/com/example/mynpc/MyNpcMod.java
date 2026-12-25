@@ -40,6 +40,7 @@ public class MyNpcMod {
             ChatService.clearStaticState();
             PresetStore.clearCache();
             RelationService.clearStaticState();
+            com.example.mynpc.platform.entity.BedLeases.clearStaticState();
             com.example.mynpc.platform.god.GodService.clearStaticState();
             com.example.mynpc.platform.encounter.EncounterDirector.clearStaticState();
             com.example.mynpc.platform.mount.MountService.clearStaticState();

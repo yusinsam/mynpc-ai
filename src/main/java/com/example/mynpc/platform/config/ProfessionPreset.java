@@ -32,7 +32,7 @@ public record ProfessionPreset(String id, String name, String defaultBehavior, i
                 temperament == null ? null : Math.max(0, Math.min(4, temperament)),
                 schedule == null ? null : schedule.clamped(),
                 idleLines == null ? List.of() : idleLines.stream().limit(8).toList(),
-                trades == null ? List.of() : trades.stream().limit(16).map(EconomyPreset.TradeDef::clamped).toList(),
+                trades == null ? List.of() : trades.stream().limit(24).map(EconomyPreset.TradeDef::clamped).toList(),
                 quests == null ? List.of() : quests.stream().limit(8).map(EconomyPreset.QuestDef::clamped).toList(),
                 hire == null ? null : hire.clamped(),
                 hireLines == null ? Map.of() : Map.copyOf(hireLines),

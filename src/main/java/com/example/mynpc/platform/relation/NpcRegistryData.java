@@ -166,6 +166,25 @@ public final class NpcRegistryData extends SavedData {
             default -> true;
         };
     }
+    /** 隔離模式開啟前本來就開著的法則；null=現在沒在隔離。存檔，重開遊戲後也能還原。 */
+    private java.util.Set<String> beforeIsolate = null;
+
+    /** 進隔離模式；已經在隔離中就不重記，免得把「全關」當成原狀。 */
+    public void isolate() {
+        if (beforeIsolate == null) beforeIsolate = com.example.mynpc.core.IsolatePolicy.remember(this::rule);
+        com.example.mynpc.core.IsolatePolicy.isolated().forEach(this::setRule);
+        setDirty();
+    }
+
+    /** 離開隔離模式：只打開原本就開著的。沒在隔離中回 false，什麼都不動。 */
+    public boolean endIsolate() {
+        if (beforeIsolate == null) return false;
+        com.example.mynpc.core.IsolatePolicy.restored(beforeIsolate).forEach(this::setRule);
+        beforeIsolate = null;
+        setDirty();
+        return true;
+    }
+
     public boolean setRule(String name, boolean value) {
         switch (name) {
             case "gossip" -> ruleGossip = value;
@@ -243,13 +262,13 @@ public final class NpcRegistryData extends SavedData {
     }
 
     /**
-     * 新增事實；同玩家同類型同天只產生一條（防刷，設計 2.3）。
+     * 新增事實；同玩家同類型同天只產生一條（防刷，設計 2.3）。死亡按人分開算，同一天走了兩個人都要有人知道。
      * 回傳新事實或 null（被防刷擋下）。
      */
     public Fact addFact(String type, int polarity, UUID playerUuid, String playerName,
                         String subjectUuid, String subjectName, String subjectTemplateId,
                         long day, int heat, String description) {
-        String key = playerUuid + "|" + type + "|" + day;
+        String key = playerUuid + "|" + type + ("death".equals(type) ? "|" + subjectUuid : "") + "|" + day;
         if (dailyFactKeys.contains(key)) return null;
         dailyFactKeys.add(key);
         dailyFactKeys.removeIf(k -> !k.endsWith("|" + day) && !k.endsWith("|" + (day - 1)));
@@ -392,6 +411,7 @@ public final class NpcRegistryData extends SavedData {
         rules.putBoolean("IdleLines", ruleIdleLines);
         rules.putBoolean("Particles", ruleParticles);
         rules.putBoolean("Magic", ruleMagic);
+        if (beforeIsolate != null) rules.putString("BeforeIsolate", String.join(",", beforeIsolate));
         tag.put("WorldRules", rules);
         ListTag optOut = new ListTag();
         encounterOptOut.forEach(u -> optOut.add(StringTag.valueOf(u)));
@@ -493,6 +513,8 @@ public final class NpcRegistryData extends SavedData {
         }
         CompoundTag rules = tag.getCompound("WorldRules");
         if (!rules.isEmpty()) {
+            if (rules.contains("BeforeIsolate")) data.beforeIsolate =
+                    new java.util.LinkedHashSet<>(java.util.List.of(rules.getString("BeforeIsolate").split(",")));
             data.ruleGossip = !rules.contains("Gossip") || rules.getBoolean("Gossip");
             data.ruleCanDie = !rules.contains("CanDie") || rules.getBoolean("CanDie");
             data.ruleSchedule = !rules.contains("Schedule") || rules.getBoolean("Schedule");

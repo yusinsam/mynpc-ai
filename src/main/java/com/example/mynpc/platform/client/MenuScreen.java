@@ -59,7 +59,7 @@ public class MenuScreen extends Screen {
             labelList = new ArrayList<>(List.of(
                     "👁 看全部的人（編輯・關係・世界法則）",
                     "➕ 做新人（人卡：名字・人設・工作）",
-                    "⚔ 組織兵團（批次造兵・下命令）",
+                    "⚔ 兵團（造兵・下令・拿指揮棒）",
                     "← 回三個門",
                     "關閉（Esc）"));
             actionList = new ArrayList<>(List.of("god", "create", "org_ui", "back_people", ""));
@@ -67,7 +67,7 @@ public class MenuScreen extends Screen {
             labelList = new ArrayList<>(List.of(
                     "🏪 我的場所（圈建築・派人上班）",
                     "👤 我的人（看全部・做新人・兵團）",
-                    "✨ 領取城鎮魔杖（圈建築・點站位）",
+                    "✨ 拿認領魔杖（圈房子・點站位）",
                     advancedOpen ? "▾ 進階工具（收起）" : "▸ 進階工具",
                     "關閉（Esc）"));
             actionList = new ArrayList<>(List.of(
@@ -85,7 +85,7 @@ public class MenuScreen extends Screen {
         String[] actions = actionList.toArray(String[]::new);
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
-            Button b = Button.builder(Component.literal(labels[i]), btn -> {
+            Button b = UiButton.of(Component.literal(labels[i]), btn -> {
                 if (labels[idx].startsWith("▸") || labels[idx].startsWith("▾")) {
                     advancedOpen = !advancedOpen; scrollOffset = 0; init(); return;
                 }
@@ -100,7 +100,8 @@ public class MenuScreen extends Screen {
                 if ("org_ui".equals(actions[idx])) { net.minecraft.client.Minecraft.getInstance().setScreen(new OrgScreen()); return; }
                 PacketDistributor.sendToServer(new MenuPayloads.Action(actions[idx], ""));
                 onClose();
-            }).bounds(x, l.rowY(i, scrollOffset), bw, l.rowH()).build();
+            }).bounds(x, l.rowY(i, scrollOffset), bw, l.rowH())
+                    .kind(labels[i].startsWith("⭐") ? UiButton.Kind.PRIMARY : null).build();
             rowButtons.add(b);
             addRenderableWidget(b);
         }
@@ -215,11 +216,11 @@ public class MenuScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         int cx = this.width / 2;
         MenuLayout.Layout l = layout();
-        g.fill(panelX(), l.panelTop(), panelX() + panelW(),
-                l.panelTop() + l.panelH(), 0xB0000000);
-        // 按鈕只畫在可視區內，上下不溢出壓標題/提示
+        renderBackground(g, mouseX, mouseY, partialTick);
+        UiComponents.panel(g, panelX(), l.panelTop(), panelW(), l.panelH(), 31);
+        // 按鈕只畫在可視區內，上下不溢出壓標題/提示。不走 super.render：它會在裁切區裡再畫一次背景
         g.enableScissor(panelX(), l.viewportTop(), panelX() + panelW(), l.viewportBottom());
-        super.render(g, mouseX, mouseY, partialTick);
+        for (Button b : rowButtons) b.render(g, mouseX, mouseY, partialTick);
         g.disableScissor();
         g.drawCenteredString(font, "MyNPC v" + com.example.mynpc.MyNpcMod.VERSION + " beta",
                 cx, l.panelTop() + 7, 0xFFFFFF);
@@ -267,6 +268,7 @@ public class MenuScreen extends Screen {
                 "6. 他會記得你說過的話，也會聽說村裡發生的事。",
                 "7. 他死了找牧師付綠寶石請回來，記憶還在（牧師不賣東西）。",
                 "8. 我的人 → 看全部的人：全部 NPC、關係和世界法則。",
+                "9. 我的人 → 兵團：造兵、拿指揮棒。左鍵跟我來，右鍵指地點守著、指怪物集火。",
                 "AI 回話需要金鑰：config/mynpc.properties 填 Gemini 金鑰，",
                 "沒填也能玩，只是回話比較笨（簡易模式）。",
         };
@@ -317,16 +319,19 @@ public class MenuScreen extends Screen {
         protected void init() {
             clearWidgets();
             int cx = this.width / 2;
-            addRenderableWidget(Button.builder(Component.literal("← 回選單"),
+            addRenderableWidget(UiButton.of(Component.literal("← 回選單"),
                     b -> net.minecraft.client.Minecraft.getInstance().setScreen(parent))
                     .bounds(cx - 60, panelTop() + panelH() - 30, 120, 20).build());
+        }
+        @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
+            super.renderBackground(g, mouseX, mouseY, pt);
+            UiComponents.panel(g, this.width / 2 - panelW() / 2, panelTop(), panelW(), panelH(), 0);
         }
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             int cx = this.width / 2;
             int top = panelTop();
             int pw = panelW();
-            g.fill(cx - pw / 2, top, cx + pw / 2, top + panelH(), 0xC0000000);
             super.render(g, mouseX, mouseY, partialTick);
             java.util.List<String> wrapped = wrappedLines();
             int vis = visibleLines();
@@ -336,7 +341,7 @@ public class MenuScreen extends Screen {
             for (int i = scroll; i < Math.min(wrapped.size(), scroll + vis); i++) {
                 String line = wrapped.get(i);
                 g.drawString(font, line, cx - pw / 2 + 12, y,
-                        i == 0 ? 0xFFFFFF : 0xE0E0E0);
+                        i == 0 ? 0xFFE08A : 0xE0E0E0);
                 y += lineH();
             }
             g.disableScissor();

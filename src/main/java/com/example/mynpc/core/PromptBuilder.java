@@ -19,7 +19,7 @@ public record Reply(String say, Action action) {}
 * 組 system prompt。任何一段是空的就跳過，不留空標題。
 * @param worldPrompt 世界觀（歷史、勢力、魔法/科技規則…），可為空
 * @param npc 這隻 NPC 的定義
-* @param memorySummary 記憶摘要（200 字內），可為空
+* @param memorySummary 記憶摘要（400 字內），可為空
 */
 public static String buildSystemPrompt(String worldPrompt, NpcData npc, String memorySummary) {
 return buildSystemPrompt(worldPrompt, npc, memorySummary, "");
@@ -70,6 +70,10 @@ if (say!= null &&!say.isBlank()) {
 return new Reply(say, parseAction(m.get("action")));
 }
 }
+// 回覆被截斷時 JSON 收不了尾：撈出已經講完的那段話，不把一串符號念給玩家聽
+var cutOff = java.util.regex.Pattern.compile("\"say\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)").matcher(text);
+if (cutOff.find()) return new Reply(cutOff.group(1).replace("\\n", " ").replace("\\\"", "\"").strip(), Action.NONE);
+if (start == 0) return new Reply("", Action.NONE);
 return new Reply(text, Action.NONE);
 }
 

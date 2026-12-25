@@ -38,8 +38,7 @@ class Regression7NaturalDayTest {
         assertTrue(NightPolicy.nightGuardActive(true, false, true, 13000));
         assertTrue(NightPolicy.nightGuardActive(true, false, true, 18000));
         // 追太遠放棄回哨點，不被引走
-        assertFalse(PlaceModel.nightWatchShouldAbandon(PlaceModel.NIGHT_WATCH_LEASH_RANGE));
-        assertTrue(PlaceModel.nightWatchShouldAbandon(PlaceModel.NIGHT_WATCH_LEASH_RANGE + 1));
+        assertEquals(PlaceModel.NIGHT_WATCH_LEASH_RANGE, BehaviorProfile.DEFAULT.nightLeash());
         // 狀態機：站崗/巡邏可攻擊，不可交易/僱傭/睡覺
         for (PrimaryState s : new PrimaryState[]{PrimaryState.GUARD_POST, PrimaryState.GUARD_PATROL}) {
             assertTrue(NpcStateMachine.canDo(s, Action.ATTACK), s.name());

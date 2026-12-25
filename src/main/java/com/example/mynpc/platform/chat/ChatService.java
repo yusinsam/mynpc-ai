@@ -232,7 +232,19 @@ public final class ChatService {
     }
 
     /** NPC 被 remove 時清掉他的全部對話狀態。 */
+    /** NPC 不在了：正在跟他講話的人都關畫面並說原因，不留下按了沒反應的按鈕。 */
+    public static void closeAllFor(CustomNpc npc, String why) {
+        if (npc.getServer() == null) return;
+        for (var en : java.util.Map.copyOf(PENDING).entrySet()) {
+            ServerPlayer player = en.getValue().equals(npc.getUUID())
+                    ? npc.getServer().getPlayerList().getPlayer(en.getKey()) : null;
+            if (player == null || !forceCloseUi(player, npc)) continue;
+            player.sendSystemMessage(Component.literal("（" + sanitize(npc.getNpcName(), 32) + why + "，對話結束）"));
+        }
+    }
+
     public static void onNpcRemoved(CustomNpc npc) {
+        closeAllFor(npc, "離開了");
         UUID id = npc.getUUID();
         GENERATION.merge(id, 1L, Long::sum);
         MEMORY.forget(id.toString());
@@ -715,8 +727,12 @@ public final class ChatService {
         while (!CALL_TIMES.isEmpty() && now - CALL_TIMES.peekFirst() > 3600_000L) {
             CALL_TIMES.pollFirst();
         }
-        boolean degraded = CALL_TIMES.size() >= hourlyLimit;
-        if (!degraded) {
+        // 沒勾「可以跟他自由聊天」的店員、小隊裡的一般士兵：只講簡單回話，不花 AI 額度
+        final boolean simpleTalk = !npc.isFreeAiChat() || npc.isUnit();
+        boolean degraded = simpleTalk || CALL_TIMES.size() >= hourlyLimit;
+        if (simpleTalk) {
+            LOGGER.debug("[MyNPC] simple talk only npc={}", data.name);
+        } else if (!degraded) {
             CALL_TIMES.addLast(now);
         } else {
             LOGGER.warn("[MyNPC] hourly limit reached limit={} degraded to mock npc={}", hourlyLimit, data.name);
@@ -735,7 +751,7 @@ public final class ChatService {
                 + "｜時段=" + (npc.isHired() ? "僱傭中" : Depth.phaseName(npc.currentPhase()))
                 + "｜好感=" + affinityNow
                 + (npc.isHired() && playerKey.equals(npc.getEmployerUuid())
-                        ? "｜合約剩餘約" + Math.max(0, (npc.getPaidUntilGameTime() - server.getTickCount()) / 1200) + "分鐘" : "")
+                        ? "｜合約剩餘約" + npc.hireRemainingMinutes() + "分鐘" : "")
                 + "]\n對話對象[" + speakerName + "]；別人的私事/秘密不透露，只迴避。";
         // 7a：關係描述句＋秘密段落（未達門檻真相不進 prompt）接在標頭後。
         // 耐心/情緒語氣句接線（硬核測試：標頭只有數字 NPC 不會變臉）
@@ -756,6 +772,9 @@ public final class ChatService {
         String traitLines = com.example.mynpc.core.Traits.promptLines(npc.getTraits());
         if (!traitLines.isBlank()) depthSentence += "\n" + traitLines
                 + (com.example.mynpc.core.Traits.has(npc.getTraits(), "quiet") ? "回話盡量短，一兩句就好。" : "");
+        // 作風句：與實際索敵/撤退/睡床同一份參數，不會說一套做一套
+        String styleSentence = npc.profile().promptSentence(npc.getBehaviorModules());
+        if (!styleSentence.isBlank()) depthSentence += "\n" + styleSentence;
         // 1.6.1 怕水：聊天提水情緒害怕＋prompt 緊張註記（死不承認）
         if ((input.contains("水") || input.contains("河") || input.contains("游泳")
                 || input.contains("過河") || input.contains("下水")) && npc.onWaterMention()) {
@@ -1032,7 +1051,7 @@ public final class ChatService {
         }
         if (isMockMode()) {
             String fake = MEMORY.buildFakeSummary(npcId);
-            MEMORY.applySummary(npcId, fake);
+            MEMORY.applySummaryKeeping(npcId, fake, MEMORY.compressible(npcId).size());
             writeMemoryBack(npc);
             LOGGER.info("[MyNPC] memory summarized (mock) npc={} summaryChars={} summary={}",
                     data.name, fake.length(), fake);
@@ -1044,11 +1063,12 @@ public final class ChatService {
         // Antigravity 模式不做摘要：記憶裡可能有其他玩家的話，不能交給有工具的代理。
         if (provider() instanceof AntigravityProvider) return;
         if (!SUMMARIZING.add(npc.getUUID())) return;
-        List<Message> snapshot = MEMORY.getHistory(npcId);
+        List<Message> snapshot = MEMORY.compressible(npcId);
         String prompt = MEMORY.buildSummaryPrompt(npcId, data, snapshot);
         final long gen = generation(npc.getUUID());
         CompletableFuture.supplyAsync(() -> provider().chatStrict(List.of(Message.user(prompt)),
-                        "你負責把對話壓成 200 字以內的摘要，只回摘要本身。").join(), AI_EXECUTOR)
+                        "你負責把對話壓成 " + com.example.mynpc.core.MemoryStore.MAX_SUMMARY_CHARS
+                                + " 字以內的摘要，只回摘要本身。").join(), AI_EXECUTOR)
                 .whenComplete((summary, err) -> server.execute(() -> {
                     SUMMARIZING.remove(npc.getUUID());
                     if (gen != generation(npc.getUUID()) || npc.isRemoved()) {

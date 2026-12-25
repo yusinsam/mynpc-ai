@@ -4,5 +4,8 @@
   "screen.mynpc.place.scan": "Scan building",
   "screen.mynpc.place.apply": "Save shop (assign people later)",
   "screen.mynpc.place.spawn": "Confirm, move him in",
-  "item.mynpc.place_wand": "✨ Claim Wand (claim buildings, set stands)"
+  "item.mynpc.place_wand": "✨ Claim Wand (claim buildings, set stands)",
+  "key.categories.mynpc": "MyNPC",
+  "key.mynpc.menu": "Open MyNPC menu",
+  "item.mynpc.command_baton": "⚔ Command Baton (lead your squads)"
 }

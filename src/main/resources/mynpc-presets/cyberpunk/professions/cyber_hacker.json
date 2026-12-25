@@ -5,13 +5,7 @@
   "canTrade": true,
   "defaultBehavior": "WANDER",
   "depth": {
-    "growthRate": 2,
-    "grudgeSensitivity": 3,
     "patienceMax": 55,
-    "skills": {
-      "intel": 3,
-      "trade": 2
-    },
     "temperament": 2
   },
   "formatVersion": 2,

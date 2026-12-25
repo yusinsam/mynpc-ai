@@ -189,16 +189,13 @@ public final class PlaceModel {
         return r != Role.NIGHT_WATCH || canFight;
     }
     /** alpha1.11 夜哨攻擊：夜間站崗(WORK時段)主動索敵哨點周邊敵對怪，不是擺設。 */
+    /** 以下兩個是底值，實際距離由 {@link BehaviorProfile} 依性格調整；目標離哨點超過追擊距離就放棄。 */
     public static final double NIGHT_WATCH_AGGRO_RANGE = 16.0;
     public static final double NIGHT_WATCH_LEASH_RANGE = 24.0;
     public static boolean nightWatchDutyActive(boolean nightWatch, boolean workPhase,
                                                boolean canFight, boolean hired) {
         // alpha6.1 已派夜哨就打，canFight 只管派工資格、不二次擋站崗攻擊
         return NightPolicy.nightWatchDuty(nightWatch, workPhase, hired);
-    }
-    /** 目標離哨點太遠就放棄追擊回哨點，保護店家不被引走。 */
-    public static boolean nightWatchShouldAbandon(double targetDistFromPost) {
-        return targetDistFromPost > NIGHT_WATCH_LEASH_RANGE;
     }
     /** alpha1.11 屬於店家期間不接個人僱傭；解綁後恢復。 */
     public static boolean hireBlockedByPlace(String placeId) {

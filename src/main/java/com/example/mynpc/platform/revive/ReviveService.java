@@ -1,6 +1,7 @@
 package com.example.mynpc.platform.revive;
 
 import com.example.mynpc.platform.entity.CustomNpc;
+import com.example.mynpc.platform.entity.Wallet;
 import com.example.mynpc.platform.registry.ModEntities;
 import com.example.mynpc.platform.relation.NpcRegistryData;
 import com.example.mynpc.platform.relation.RelationService;
@@ -12,7 +13,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.slf4j.Logger;
 
@@ -97,31 +97,13 @@ public final class ReviveService {
         };
     }
 
-    /** 找附近 8 格內活著的牧師（canRevive）。 */
+    /** 找附近 8 格內活著的牧師（canRevive）：今天還能請人的優先，再比遠近。 */
     public static CustomNpc nearbyPriest(ServerPlayer player) {
-        for (CustomNpc npc : player.serverLevel().getEntitiesOfClass(CustomNpc.class,
-                player.getBoundingBox().inflate(8.0D))) {
-            if (npc.canRevive() && npc.isAlive()) return npc;
-        }
-        return null;
-    }
-
-    private static int countEmeralds(ServerPlayer player) {
-        int n = 0;
-        for (ItemStack st : player.getInventory().items) if (st.is(Items.EMERALD)) n += st.getCount();
-        if (player.getOffhandItem().is(Items.EMERALD)) n += player.getOffhandItem().getCount();
-        return n;
-    }
-
-    private static void takeEmeralds(ServerPlayer player, int count) {
-        int left = count;
-        for (ItemStack st : player.getInventory().items) {
-            if (left <= 0) break;
-            if (st.is(Items.EMERALD)) { int take = Math.min(left, st.getCount()); st.shrink(take); left -= take; }
-        }
-        if (left > 0 && player.getOffhandItem().is(Items.EMERALD)) {
-            player.getOffhandItem().shrink(Math.min(left, player.getOffhandItem().getCount()));
-        }
+        long now = player.serverLevel().getGameTime();
+        return player.serverLevel().getEntitiesOfClass(CustomNpc.class, player.getBoundingBox().inflate(8.0D),
+                n -> n.canRevive() && n.isAlive() && player.distanceToSqr(n) <= 64.0D).stream()
+                .min(java.util.Comparator.<CustomNpc, Boolean>comparing(n -> n.getReviveReadyGameTime() > now)
+                        .thenComparing(player::distanceToSqr)).orElse(null);
     }
 
     /**
@@ -144,20 +126,21 @@ public final class ReviveService {
             return priest.getNpcName() + " 需要休息到明天才能再請人回來。先救誰，要想清楚。";
         }
         int cost = cost(level, e, priest, player.getUUID());
-        if (countEmeralds(player) < cost) {
-            return "綠寶石不夠：請回 " + e.name + " 需要 " + cost + " 顆，你身上有 "
-                    + countEmeralds(player) + " 顆。";
+        // 屍體還在倒地動畫時同一個人不能存在兩個，先講清楚，不要誤報成「換個空曠的地方」
+        if (level.getEntity(UUID.fromString(e.uuid)) != null) return e.name + " 才剛倒下，等一下再請他回來。";
+        if (!Wallet.take(player, Items.EMERALD, cost)) {
+            return "請不回 " + e.name + "，" + com.example.mynpc.core.Payment.shortOf("綠寶石", cost,
+                    Wallet.count(player, Items.EMERALD));
         }
-        takeEmeralds(player, cost);
         CustomNpc revived = spawnFromGone(level, e, priest.getX() + 1.0, priest.getY(), priest.getZ());
         if (revived == null) {
-            ItemStack refund = new ItemStack(Items.EMERALD, cost);
-            if (!player.getInventory().add(refund)) player.drop(refund, false);
+            Wallet.give(player, Items.EMERALD, cost);
             return "儀式失敗，綠寶石退給你了。換個空曠一點的地方再試。";
         }
         settleRevived(level, e, revived, priest, player);
         priest.setReviveReadyGameTime(now + 24000L);
-        return priest.getNpcName() + "：「回來了。先坐下，喝口水，別急著站。」（"
+        String line = com.example.mynpc.platform.config.PresetStore.reviveLine(priest.getTemplateId(), e.reviveCount);
+        return priest.getNpcName() + "：「" + (line.isBlank() ? "回來了。先坐下，喝口水，別急著站。" : line) + "」（"
                 + revived.getNpcName() + " 已復活，花了 " + cost + " 顆綠寶石，虛弱 1 天）";
     }
 

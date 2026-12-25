@@ -19,11 +19,11 @@ public final class BehaviorModules {
     public static final Map<String, Module> ALL = new LinkedHashMap<>();
     static {
         add("retaliate", "惹毛就打", "壞脾氣且對惹他的人耐心歸零時攻擊對方");
-        add("flee", "受傷逃跑", "血量低或被打時往遠離攻擊者方向逃");
+        add("flee", "受傷逃跑", "受傷時往遠離攻擊者方向逃（多早逃看性格）");
         add("monster_flee", "怕怪後退", "敵對生物靠近時後退拉開距離、不主動打");
         add("dark_home", "怕黑回家", "天黑自動回家（怕黑弱點自動帶）");
         add("thunder_home", "怕雷回家", "打雷自動回家躲（怕雷弱點自動帶）");
-        add("guard_post", "守點打怪", "守著家點，怪物進 16 格就打、追出 20 格放棄");
+        add("guard_post", "守點打怪", "守著家點，怪物靠近就打、跑遠就放棄（距離看性格）");
         add("patrol_area", "巡邏周邊", "在家點周邊巡邏走動（不改預設行為）");
         add("follow_player", "主動跟隨", "沒僱傭時跟著最近的玩家走（保持 3 格）");
     }

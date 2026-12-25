@@ -43,12 +43,22 @@ public final class DoorPolicy {
     public static double yieldScore(double npcSide, double candidateSide,
                                     double candidateDoorDistance, double npcCandidateDistance,
                                     double lateralDistance) {
+        return yieldScore(npcSide, candidateSide, candidateDoorDistance, npcCandidateDistance,
+                lateralDistance, BehaviorProfile.DoorYield.NORMAL);
+    }
+
+    /** 性格只改評分權重（客氣的人讓得遠、蠻橫的人只挪一步），能不能站的硬條件人人相同。 */
+    public static double yieldScore(double npcSide, double candidateSide,
+                                    double candidateDoorDistance, double npcCandidateDistance,
+                                    double lateralDistance, BehaviorProfile.DoorYield yield) {
+        double ideal = switch (yield) { case LOW -> 2.0D; case NORMAL -> 2.45D; case HIGH -> 2.9D; };
+        double walk = switch (yield) { case LOW -> 1.4D; case NORMAL -> 1.0D; case HIGH -> 0.7D; };
         if (npcSide * candidateSide <= 0.15D) return Double.MAX_VALUE;
         if (candidateDoorDistance < 1.65D || candidateDoorDistance > CLAIM_RANGE) {
             return Double.MAX_VALUE;
         }
         if (lateralDistance < YIELD_MIN_LATERAL) return Double.MAX_VALUE;
-        return Math.abs(candidateDoorDistance - 2.45D) * 2.0D
-                + npcCandidateDistance - Math.min(lateralDistance, 2.0D) * 0.45D;
+        return Math.abs(candidateDoorDistance - ideal) * 2.0D
+                + npcCandidateDistance * walk - Math.min(lateralDistance, 2.0D) * 0.45D;
     }
 }

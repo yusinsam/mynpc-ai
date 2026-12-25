@@ -9,16 +9,18 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 每隻 NPC 各自的記憶（差異化功能），但設上限避免變 Token 黑洞（組長結論）：
- * 兩層——最近 10 輪對話滑動視窗 ＋ 一段 200 字以內的摘要。
- * 不碰向量資料庫。滿 10 輪時，呼叫端拿 buildSummaryPrompt() 去問 LLM，
- * 把結果用 applySummary() 存回來，視窗清空。
+ * 兩層——最近 10 輪對話滑動視窗 ＋ 一段 400 字以內的摘要。
+ * 不碰向量資料庫。滿 10 輪時，呼叫端把 compressible() 那幾輪拿去問 LLM，
+ * 用 applySummaryKeeping() 存回來，最近 3 輪原文保留。
  *
  * 存檔（NBT）由 platform 層負責：摘要用 getSummary()、最近對話用
  * exportHistoryJson() 拿出去存進 entity NBT，載入時 load() 還原。
  */
 public final class MemoryStore {
     public static final int MAX_ROUNDS = 10;
-    public static final int MAX_SUMMARY_CHARS = 200;
+    public static final int MAX_SUMMARY_CHARS = 400;
+    /** 壓摘要時最近這幾輪原文留著，不會剛聊完就只剩摘要、接不上話。 */
+    public static final int KEEP_ROUNDS = 3;
 
     private final Map<String, Deque<Message>> windows = new ConcurrentHashMap<>();
     private final Map<String, String> summaries = new ConcurrentHashMap<>();
@@ -86,7 +88,13 @@ public final class MemoryStore {
         return sb.toString();
     }
 
-    /** 存回新摘要（自動截到 200 字）並清空視窗，重新開始記。 */
+    /** 這次要壓進摘要的訊息：最近 {@link #KEEP_ROUNDS} 輪以外的全部。 */
+    public List<Message> compressible(String npcId) {
+        List<Message> all = getHistory(npcId);
+        return List.copyOf(all.subList(0, Math.max(0, all.size() - KEEP_ROUNDS * 2)));
+    }
+
+    /** 存回新摘要（自動截到上限）並清空視窗，重新開始記。 */
     public void applySummary(String npcId, String newSummary) {
         String s = newSummary == null ? "" : newSummary.strip();
         if (s.length() > MAX_SUMMARY_CHARS) s = s.substring(0, MAX_SUMMARY_CHARS);
@@ -171,7 +179,7 @@ public final class MemoryStore {
     }
 
     /**
-     * Mock 模式的規則式假摘要：不呼叫 AI，把既有摘要＋玩家說過的話拼接截斷 200 字。
+     * Mock 模式的規則式假摘要：不呼叫 AI，把既有摘要＋玩家說過的話拼接，超過上限丟掉最舊的。
      * 只用來驗證「滿 10 輪 → 壓摘要 → 存檔 → 重啟還在」的管線，
      * 真摘要品質要 Gemini 模式才有。
      */
@@ -181,14 +189,14 @@ public final class MemoryStore {
         if (!old.isBlank()) sb.append(old).append(' ');
         sb.append("玩家說過：");
         boolean first = true;
-        for (Message m : getHistory(npcId)) {
+        for (Message m : compressible(npcId)) {
             if (!"user".equals(m.role())) continue;
             if (!first) sb.append('、');
             sb.append(m.speaker().isBlank() ? m.text() : "[" + m.speaker() + "]" + m.text());
             first = false;
         }
         String s = sb.toString().strip();
-        return s.length() > MAX_SUMMARY_CHARS ? s.substring(0, MAX_SUMMARY_CHARS) : s;
+        return s.length() > MAX_SUMMARY_CHARS ? s.substring(s.length() - MAX_SUMMARY_CHARS) : s;
     }
 
     /** 伺服器停止時清掉全部記憶（靜態狀態生命週期，審查第 13 項）。 */

@@ -10,13 +10,7 @@
  "canFight": false,
  "depth": {
   "patienceMax": 85,
-  "temperament": 1,
-  "growthRate": 2,
-  "grudgeSensitivity": 1,
-  "skills": {
-   "heal": 3,
-   "info": 2
-  }
+  "temperament": 1
  },
  "schedule": {
   "workStart": 0,

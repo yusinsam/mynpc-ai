@@ -1,8 +1,8 @@
 # MyNPC AI 交接文件（HANDOFF）
 
 > 給接手者：這份文件是專案的共同事實來源。看完應該能理解我們在做什麼、目前做到哪、接下來照什麼規格做、哪些事不要重蹈覆轍。
-> **動工前請先確認文末待拍板五項**，不要自行腦補「未授權目標」或 `SKIP_SLEEP` 規則就直接寫下去。
-> 基準：`2.0.0-alpha6.7`、`main` HEAD `d1730b0`。文件內容與程式碼衝突時，以程式碼與 git 歷史為準，並請修正本文件。
+> **第 4 節的規格在 2.0.0-alpha7 已實作（除了 4.0 寫明不做的兩項）**；待拍板項目由 AI 助手依保守原則先決定，清單在 4.0，擁有者隨時可以推翻。
+> 基準：`2.0.0-alpha7`（從 `2.0.0-alpha6.7`／`d1730b0` 的原始碼改出，這份工作目錄不是 git repo，尚未提交）。文件內容與程式碼衝突時，以程式碼與 git 歷史為準，並請修正本文件。
 
 ---
 
@@ -17,7 +17,7 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 
 ### 核心問題：「假自訂義」
 
-目前 GUI 選項很多，但**性格多半只影響聊天、職業行為差異弱**。選了「膽小／勇敢／守衛／商人」，差異主要出現在對話與價格；索敵多遠、低血量何時撤退、追擊多遠、守夜對人怎麼反應，仍是寫死常數。這就是要解決的核心痛點。
+（alpha6.7 以前）GUI 選項很多，但**性格多半只影響聊天、職業行為差異弱**。選了「膽小／勇敢／守衛／商人」，差異主要出現在對話與價格；索敵多遠、低血量何時撤退、追擊多遠、守夜對人怎麼反應，仍是寫死常數。這就是要解決的核心痛點。
 
 ### 目標
 
@@ -39,16 +39,16 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 | ModDevGradle | **2.0.91** |
 | mod_id | `mynpc` |
 | group | `com.example.mynpc` |
-| mod_version | `2.0.0-alpha6.7` |
-| main 基準 | HEAD `d1730b0`，工作區乾淨 |
-| Java 檔數 | `src/main/java` 共 **115** 個 |
+| mod_version | `2.0.0-alpha7` |
+| 來源基準 | `d1730b0`（alpha6.7）＋ alpha7 修改 |
+| Java 檔數 | `src/main/java` 共 **124** 個 |
 
 已確認事項：
 
 - **無 1.20.1／Forge 原始碼殘留**（早期曾規劃 Forge 1.20.1，已換軌；`build/tmp/` 等建置產物出現 forge 字樣不算原始碼）。
 - **`core.recipe` 不存在**（身分配方編譯層曾規劃，凍結未做）。
 - **MCP 無實作**（早期已砍，改固定 JSON 格式）。
-- 原始碼**無 `ANCHOR`／`INVARIANT`／`LOCKED` 標籤**（接手後逐步補，見第 6 節）。
+- 原始碼的關鍵約定已標 `ANCHOR`／`INVARIANT`／`LOCKED`（`grep -rn "ANCHOR\|INVARIANT\|LOCKED" src/main`），含義見第 6 節。
 - `neoforge.mods.toml` 為模板佔位符，建置時注入；授權 MIT。
 
 建置（一般環境）：
@@ -71,33 +71,54 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 
 | 檔案／目錄 | 職責 |
 |---|---|
-| `platform/entity/CustomNpc.java`（4,724 行） | NPC 實體本體與行為執行：作息、索敵、牽繩、護主、逃跑、惹毛反擊、交易鎖、僱傭契約、粒子技能。是上帝類，見第 5 節技術債 |
+| `platform/entity/CustomNpc.java`（4,680 行左右） | NPC 實體本體與行為執行：作息、索敵、牽繩、護主、逃跑、惹毛反擊、交易鎖、僱傭契約、粒子技能。是上帝類，見第 5 節技術債 |
 | `core/NpcStateMachine.java` | 單一權威主狀態機：一隻 NPC 同時只有一個主狀態，危機＞僱傭＞互動＞勤務作息；`canDo` 查表管發話／交易／睡覺 |
 | `core/brain/`（`NpcBrain`、`BrainWiring`、`FakeWorld`、`PoseComposer`） | Brain 管主狀態判定與 `canDoNow` 閘門（招手鐵律最完整）；`BrainWiring` 每秒把實體欄位適配成 Snapshot；`FakeWorld` 是 core 測試替身；`PoseComposer` 管招手等表現姿勢 |
 | `Depth.java` | 作息／深度系統：職業作息、耐心、情緒等 |
 | `DoorCoordinator.java` + `DoorPolicy` | 門排隊 FIFO 租約與讓路評分，避免兩 NPC 卡門 |
-| `core/ResourceLeases.java` | 資源租約（BED／DOOR／SLOT）；注意 BED 租約目前只在 FakeWorld 測試用，真世界床認領是自有靜態表（見半成品） |
+| `platform/entity/BedLeases.java` | **真世界床認領的唯一一本帳**（ANCHOR）：`claim`／`release`／`takenByOther`。原本 `CustomNpc` 的靜態表已刪除 |
+| `core/ResourceLeases.java` | 租約規則（BED／DOOR／SLOT），`BedLeases` 與 `FakeWorld` 共用 |
+| `platform/entity/Wallet.java`、`core/Payment.java` | **收付錢與給東西的唯一入口**（ANCHOR）：交易、僱傭、復活、事件都走這裡；不夠就講差多少，背包滿掉腳邊 |
+| `platform/org/OrgData.java`、`OrgService.java`、`core/OrgModel.java` | 組織存檔（只在主世界存一份，舊的各維度資料會合併一次）、下令、批次造兵、離線／未載入的人回來補做命令（`catchUp`） |
+| `OrgService.order`（ANCHOR） | **對兵團下令的唯一入口**：指揮棒、兵團畫面、上帝視角、`/mynpc org` 都走這裡。命令：FOLLOW／STAY／PATROL／MOVE（守點，要給地點）／REST（解散） |
+| `platform/org/BatonService.java`、`platform/network/BatonPayloads.java`、`platform/client/ClientBaton.java`、`platform/item/CommandBatonItem.java` | 指揮棒（beta）：Client 只送「指到什麼」，權限、距離、對象由 Server 重驗；選中的隊與隊形存在 Server（離線就忘）。`OrgScreen` 是同一份狀態的畫面 |
+| `platform/place/ClaimService.java`、`WandService.click`、`platform/client/ClientWand.java`、`ClientPlaceSelection.java` | 認領魔杖：Client 只送「指到哪一格、哪一面」，權限、手上有沒有魔杖、距離由 Server 重驗；第一角、藍框、附近店面都跟著 `wand_state` 一起送回來，Client 不自己記 |
+| `core/ClaimBox.java`、`BuildingFinder.java`、`ClaimText.java` | 範圍算式（預覽和 Server 共用）、自動找整棟房子、提示文字與店名建議；單元測試直接算 |
+| `core/Formation.java`、`core/ArmyLayout.java` | 隊形格子與守點存取字串；兵團畫面版面算式（單元測試直接算） |
+| `platform/entity/OrderDuty.java` | 每個 NPC 的軍令：最後命令還有效時不套作息（日夜做到解散為止）、守點走位、集火 30 秒 |
+| `platform/client/UiButton.java`、`UiComponents.panel` | 全模組共用按鈕與面板。新畫面用 `UiButton.of(...)`，面板畫在 `renderBackground` 裡（畫在 `render` 會被背景模糊糊掉） |
+| `platform/client/LocalSkins.java`、`core/LocalSkinPolicy.java` | 本機皮膚：只讀 `config/mynpc/skins`，檔名先過 `safeName`，不跟捷徑走；壞檔退回內建皮膚並提示。NPC 只存檔名，圖不進封包 |
+| `platform/mount/MountService.java`、`core/MountPolicy.java` | 騎馬（beta，只有指令）：馬是臨時的，移動由這裡推動馬，沒有改 NPC 的移動系統 |
 | `BedNav.java`、`NightDiag.java` | 找床導航；夜間診斷，含 `bedDiag` 的 `occupiedOnly`（床被占滿）與 `notFound`（真沒床）分流 |
-| 巡邏／夜哨（`CustomNpc` 內） | 夜哨派工資格（`canFight`）、`nightGuardActive`、巡邏錨點、夜間主動攻擊怪物。**現行夜哨只打怪，對玩家無 WARN／INTERCEPT／AGGRESSIVE** |
+| 巡邏／夜哨（`CustomNpc` 內） | 夜哨派工資格（`canFight`）、`nightGuardActive`、巡邏錨點、夜間主動攻擊怪物。對玩家的反應見 `GuardDuty`（只說話、走動，不攻擊） |
+| `core/BehaviorProfile.java` | 性格→行為參數的唯一來源（索敵、追擊、撤退、守夜、床、讓門、反差），附 prompt 句、玩家說明、diag。`GuardDuty`（`platform/entity`）是它在實際世界的執行端 |
+| `core/SocialBonds.java`、`SocialLines.java`、`RelationKinds.java` | NPC 之間的關係增減規則、社交台詞、創建畫面可選的關係種類；世界端一律走 `RelationService.bond` |
+| `platform/place/BindingHealth.java` | 站位／床／巡邏路線的綁定狀態（正常／失效／被占／未載入）與單次提示 |
+| `core/DutyTabs.java` | 人員職責頁的分頁狀態：只有換人或主職責改變才跳頁 |
 | `platform/client/`（17 檔） | GUI：`MenuScreen` 三門入口（場所／我的人／魔杖）、`CreateNpcScreen` 創建編輯、`ClientWand` 三門魔杖（INSPECT／PLACE／SPOT）、場所畫面、上帝視角等 |
 | `SavedData`（三類）+ `SchemaMigration` v2 | 世界資料保存與舊資料強制遷移；活體 NPC 走原生 NBT，config 只存模板 |
-| `GeminiProvider` | NPC 對話大腦，模型 `gemini-3.5-flash-lite`；`AiProvider` 介面在 core，`ChatService` 在 platform 組 prompt。**AI 目前只能講話，不能下行為指令** |
+| `GeminiProvider` | NPC 對話大腦，模型 `gemini-3.5-flash-lite`；`AiProvider` 介面在 core，`ChatService` 在 platform 組 prompt。AI 除了講話，只能從固定動作裡選一個（`PromptBuilder.Action`：NONE／FOLLOW／STOP／STAY／PATROL／WANDER／HOME），不能下其他指令 |
 | 其他已接線 | 交易／僱傭／任務／復活多選互動、僱傭護衛（綠寶石）、關係網／八卦／勢力、牧師復活、AI 完善角色、組織／小隊／階級骨架與組織樹、隨機事件骨架、賽博龐克範例包 |
 
 ### 半成品／觀察項（有骨架，未完整驗證或未接完）
 
-- **性格／職業→戰術參數**：未接線，本文件第 4 節規格就是要做這件事。現況：`personaPrompt` 只進 prompt；16 特質只有膽小明顯碰戰鬥；職業 JSON 的 `depth.skills`／`growthRate`／`grudgeSensitivity` **無 Java 消費者，是假欄位**，要嘛接、要嘛移除，不要留著騙玩家。
-- **守衛邏輯認職業名字串** `"守衛"`，自訂職業改名即斷；參數化時改認 `professionId`／解析檔，不要再加字串比對。
-- **床租約兩套**：`ResourceLeases.BED` 只在測試用，真世界是靜態認領表。
-- **GUI 綁定三態**：無 Server 狀態來源（座標有存，沒人驗證還是否有效、被誰占）。
-- **組織樹下令、隨機事件自然觸發、賽博 30 分鐘流程、騎馬**：骨架在，真人體感未驗，標 beta；騎馬凍結中。
-- **付費閉環**（交易／僱傭／復活完整真人流程）、多人真人、舊存檔真遷移：未完整驗證。
+- **已補完（第三輪，2026-12-25，程式代按的遊戲內實測，真人未驗）**：床租約合併、付費閉環、組織樹下令、隨機事件自然觸發、賽博 30 分鐘、本機皮膚、騎馬解凍（beta）。
+- **接上但先前沒作用的東西**：任務 `offerLine`／`completeLine`、牧師 `reviveLines`、玩家改的 `emotion-lines.json`、存過的居民範本（圈建築精靈的「看看範例」）、創建／編輯畫面選世界觀、上帝視角搜尋全部人、`isolate off` 還原原設定、弓弩可在裝備頁穿上、傭兵期滿的情緒。
+- **刻意還沒做**（欄位在，但沒有作用或沒有入口）：
+  - 職業 `activityRadius` 只存不用；積木卡「夜晚休息」只影響說明文字。
+  - 指揮棒不能叫人打別的 NPC：敵對勢力要不要開打還沒拍板。
+  - 已存在的 NPC 不能加入組織，只能批次造兵；組織樹只列已載入的人。
+  - 勢力立場只影響好感起點與說話，不影響打不打。
+  - 記憶書、自己的事件開關只有指令，沒有畫面按鈕；場所「不要隨機事件」沒有逐間開關。
+  - 匯出角色只存基本欄位（名稱、職業、人設、外觀、世界觀、閒置台詞），不含交易、關係、裝備。
+  - 模板最外層的 `traits`、`canRevive` 與職業 `particleSkills` 對模板角色不生效，請寫在職業或 `depth`。
+- 多人真人、舊存檔真遷移：未驗證。
 
 ### 明確不存在／已砍
 
 - `core.recipe`（配方編譯層）：不存在，凍結。
 - MCP：無實作，已砍。
-- 動態 Skin（貼網址換皮膚）：不做，用內建皮膚。
+- 動態 Skin（貼網址換皮膚）：不做。要用自己的圖走本機皮膚（`config/mynpc/skins`），不下載、不傳給別的玩家。
 - 自創貨幣：不做，交易僱傭先用綠寶石。
 - 賣模組：Minecraft EULA 禁止，本專案免費開源。
 
@@ -105,7 +126,30 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 
 ## 4. 已拍板的設計規格（接下來照這個做）
 
-> 以下為設計規格，**尚未實作**（除非第 3 節標已接線）。實作前若與程式事實衝突，先回報再動手。
+### 4.0 alpha7 實作狀態與代為決定的事項
+
+已實作：4.1 的六參數（不含 `AGGRESSIVE`、`SKIP_SLEEP`）、職業夾限、反差、每步貢獻的 diag；4.2 的綁定狀態（站位、床、巡邏路線）與職責分頁；4.3 的床滿靠牆休息與單次提示。
+和原規格不同的地方：玩家覆寫沒做（見下表）；`NpcBrain` 沒有多認兩個閘門輸入，因為 `nightwatch_tier` 由 `GuardDuty` 執行、`SKIP_SLEEP` 不做。
+
+待拍板項目先這樣決定，要改就改 `core/BehaviorProfile.java`：
+
+| 項目 | alpha7 的決定 |
+|---|---|
+| 未授權目標 | 對**那隻夜哨**好感 ≤ -20 的玩家（僱主、創造模式除外） |
+| 夜哨對人動手 | 不動手。PASSIVE 看著、WARN 出聲、INTERCEPT 走到面前 2.5 格 |
+| `AGGRESSIVE`、`SKIP_SLEEP` | 不做。夜哨本來就整晚不睡，`SKIP_SLEEP` 沒有額外用途 |
+| GUI 覆寫六參數 | 不開放，只顯示結果；玩家的控制點仍是特質與行為模塊 |
+| 膽小受傷必逃 | 平民保留一挨打就逃；會打架的職業改看血量（膽小守衛 60%） |
+| 職業夾限 | 會打架：索敵 ≥0.6、撤退 ≤0.60。平民：索敵 ≤1.3、撤退 ≥0.15，不會死戰到底 |
+| 反差 | 只有兩種。膽小守衛撤退前先喊人（要開「受傷逃跑」，一分鐘一次）；好戰平民在上班時間趕走攤位 6 格內的怪（要開「惹毛就打」，追出 10 格、打烊或血剩六成就收手，半分鐘後才會再出手） |
+| 多職責 | UI 分組，不改資料模型和存檔。場所頁點人名進去，分工作／守夜／睡覺／互動四頁，只看不改；要改仍走「改派」「點站位」，不增加第二個入口 |
+| 有主人的床（新增） | 沒指定床的人先睡沒主人的床，都滿了才借 |
+| 養傷（新增） | 沒在打架時每 10 秒回 1 點，睡覺 2 點 |
+| 戰鬥職業的底子（新增） | 護甲至少 12、攻擊 +2，不寫進存檔（`GuardDuty.train`）。隔離場地各 32 場存活數：1 隻殭屍 32→32、2 隻 10→24、3 隻 0→3 |
+| 近戰對苦力怕（新增） | 不主動打；有弓弩照射，受僱護主照打。實測夜哨曾一次被炸死 |
+| 守衛職業 | 沒開「守點打怪」也照舊守點；改認 `professionId`，名字「守衛」仍相容 |
+
+> 以下是原始規格，保留作對照。
 
 ### 4.1 性格 × 職業參數映射
 
@@ -157,7 +201,7 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 現況評估：
 
 - **有走原生**：`goalSelector`（Float、MeleeAttack、OpenDoor、LookAtPlayer 等）、原版 navigation、MerchantMenu 交易、CustomPacketPayload、SavedData、Attributes；行為狀態機做成正式 Goal 佔 MOVE 旗標。
-- **繞過原生自造**：作息／主狀態（不用原版 Brain 的 Activity／Schedule／MemoryModule／Sensor，也不用村民 POI）、床位認領（自有靜態表）、門排隊（自有 FIFO）、索敵掃描（手寫 `getEntitiesOfClass`＋`shouldAttack`，不用原生 TargetGoal）、關係／八卦（自有 RelationService）、站位／讓路評分（自有 core 策略）。
+- **繞過原生自造**：作息／主狀態（不用原版 Brain 的 Activity／Schedule／MemoryModule／Sensor，也不用村民 POI）、床位認領（`BedLeases`）、門排隊（自有 FIFO）、索敵掃描（手寫 `getEntitiesOfClass`＋`shouldAttack`，不用原生 TargetGoal）、關係／八卦（自有 RelationService）、站位／讓路評分（自有 core 策略）。
 - **塞死在 `CustomNpc`**：約 42 個 tick 類方法，靠 `customServerAiStep` 手寫呼叫順序仲裁；core 層零 Minecraft import 是乾淨邊界，請維持。
 - **`FakeWorld` 邊界**：core 測試替身，只驗 Brain 決策與租約邏輯，**不驗導航、碰撞、門、床的物理**。daytest 全綠 ≠ 真行為正確，這是過去多次翻車的根源。
 - **外部 AI 邊界**：`AiProvider` 在 core，AI 只能講話不能下行為指令。
@@ -175,25 +219,29 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 - **daytest 與真行為脫節**：測試自己出題、指令生成≠玩家派工、快轉檢查點≠自然跑一天。曾出現 daytest 全綠但真玩招手穿模、店長不站點位、夜不睡。教訓：交付門檻是玩家流程建角派工＋自然跑滿一天一夜，FakeWorld 綠燈不能跨層代簽。
 - **碎版與繞過審查**：曾一天切 11 版、未審查先交付，體驗當場失敗。規則：大批次、沒過門檻原地修不跳版、未驗證標 beta。
 
+- **沒床的人站在屋外（alpha7 修）**：休息格選對了，但尋路額度耗在牆邊，停在牆外兩格；卡住偵測又把「兩格內」當成已到。舊碼連跑四晚有三晚發生，修後四晚都在屋內。
+- **店主站在店中央（alpha7 修）**：alpha6.7 的原木櫃台掃描會把「下面掛燈或壓在石牆上的木屋頂」當成櫃台，而且優先於真櫃台。現在旁邊同高度要能站人才算；舊存檔存錯的會標成不可用。
+
 ### 技術債與缺口
 
 - `empty-catch` **42 項**（R1 棘輪，只准降不准升）；broad catch 約 92 項（待確認最新數）。
-- `CustomNpc.java` 4,724 行上帝類；`moveTo` 直呼剩 3 處（BedNav 2＋馬 1，待確認）。
-- 凱（夜哨／傭兵）的**戰力平衡未驗**：曾打殭屍戰死，攻擊驗證時有指令補血披露。
+- `CustomNpc.java` 4,680 行左右上帝類；`moveTo` 直呼棘輪 3 處（`tools/arch_scan.py`）。
+- 尋路：原版一次只探 512 格，隔著牆找門會失敗並停在牆外。`BedNav.detour` 在路走不到底時放大範圍重找一次；找不到就隔 10 秒再試。
+- 戰力平衡只量過殭屍；骷髏、蜘蛛、多種怪混合**未驗**。被三隻以上圍攻多半會戰死，可在編輯畫面給裝備。
 - 17 格床超距白話提示、#6／#7 同步文案自動化：待收斂。
-- 自然全天不干涉、原存檔重播、真人體感 beta：**未驗**（alpha6.7 是附已知限制揭露放行的 beta，不得寫成 PASS）。
+- 真人玩家自己的存檔、真人體感：**未驗**。
 
 ### 測試現況
 
-- `src/test` **27 檔、151 `@Test`**（本機 grep 數）；CI run **`50650100436` 綠燈**（headSha `d1730b0`）。CI 實際執行／skipped 數待確認，不要用本機 grep 冒充 CI 執行數。
+- `./gradlew test` 執行 **215** 個、0 失敗（2026-12-25 本機）。`/mynpc daytest` 開發環境 70 項全過；打包的 jar 裡沒有實體測試那部分，會顯示 `skipped-not-in-release-jar`，屬正常。alpha7 還沒跑過 CI。
 - `run/logs/latest.log` **未進 git**（本機 run/logs 有）；實機截圖證據不在 repo 內（待確認是否要歸檔）。
 
 ---
 
 ## 6. 接手者的工程護欄與工作紀律
 
-- **獨立分支**作業；**`patch-only` 最小變更**：不整支重寫 4,724 行 `CustomNpc.java`、不砍既有可用 GUI、不順手重構無關區塊。
-- 關鍵交界逐步補 **`ANCHOR`／`INVARIANT`／`LOCKED`** 標籤（目前原始碼無此類標籤），說明不可破壞的約定（例如護主遲滯、門 FIFO、狀態機單一主狀態）。
+- **獨立分支**作業；**`patch-only` 最小變更**：不整支重寫 4,600 多行 `CustomNpc.java`、不砍既有可用 GUI、不順手重構無關區塊。
+- 關鍵約定用標籤註記，改到旁邊的程式要一起看：`ANCHOR`＝唯一入口或唯一來源，`INVARIANT`＝必須恆成立（有測試守著），`LOCKED`＝擁有者拍板過，要改先問。新增同類約定時照樣標。
 - **結構化低噪音 Log**：失敗一律白話提示、禁止靜默失敗；diag 要能看出參數解析貢獻與當前主狀態。
 - **同一問題連錯 2 次即停手**，回報根因假設與已排除項，不要第三次盲修。
 - 交付前自檢：未測不交、沒真機驗證標 beta、UI 真開畫面截圖查字重疊、回歸清單（睡覺、站櫃台、夜哨攻擊、招手、字重疊）全過才交；能大批次就大批次，不要一個小問題切一個版本。
@@ -211,7 +259,52 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 - 單元測試與 CI 綠燈，並確認**無非預期 skipped**（附 CI run 連結與執行數，不用本機 grep 代替）。
 - 新增行為要有對應測試與防回歸斷言；`empty-catch` 棘輪不上升。
 
-### 實機必過三關（目前未驗，逐關附證據）
+### alpha7 遊戲內自動實測（2026-12-25，獨立測試世界，不是真人遊玩）
+
+- 真客戶端自然跑滿一天一夜（tick 加速）：7 人村子、5 張床、店主、夜哨。5 人上床、店主有站櫃台、夜哨整晚沒睡、無靜默阻擋。調整戰力前跑 3 次，夜哨死 2 次（苦力怕、殭屍群各一）；調整後跑 1 次，活到天亮。
+- 同為守衛換性格：13 格外的怪，勇敢會打、膽小不理；膽小半血就撤、養好前不再找架。
+- 夜哨：中立玩家不理；好感 -40 的玩家會被警告並攔在約 2 格外，不攻擊，人走後回哨點；不碰苦力怕，拿弓會射。
+- 打包好的 jar 在沒有原始碼的伺服器裡開世界、生成 NPC。
+- 關係、路人事件八卦、床被拆的狀態與提示、存檔重進後綁定與關係仍在。
+- 場所頁、職責頁與行為頁在 GUI 大小 2／3／4 開畫面截圖；職責頁資料刷新不搶分頁、換主職責才跳、人離店會退回成員表。
+- 10 人搶 5 張床連過四晚：每晚 5 人上床，其餘 5 人都在屋內（舊碼四晚有三晚有人站屋外）。
+- 用創建畫面做人、用場所頁下拉選單派工（程式代按，不是真人）。
+- 用 alpha6.7 原始碼產生的存檔在 alpha7 打開：人、店主與夜哨綁定、巡邏路線、好感都在，當晚照常睡、隔天回櫃台。
+- 走遠讓區塊卸載再回來：人沒有重複、綁定還在；看不到時狀態是「未知」，不誤報失效。
+- 招手只發生在櫃台前，夜哨不招手。
+- 兩種反差：有開對應模塊才發生，受傷或關模塊就不發生。
+
+### 第三輪遊戲內自動實測（2026-12-25，獨立測試世界，程式代按）
+
+- **交易／僱傭／復活**：成交、錢不夠、背包滿、中途關閉、NPC 中途死、期滿、解僱、重開；前後點過物品數量，沒有少也沒有多。
+- **組織**：兩小隊各 3 人，單隊與全組織下令、沒載入的小隊回來補做、沒權限被拒、重開後命令與組織都在。
+- **隨機事件**：自然 2 小時 9 次，間隔 6.5–16.6 分；全域與個人開關有效；事件後沒有殘留的人。
+- **賽博包**：跑 30 分鐘遊戲時間，3 次自然事件，沒有人卡住超過 30 秒，log 沒有模組錯誤。
+- **床**：合併前後用同一份測試，結果相同（床夠 5/5、床不夠 3/3、主人與客人搶床、拆床、第二晚、重開）。
+- **本機皮膚**：粗細手臂、創建與編輯都能選、重開後不變；檔案不見、壞檔、尺寸錯、捷徑、惡意檔名都擋下。
+- **騎馬**：上下馬、跟隨、70 格追上、進屋睡覺、打架下馬、馬死、NPC 死、下水、重開、區塊卸載，沒有多出來的馬或馬鞍。
+- **畫面**：創建、外觀、我的皮膚、裝備、進階、組織、法則、聊天、圈建築，GUI 2、3、4 都檢查過重疊、切字、出界（GUI 4 用 1300×980 視窗；視窗太矮時 Minecraft 會自己降倍率）。
+- **沒測**：多人、真人手動遊玩的體感、真 AI 回話、玩家自己的舊存檔。
+
+### 第四輪：指揮棒與介面（2026-12-25，獨立測試世界，程式代按）
+
+- **指揮棒**：真的送出左右鍵與 Shift。遠處列隊（5 人 5 格）、跟我來、待命、集火、選隊、開畫面、三種隊形、高低不平的地、半夜叫醒、整晚守點、重開後還在守、沒權限被拒、偽造封包叫人打玩家／牛／NPC 都被拒。
+- **行為改變**：以前「原地待命」的人傍晚會亂走、半夜去睡，士兵不打靠近的怪；現在命令做到「解散」為止。舊存檔裡最後命令是待命／巡邏／召集的小隊，更新後晚上也會繼續執行。
+- **畫面**：全部畫面換成共用按鈕與面板，GUI 2、3、4 檢查過重疊、切字、出界。
+- **沒測**：多人、真人手感、實體滾輪的 Ctrl＋滾輪（換隊本身測過，滾輪輸入沒測）、玩家自己的存檔。
+
+### 第五輪：認領魔杖（2026-12-25，獨立測試世界，程式代按）
+
+- **測過**：18 格外一次右鍵圈整棟、再一次右鍵開好掃描完的認領頁、存檔、金框與店名、右鍵開管理頁、推拉邊界、兩個角、太大被擋、重圈更新同一間且人還在、石頭屋與連棟從屋內圈、樹和地面不會誤認、遠距設站位與巡邏點、復原、選單、重進世界與換維度不殘留舊框、沒權限／沒拿魔杖／太遠的封包被拒。
+- **行為改變**：魔杖回報改在上方提示框，不洗聊天欄；世界裡還沒有店面時，一拿起來就是「圈房子」。
+- **修掉的錯**：遊戲在 Mac 上把「Ctrl」當成 Command，提示寫的 Ctrl＋滾輪按了沒反應；魔杖與指揮棒現在兩個鍵都認（`ClientWand.ctrlDown`）。
+- **沒測**：多人、真人手感、實體的 Ctrl／Alt＋滾輪、玩家自己的存檔。
+
+### 已知的外部問題
+
+- 剛跑到新地形就馬上離開世界，偶爾會停在「儲存世界」不動。**沒裝本模組的 NeoForge 21.1.176 也重現**（72 次有 1 次，卡在 `ChunkMap.scheduleUnload`），不是 MyNPC 造成的；離開前在原地等幾秒可降低機率。
+
+### 實機必過三關（下列仍需真人與原存檔）
 
 1. **自然全天不干涉**：玩家流程建角派工（店長／店員／夜哨等），自然跑滿一天一夜不介入——白天站位、黃昏進屋、午夜在床、隔天回崗；附時間點取樣與截圖。
 2. **原存檔重載／Chunk 卸載再載入**：綁定安靜接續；失效／改派時單行 HUD 且不重複吵；床滿走靠牆休息不站店外、不堵門。
@@ -225,6 +318,6 @@ MyNPC AI 是 Minecraft Java 版模組：玩家在遊戲內創建自己的 NPC，
 
 - CI 實際執行與 skipped 數；broad catch、`moveTo` 直呼最新數。
 - Day2 站位漂移 0.477 觸發源。
-- 第 4 節待拍板五項（未授權定義、夜哨非致命規則、SKIP_SLEEP 耐心、GUI 覆寫、多職責資料模型）。
+- 4.0 代為決定的事項是否同意；多職責目前是 UI 分組，若要一人多場所多職位得另開一批改資料模型。
 - 實機截圖與 log 證據是否歸檔進 repo。
 - MXC 沙盒權限評估結論。

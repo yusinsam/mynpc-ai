@@ -20,7 +20,7 @@ public final class TradeItemPolicy {
             "minecraft:structure_block", "minecraft:jigsaw",
             "minecraft:debug_stick", "minecraft:knowledge_book",
             "minecraft:structure_void", "minecraft:light", "minecraft:spawner",
-            "minecraft:trial_spawner", "minecraft:vault", "mynpc:place_wand");
+            "minecraft:trial_spawner", "minecraft:vault", "mynpc:place_wand", "mynpc:command_baton");
 
     /** 正規化：去空白、小寫、無命名空間補 minecraft:。壞格式回 ""。 */
     public static String normalize(String raw) {
@@ -39,8 +39,8 @@ public final class TradeItemPolicy {
         if (id.isEmpty()) return false;
         if (BLACKLIST.contains(id)) return true;
         String path = id.substring(id.indexOf(':') + 1);
-        // 認領魔杖（任何命名空間同名）是管理工具，不可販售
-        if (path.equals("place_wand")) return true;
+        // 認領魔杖、指揮棒（任何命名空間同名）是管理工具，不可販售
+        if (path.equals("place_wand") || path.equals("command_baton")) return true;
         // 生怪蛋類（任何命名空間）：xxx_spawn_egg / spawn_egg 本身
         return path.equals("spawn_egg") || path.endsWith("_spawn_egg");
     }

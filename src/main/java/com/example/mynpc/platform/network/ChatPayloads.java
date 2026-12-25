@@ -67,7 +67,7 @@ public final class ChatPayloads {
     }
 
     /** Server → Client：NPC 回覆/提示顯示在對話 GUI 內。 */
-    /** questState：-1 不變 0 無委託 1 可接 2 進行中。hireState：-1 不變 0 未僱傭 1 已僱傭我。 */
+    /** questState：-1 不變 0 無委託 1 可接 2 進行中。hireState：-1 不變 0 未僱傭 ≥1 已僱傭我、剩幾分鐘。 */
     public record Reply(String npcUuid, String line, int questState, int hireState) implements CustomPacketPayload {
         public Reply(String npcUuid, String line) { this(npcUuid, line, -1, -1); }
         public Reply(String npcUuid, String line, int questState) { this(npcUuid, line, questState, -1); }

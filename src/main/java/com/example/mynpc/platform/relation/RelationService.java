@@ -1,6 +1,9 @@
 package com.example.mynpc.platform.relation;
 
+import com.example.mynpc.core.RelationKinds;
 import com.example.mynpc.core.Relations;
+import com.example.mynpc.core.SocialBonds;
+import com.example.mynpc.core.SocialLines;
 import com.example.mynpc.core.Traits;
 import com.example.mynpc.platform.chat.ChatService;
 import com.example.mynpc.platform.config.PresetStore;
@@ -29,6 +32,14 @@ public final class RelationService {
     /** 打招呼/迴避冷卻：同一對 NPC 5 分鐘最多一次（組長第四次審查）。 */
     private static final long SOCIAL_COOLDOWN_TICKS = 6000L;
     private static final Map<String, Long> SOCIAL_LAST = new HashMap<>();
+    /** 還不認識的兩人待在附近的秒數；滿了就互相認識（重開伺服器重算，不影響已認識的人）。 */
+    private static final Map<String, Integer> NEARBY_SECONDS = new HashMap<>();
+    private static final int MEET_AFTER_SECONDS = 300;
+    /** 一來一往的回話：晚一秒才說，不跟對方疊在一起。 */
+    private record Reply(String line, long due) {}
+    private static final Map<UUID, Reply> REPLIES = new HashMap<>();
+    private static final double WITNESS_RANGE = 48.0D;
+    private static final double RUMOR_RANGE = 400.0D;
 
     private RelationService() {
     }
@@ -40,10 +51,16 @@ public final class RelationService {
 
     public static void clearStaticState() {
         SOCIAL_LAST.clear();
+        NEARBY_SECONDS.clear();
+        REPLIES.clear();
+    }
+
+    private static long gameTimeOfDay(ServerLevel level) {
+        return level.getDayTime();
     }
 
     private static long gameDay(ServerLevel level) {
-        return level.getDayTime() / 24000L;
+        return gameTimeOfDay(level) / 24000L;
     }
 
     private static List<CustomNpc> loadedNpcs(ServerLevel level) {
@@ -89,7 +106,117 @@ public final class RelationService {
                     npc.getNpcName(), npc.getTemplateId(), bound);
         }
         applyPending(level, npc);
+        adoptAutoEdges(level, npc);
         syncRegistry(level, npc);
+    }
+
+    /** 沒載入時別人跟他建立／取消的關係只寫在名冊，載入時併回活體（要在 syncRegistry 蓋掉名冊之前）。 */
+    private static void adoptAutoEdges(ServerLevel level, CustomNpc npc) {
+        NpcRegistryData.Entry entry = NpcRegistryData.get(level).entry(npc.getUUID().toString());
+        if (entry == null) return;
+        List<Relations.Edge> live = npc.getRelations();
+        List<Relations.Edge> merged = RelationKinds.mergeAuto(live, entry.edges);
+        if (merged.equals(live)) return;
+        for (Relations.Edge e : live) {
+            if (RelationKinds.isAuto(e) && !merged.contains(e)) npc.removeRelation(UUID.fromString(e.toUuid()));
+        }
+        for (Relations.Edge e : merged) if (!live.contains(e)) npc.upsertRelation(e);
+        LOGGER.info("[MyNPC] relations adopted from registry npc={} before={} after={}",
+                npc.getNpcName(), live.size(), npc.getRelations().size());
+    }
+
+    /**
+     * 創建／編輯畫面的關係選擇（對方 UUID → {@link RelationKinds} 種類；只含玩家改過的人）。
+     * 對方要在名冊且活著才套；對方沒載入也能設，先寫名冊。結果逐筆寫進 notices 告訴玩家。
+     */
+    public static void applyChoices(ServerLevel level, CustomNpc npc, Map<String, String> choices,
+                                    List<String> notices) {
+        NpcRegistryData registry = NpcRegistryData.get(level);
+        String me = npc.getUUID().toString();
+        List<String> saved = new ArrayList<>();
+        for (var choice : choices.entrySet()) {
+            RelationKinds.Kind kind = RelationKinds.byId(choice.getValue()).orElse(null);
+            NpcRegistryData.Entry target = registry.entry(choice.getKey());
+            if (kind == null || choice.getKey().equals(me)) continue;
+            if (target == null || target.gone || !target.alive) {
+                notices.add("有一位關係對象已經不在了，那條沒設");
+                continue;
+            }
+            UUID targetUuid = UUID.fromString(target.uuid);
+            Relations.Edge old = npc.relationTo(targetUuid);
+            if (old == null && !kind.isNone() && npc.getRelations().size() >= Relations.MAX_EDGES) {
+                notices.add("跟「" + target.name + "」的關係沒設：" + npc.getNpcName() + " 最多認識 "
+                        + Relations.MAX_EDGES + " 個人");
+                continue;
+            }
+            RelationKinds.chosen(kind, target.uuid, target.name, old)
+                    .ifPresentOrElse(npc::upsertRelation, () -> npc.removeRelation(targetUuid));
+            saved.add(target.name + "（" + kind.label() + "）");
+            mirror(level, npc, kind, target, targetUuid, notices);
+        }
+        if (!saved.isEmpty()) notices.add("關係已存：" + String.join("、", saved));
+        syncRegistry(level, npc);
+        LOGGER.info("[MyNPC] relation choices applied npc={} saved={} edges={}",
+                npc.getNpcName(), saved.size(), npc.getRelations().size());
+    }
+
+    /** 對方還沒有看法就補一條，別人聽到這隻 NPC 的事時態度才會變；已有的看法不動。 */
+    private static void mirror(ServerLevel level, CustomNpc npc, RelationKinds.Kind kind,
+                               NpcRegistryData.Entry target, UUID targetUuid, List<String> notices) {
+        CustomNpc loaded = null;
+        for (ServerLevel l : level.getServer().getAllLevels()) {
+            if (l.getEntity(targetUuid) instanceof CustomNpc c) loaded = c;
+        }
+        String me = npc.getUUID().toString();
+        List<Relations.Edge> theirs = new ArrayList<>(loaded == null ? target.edges : loaded.getRelations());
+        Relations.Edge old = theirs.stream().filter(e -> e.toUuid().equals(me)).findFirst().orElse(null);
+        Relations.Edge next = RelationKinds.mirrored(kind, me, npc.getNpcName(), old).orElse(null);
+        if (old == null && next != null && theirs.size() >= Relations.MAX_EDGES) {
+            notices.add("「" + target.name + "」認識的人已滿，只有 " + npc.getNpcName() + " 單方面認識他");
+            return;
+        }
+        if (java.util.Objects.equals(old, next)) return;
+        if (loaded != null) {
+            if (next == null) loaded.removeRelation(npc.getUUID());
+            else loaded.upsertRelation(next);
+            if (loaded.level() instanceof ServerLevel sl) syncRegistry(sl, loaded);
+            return;
+        }
+        theirs.remove(old);
+        if (next != null) theirs.add(next);
+        target.edges = theirs;
+        NpcRegistryData.get(level).setDirty();
+    }
+
+    /**
+     * 創建／編輯畫面的關係名單 JSON：[{u,n,p,m,r,l}]＝UUID、名字、職業、距離格數（不同世界 -1）、
+     * 目前種類、原文類型。已有關係的排前面，其餘由近到遠，最多 {@link RelationKinds#MAX_LISTED} 位。
+     */
+    public static String choicesJson(ServerLevel level, net.minecraft.world.phys.Vec3 origin, CustomNpc self) {
+        String me = self == null ? "" : self.getUUID().toString();
+        String dim = level.dimension().location().toString();
+        Map<String, Relations.Edge> mine = new HashMap<>();
+        if (self != null) self.getRelations().forEach(e -> mine.put(e.toUuid(), e));
+        com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+        NpcRegistryData.get(level).entries().values().stream()
+                .filter(e -> e.alive && !e.gone && !e.uuid.equals(me))
+                .sorted(Comparator.comparing((NpcRegistryData.Entry e) -> !mine.containsKey(e.uuid))
+                        .thenComparing(e -> !dim.equals(e.dimension))
+                        .thenComparingDouble(e -> origin.distanceToSqr(e.x, e.y, e.z)))
+                .limit(RelationKinds.MAX_LISTED)
+                .forEach(e -> {
+                    Relations.Edge edge = mine.get(e.uuid);
+                    com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+                    o.addProperty("u", e.uuid);
+                    o.addProperty("n", e.name);
+                    o.addProperty("p", e.profession);
+                    o.addProperty("m", dim.equals(e.dimension)
+                            ? (int) Math.sqrt(origin.distanceToSqr(e.x, e.y, e.z)) : -1);
+                    o.addProperty("r", RelationKinds.idOf(edge));
+                    o.addProperty("l", edge == null ? "" : edge.type());
+                    arr.add(o);
+                });
+        return arr.toString();
     }
 
     /** 卸載期間結算的好感/事實，載入時一次套用（組長：作息/八卦不靠實體 tick）。 */
@@ -165,6 +292,7 @@ public final class RelationService {
     }
 
     /**
+     * ANCHOR 八卦的唯一入口；玩家做的事、死亡、路人事件都從這裡進事實表。
      * 程式事件寫事實（任務完成/攻擊/僱傭結清/死亡）。
      * 同玩家同類型同天只一條；當事人立刻知道，其他人等每日結算慢慢傳。
      */
@@ -174,6 +302,8 @@ public final class RelationService {
         if (playerUuid != null && level.getEntity(playerUuid) instanceof ServerPlayer sp) {
             playerName = sp.getGameProfile().getName();
         }
+        // 多人時 NPC 要分得清是誰做的
+        if (description.startsWith("玩家")) description = playerName + description.substring(2);
         NpcRegistryData.Fact fact = NpcRegistryData.get(level).addFact(type, polarity, playerUuid,
                 playerName, subject.getUUID().toString(), subject.getNpcName(),
                 subject.getTemplateId(), gameDay(level), heat, description);
@@ -185,6 +315,73 @@ public final class RelationService {
         subject.learnFact(fact.id, subject.getUUID().toString());
         LOGGER.info("[MyNPC] gossip fact created id={} type={} subject={} heat={} day={} desc={}",
                 fact.id, type, subject.getNpcName(), heat, fact.day, description);
+        if ("death".equals(type)) mourn(level, subject);
+        if (subject.isEphemeral()) seedWitnesses(level, fact, subject);
+    }
+
+    /** 朋友與家人過世：認識他的人當下就難過（之後的態度變化仍走每日八卦）。 */
+    private static void mourn(ServerLevel level, CustomNpc dead) {
+        for (CustomNpc npc : loadedNpcs(level)) {
+            Relations.Edge edge = npc == dead ? null : npc.relationTo(dead.getUUID());
+            if (edge != null && effectiveAffinity(npc.getTraits(), edge, dead.getTraits()) >= 20) {
+                npc.emotionEvent("friend-death");
+            }
+        }
+    }
+
+    /**
+     * 路人事件的當事人很快就離開，沒有人認識他；所以由親眼看到的居民開始傳。
+     * 附近沒人就當作路人經過時跟最近的一位居民說了；四百格內都沒有居民就沒人知道。
+     */
+    private static void seedWitnesses(ServerLevel level, NpcRegistryData.Fact fact, CustomNpc actor) {
+        NpcRegistryData registry = NpcRegistryData.get(level);
+        UUID player = parseUuid(fact.playerUuid);
+        int seen = 0;
+        for (CustomNpc npc : loadedNpcs(level)) {
+            if (npc.isEphemeral() || npc.isUnit() || !npc.isAlive() || npc.isSleeping()
+                    || npc.distanceToSqr(actor) > WITNESS_RANGE * WITNESS_RANGE) continue;
+            npc.learnFact(fact.id, fact.subjectUuid);
+            fact.knownBy.add(npc.getUUID().toString());
+            npc.emotionEvent(fact.polarity > 0 ? "gossip-good" : "gossip-bad");
+            if (player != null) npc.addAffinity(player, fact.polarity > 0 ? 2 : -2, "witness:" + fact.type);
+            seen++;
+        }
+        if (seen == 0) {
+            String dim = level.dimension().location().toString();
+            registry.entries().values().stream()
+                    .filter(e -> e.alive && !e.gone && dim.equals(e.dimension)
+                            && actor.distanceToSqr(e.x, e.y, e.z) <= RUMOR_RANGE * RUMOR_RANGE)
+                    .min(Comparator.comparingDouble(e -> actor.distanceToSqr(e.x, e.y, e.z)))
+                    .ifPresent(e -> {
+                        fact.knownBy.add(e.uuid);
+                        if (level.getEntity(UUID.fromString(e.uuid)) instanceof CustomNpc npc)
+                            npc.learnFact(fact.id, fact.subjectUuid);
+                        else if (!e.pendingFacts.contains(fact.id)) e.pendingFacts.add(fact.id);
+                    });
+        }
+        registry.setDirty();
+        LOGGER.info("[MyNPC] encounter fact seeded id={} witnesses={} knownBy={}", fact.id, seen, fact.knownBy.size());
+    }
+
+    /**
+     * me 對 other 的看法因為一件事改變。每天有次數、每種原因有累計上限（{@link SocialBonds}）；
+     * 臨時路人與量產士兵不進關係網。
+     */
+    public static void bond(ServerLevel level, CustomNpc me, CustomNpc other, SocialBonds.Event ev) {
+        if (me == other || me.isEphemeral() || other.isEphemeral() || me.isUnit() || other.isUnit()
+                || !rule(level, "social")) return;
+        Relations.Edge old = me.relationTo(other.getUUID());
+        if (old == null && (ev.newType.isEmpty() || me.getRelations().size() >= Relations.MAX_EDGES)) return;
+        Relations.Edge next = old == null
+                ? SocialBonds.first(other.getUUID().toString(), other.getNpcName(), ev) : SocialBonds.apply(old, ev);
+        if (next == old || !me.takeDaily(other.getUUID(), "bond-" + ev.name(), ev.perDay)) return;
+        me.upsertRelation(next);
+        syncRegistry(level, me);
+        int before = old == null ? 0 : old.affinity();
+        String turn = SocialBonds.turningPoint(me.getNpcName(), other.getNpcName(), before, next.affinity());
+        if (!turn.isEmpty()) NpcRegistryData.get(level).addHistory(gameDay(level), "bond", turn);
+        LOGGER.info("[MyNPC] bond npc={} to={} event={} affinity={}->{}",
+                me.getNpcName(), other.getNpcName(), ev, before, next.affinity());
     }
 
     /**
@@ -309,7 +506,8 @@ public final class RelationService {
     private static int stanceDelta(Relations.Edge edge, NpcRegistryData.Fact fact,
                                    java.util.List<String> listenerTraits,
                                    java.util.List<String> subjectTraits) {
-        if (edge == null) return 0;
+        // 路人事件的當事人沒人認識：聽到的人只對你這個人有一點好壞印象
+        if (edge == null) return fact.type.startsWith("encounter") ? Integer.signum(fact.polarity) : 0;
         int a = effectiveAffinity(listenerTraits, edge, subjectTraits);
         int delta = 0;
         if (a >= 20) delta = fact.polarity > 0 ? 3 : -10;
@@ -341,11 +539,18 @@ public final class RelationService {
         // 狀態機真管移動：互動/躺床中社交迴避不把人拖走
         if (!npc.canDoNow(com.example.mynpc.core.NpcStateMachine.Action.MOVE)) return;
         long now = level.getGameTime();
+        Reply reply = REPLIES.get(npc.getUUID());
+        if (reply != null && now >= reply.due()) {
+            REPLIES.remove(npc.getUUID());
+            if (now - reply.due() <= 100L) npc.sayRelationLine(level, reply.line());
+            return;
+        }
         for (CustomNpc other : loadedNpcs(level)) {
             if (other == npc || !other.isAlive() || other.isSleeping()) continue; // alpha6.6 半夜不吵睡著的人
             Relations.Edge edge = npc.relationTo(other.getUUID());
-            if (edge == null || edge.gone()) continue;
             double distSqr = npc.distanceToSqr(other);
+            if (edge == null && distSqr <= 25.0D && getAcquainted(level, npc, other)) return;
+            if (edge == null || edge.gone()) continue;
             // 組長第六次審查：UUID 排序共用冷卻鎖，A->B 與 B->A 同一把，不重複打招呼
             String pairKey = npc.getUUID().compareTo(other.getUUID()) < 0
                     ? npc.getUUID() + "|" + other.getUUID()
@@ -357,8 +562,8 @@ public final class RelationService {
                 SOCIAL_LAST.put(pairKey, now);
                 if (!npc.isOnDutyAtStand()) npc.getNavigation().stop(); // alpha5.3 站崗中不被社交停步
                 npc.getLookControl().setLookAt(other);
-                npc.sayRelationLine(level, "（看到" + shortName(other.getNpcName())
-                        + "，下意識站直）我、我什麼都沒做，我是良民！");
+                npc.sayRelationLine(level, SocialLines.fear(level.random.nextInt(1024), npc.getTraits(),
+                        shortName(other.getNpcName())));
                 LOGGER.info("[MyNPC] social fear npc={} of={} dist={}",
                         npc.getNpcName(), other.getNpcName(), Math.sqrt(distSqr));
                 return;
@@ -372,22 +577,80 @@ public final class RelationService {
                 double len = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
                 npc.brainMoveTo(npc.getX() + dx / len * 8, npc.getY(),
                         npc.getZ() + dz / len * 8, 1.0D);
+                bond(level, npc, other, SocialBonds.Event.AVOID);
                 LOGGER.info("[MyNPC] social avoid npc={} of={} affinity={}",
                         npc.getNpcName(), other.getNpcName(), effAffinity);
                 return;
             }
             boolean friendly = edge.hasTag("鄰居") || edge.hasTag("家人")
                     || edge.hasTag("生意往來") || effAffinity >= 20;
-            if (friendly && distSqr <= 36.0D && level.getNearestPlayer(npc, 16.0D) != null) {
+            if (friendly && distSqr <= 36.0D) {
                 SOCIAL_LAST.put(pairKey, now);
                 npc.getLookControl().setLookAt(other);
-                npc.sayRelationLine(level, shortName(other.getNpcName()) + "，忙著呢？");
+                other.getLookControl().setLookAt(npc);
+                // 沒玩家在旁邊也會打招呼、會變熟，只是不用說出來
+                if (level.getNearestPlayer(npc, 16.0D) != null) converse(level, npc, other, edge, effAffinity);
+                bond(level, npc, other, SocialBonds.Event.GREET);
+                if (effectiveView(other, npc) > -20) bond(level, other, npc, SocialBonds.Event.GREET);
                 npc.emotionEvent("greet");
                 LOGGER.info("[MyNPC] social greet npc={} to={} type={}",
                         npc.getNpcName(), other.getNpcName(), edge.type());
                 return;
             }
         }
+    }
+
+    /** 常待在附近的陌生人會自己認識，關係網因此會長大；一人一天最多新認識一位。 */
+    private static boolean getAcquainted(ServerLevel level, CustomNpc npc, CustomNpc other) {
+        if (npc.isEphemeral() || other.isEphemeral() || npc.isUnit() || other.isUnit()
+                || npc.getUUID().compareTo(other.getUUID()) > 0) return false; // 一對只由一邊計時
+        String key = npc.getUUID() + "|" + other.getUUID();
+        if (NEARBY_SECONDS.merge(key, 1, Integer::sum) < MEET_AFTER_SECONDS) return false;
+        if (npc.getRelations().size() >= Relations.MAX_EDGES || other.getRelations().size() >= Relations.MAX_EDGES
+                || !npc.takeDaily(npc.getUUID(), "meet", 1)) return false;
+        NEARBY_SECONDS.remove(key);
+        npc.getLookControl().setLookAt(other);
+        npc.sayRelationLine(level, SocialLines.meet(level.random.nextInt(1024), shortName(other.getNpcName())));
+        bond(level, npc, other, SocialBonds.Event.MEET);
+        bond(level, other, npc, SocialBonds.Event.MEET);
+        NpcRegistryData.get(level).addHistory(gameDay(level), "bond",
+                npc.getNpcName() + "和" + other.getNpcName() + "認識了");
+        return true;
+    }
+
+    /** 一來一往：兩人都聽說過同一件事就聊那件事，否則寒暄。 */
+    private static void converse(ServerLevel level, CustomNpc npc, CustomNpc other, Relations.Edge edge, int affinity) {
+        int seed = level.random.nextInt(1024);
+        String name = shortName(other.getNpcName());
+        NpcRegistryData registry = NpcRegistryData.get(level);
+        NpcRegistryData.Fact shared = null;
+        for (String id : npc.getKnownFactIds()) {
+            NpcRegistryData.Fact f = other.getKnownFactIds().contains(id) ? registry.factById(id) : null;
+            if (f != null && !f.expired(gameDay(level)) && !f.subjectUuid.equals(npc.getUUID().toString())
+                    && !f.subjectUuid.equals(other.getUUID().toString())) shared = f; // 不當著本人的面聊他
+        }
+        String line, answer;
+        if (shared != null && seed % 3 != 0) {
+            UUID subject = parseUuid(shared.subjectUuid);
+            Relations.Edge toSubject = subject == null ? null : other.relationTo(subject);
+            line = SocialLines.topic(seed, name, shared.description);
+            answer = SocialLines.opinion(seed / 3, toSubject == null ? 0 : toSubject.affinity(), shared.polarity > 0);
+        } else {
+            line = SocialLines.greet(scene(level, npc, edge, affinity, seed), name);
+            answer = SocialLines.reply(scene(level, other, edge, affinity, seed / 3), effectiveView(other, npc));
+        }
+        if (npc.sayRelationLine(level, line).isEmpty()) return;
+        REPLIES.put(other.getUUID(), new Reply(answer, level.getGameTime() + 20L));
+    }
+
+    private static SocialLines.Scene scene(ServerLevel level, CustomNpc who, Relations.Edge edge, int affinity, int seed) {
+        return new SocialLines.Scene(who.getTraits(), who.getEmotion(), edge.hasTag("家人"), edge.hasTag("生意往來"),
+                affinity >= 35, Math.floorMod(gameTimeOfDay(level), 24000L), level.isRaining(), seed);
+    }
+
+    private static int effectiveView(CustomNpc me, CustomNpc other) {
+        Relations.Edge edge = me.relationTo(other.getUUID());
+        return edge == null ? 0 : effectiveAffinity(me.getTraits(), edge, other.getTraits());
     }
 
     private static String shortName(String name) {

@@ -79,9 +79,13 @@ public final class NpcSpawner {
                                           net.minecraft.server.level.ServerPlayer player) {
         CustomNpc npc = spawn(level, pos, yaw, name, persona, skinId);
         AdvancedOptions opts = AdvancedOptions.parse(extraJson, player);
+        if (opts == AdvancedOptions.BROKEN) { // 照樣生出來，但要講清楚進階設定沒套到
+            opts = AdvancedOptions.DEFAULT;
+            if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AdvancedOptions.UNREADABLE));
+        }
         opts.applyTo(npc);
-        if (player != null) opts.notices().forEach(n ->
-                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(n)));
+        if (player != null) for (String n : opts.notices())
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(n));
         RelationService.syncRegistry(level, npc);
         return npc;
     }

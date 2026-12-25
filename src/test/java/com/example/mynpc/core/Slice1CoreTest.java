@@ -256,8 +256,7 @@ class Slice1CoreTest {
         assertTrue(PlaceModel.nightWatchDutyActive(true, true, false, false)); // alpha6.1 已派夜哨就打
         assertFalse(PlaceModel.nightWatchDutyActive(true, true, true, true));
         assertFalse(PlaceModel.nightWatchDutyActive(false, true, true, false));
-        assertFalse(PlaceModel.nightWatchShouldAbandon(16));
-        assertTrue(PlaceModel.nightWatchShouldAbandon(25));
+        assertTrue(BehaviorProfile.DEFAULT.nightLeash() > 16 && BehaviorProfile.DEFAULT.nightLeash() < 25);
         // 屬於店家期間不接個人僱傭，解綁（空 placeId）恢復
         assertTrue(PlaceModel.hireBlockedByPlace("shop1"));
         assertFalse(PlaceModel.hireBlockedByPlace(""));

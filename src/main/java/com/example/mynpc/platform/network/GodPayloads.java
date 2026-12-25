@@ -21,7 +21,7 @@ public final class GodPayloads {
     }
 
     /** Client→Server 兩段式拉取：kind 0=總覽+法則 1=詳情+關係圖 2=年表。 */
-    public record Request(int kind, int page, String selected, String center, int seq)
+    public record Request(int kind, int page, String selected, String center, String search, int seq)
             implements CustomPacketPayload {
         public static final Type<Request> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MyNpcMod.MOD_ID, "god_request"));
@@ -31,6 +31,7 @@ public final class GodPayloads {
                         ByteBufCodecs.VAR_INT, Request::page,
                         ByteBufCodecs.stringUtf8(36), Request::selected,
                         ByteBufCodecs.stringUtf8(36), Request::center,
+                        ByteBufCodecs.stringUtf8(32), Request::search,
                         ByteBufCodecs.VAR_INT, Request::seq,
                         Request::new);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -44,7 +45,7 @@ public final class GodPayloads {
                 StreamCodec.composite(
                         ByteBufCodecs.stringUtf8(16), Action::action,
                         ByteBufCodecs.stringUtf8(36), Action::uuid,
-                        ByteBufCodecs.stringUtf8(32), Action::value,
+                        ByteBufCodecs.stringUtf8(96), Action::value,
                         ByteBufCodecs.VAR_INT, Action::seq,
                         Action::new);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

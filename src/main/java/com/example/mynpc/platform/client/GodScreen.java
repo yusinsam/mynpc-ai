@@ -147,22 +147,24 @@ public class GodScreen extends Screen {
         zoom = 1.0;
     }
 
-    private int tickCount = 0;
+    private int tickCount = 0, searchDelay = 0;
 
     @Override
     public void tick() {
         super.tick();
+        if (searchDelay > 0 && --searchDelay == 0) { page = 0; request(0); } // 停手才送，搜全部的人不只這一頁
         if (!selected.isBlank() && !data.has("detail") && ++tickCount % 20 == 0) request(1);
     }
 
     private void request(int kind) {
         seq++;
-        PacketDistributor.sendToServer(new GodPayloads.Request(kind, page, selected, center, seq));
+        PacketDistributor.sendToServer(new GodPayloads.Request(kind, page, selected, center, searchText, seq));
     }
 
     private void action(String action, String uuid, String value) {
         seq++;
         PacketDistributor.sendToServer(new GodPayloads.Action(action, uuid, value, seq));
+        if (!searchText.isBlank()) searchDelay = 8; // 操作後伺服器回的是第一頁，搜尋中要再查一次
     }
 
     // ---- 幾何：左清單＋主欄（總覽不再佔右欄壓縮關係圖）----
@@ -172,6 +174,25 @@ public class GodScreen extends Screen {
     private int centerW() { return Math.max(80, width - centerX() - 6); }
     private int graphTop() { return 62; }
     private int graphBottom() { return height - 30; }
+    private static String behaviorZh(String b) {
+        return switch (b) {
+            case "FOLLOW" -> "跟隨";
+            case "STAY" -> "守點";
+            case "PATROL" -> "巡邏";
+            case "WANDER" -> "閒晃";
+            case "HOME" -> "待在家";
+            case "SCHEDULE" -> "照作息";
+            default -> "自由活動";
+        };
+    }
+    private static String dimZh(String d) {
+        return switch (d) {
+            case "overworld" -> "主世界";
+            case "the_nether" -> "地獄";
+            case "the_end" -> "終界";
+            default -> d;
+        };
+    }
     /** 標籤只顯示名字本體（去掉「阿嬤商人・」這類前綴）。 */
     private static String shortName(String name) {
         int i = name == null ? -1 : name.lastIndexOf('・');
@@ -188,45 +209,48 @@ public class GodScreen extends Screen {
         searchBox.setHint(Component.literal("搜尋名字/職業…"));
         searchBox.setMaxLength(32);
         searchBox.setValue(searchText);
-        searchBox.setResponder(v -> { searchText = v; listScroll = 0; });
+        searchBox.setResponder(v -> { searchText = v; listScroll = 0; searchDelay = 8; });
         addRenderableWidget(searchBox);
         // 五頁籤（主欄頂）＋重新整理/關閉（右上）；窄視窗頁籤用短名不溢出
-        int btnW = narrow() ? 40 : 56;
-        int tabAreaW = Math.max(100, centerW() - (btnW * 2 + 12));
-        int tabW = Math.max(24, (tabAreaW - 4 * 4) / TABS.length);
+        boolean tiny = width < 400; // GUI 4 倍：八顆鈕擠一排，縮到剛好放兩個字
+        int btnW = tiny ? 24 : narrow() ? 40 : 56, gap = tiny ? 2 : 4;
+        int tabAreaW = Math.max(100, centerW() - (btnW * 2 + 3 * gap));
+        int tabW = Math.max(24, (tabAreaW - 5 * gap) / TABS.length);
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
             String label = tabW < 52 ? TABS_SHORT[i] : TABS[i];
-            addRenderableWidget(Button.builder(Component.literal(label), b -> {
+            addRenderableWidget(UiButton.of(Component.literal(label), b -> {
                         switchTab(t);
                         if (t == TAB_HISTORY) request(2);
                         if (t == TAB_ORG) request(0); // 組織樹跟輕量快照一起刷新
                         rebuildWidgets();
-                    }).bounds(centerX() + i * (tabW + 4), 6, tabW, 18).build());
+                    }).bounds(centerX() + i * (tabW + gap), 6, tabW, 18)
+                    .kind(t == tab ? UiButton.Kind.SELECTED : UiButton.Kind.NORMAL).build());
         }
-        int btnX = width - btnW * 2 - 10;
-        addRenderableWidget(Button.builder(Component.literal(narrow() ? "整理" : "重新整理"),
+        int btnX = width - btnW * 2 - 6 - gap;
+        addRenderableWidget(UiButton.of(Component.literal(narrow() ? "整理" : "重新整理"),
                 b -> { selectedEdge = -1; request(0); request(1); })
                 .bounds(btnX, 6, btnW, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("關閉"), b -> onClose())
-                .bounds(btnX + btnW + 4, 6, btnW, 18).build());
-        addRenderableWidget(Button.builder(Component.literal(aliveOnly ? "只看存活：開" : "只看存活：關"),
+        addRenderableWidget(UiButton.of(Component.literal("關閉"), b -> onClose())
+                .bounds(btnX + btnW + gap, 6, btnW, 18).build());
+        addRenderableWidget(UiButton.of(Component.literal(aliveOnly ? "只看存活：開" : "只看存活：關"),
                 b -> { aliveOnly = !aliveOnly; listScroll = 0; rebuildWidgets(); })
                 .bounds(6, height - 44, lw - 12, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("上一頁"),
+        addRenderableWidget(UiButton.of(Component.literal("上一頁"),
                 b -> { if (page > 0) { page--; request(0); } })
-                .bounds(6, height - 24, (lw - 16) / 2, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("下一頁"),
+                .bounds(6, height - 24, (lw - 16) / 2, 18).build()).active = page > 0;
+        addRenderableWidget(UiButton.of(Component.literal("下一頁"),
                 b -> { page++; request(0); })
-                .bounds(10 + (lw - 16) / 2, height - 24, (lw - 16) / 2, 18).build());
+                .bounds(10 + (lw - 16) / 2, height - 24, (lw - 16) / 2, 18).build())
+                .active = page + 1 < (data.has("pages") ? data.get("pages").getAsInt() : 1);
         if ((tab == TAB_DETAIL || tab == TAB_GRAPH || tab == TAB_SUMMARY) && data.has("detail")) {
             String uuid = str(data.getAsJsonObject("detail"), "uuid");
             int by = height - 24;
-            addRenderableWidget(Button.builder(Component.literal("傳送"),
+            addRenderableWidget(UiButton.of(Component.literal("傳送"),
                     b -> action("teleport", uuid, "")).bounds(centerX(), by, 52, 18).build());
-            addRenderableWidget(Button.builder(Component.literal("編輯"),
+            addRenderableWidget(UiButton.of(Component.literal("編輯"),
                     b -> action("edit", uuid, "")).bounds(centerX() + 56, by, 52, 18).build());
-            if (tab == TAB_GRAPH) addRenderableWidget(Button.builder(Component.literal("重置視角"),
+            if (tab == TAB_GRAPH) addRenderableWidget(UiButton.of(Component.literal("重置視角"),
                     b -> resetGraphView())
                     .bounds(centerX() + centerW() - 76, by, 76, 18).build());
         }
@@ -236,7 +260,7 @@ public class GodScreen extends Screen {
             String[][] orders = {{"召集", "FOLLOW"}, {"待命", "STAY"}, {"巡邏", "PATROL"}};
             for (int i = 0; i < orders.length; i++) {
                 String order = orders[i][1];
-                addRenderableWidget(Button.builder(Component.literal(orders[i][0]),
+                addRenderableWidget(UiButton.of(Component.literal(orders[i][0]),
                         b -> { if (!orgTargetOrg.isBlank())
                             action("orgOrder", "", orgTargetOrg + "|" + orgTargetSquad + "|" + order); })
                         .bounds(centerX() + i * (bw + 4), by, bw, 18).build());
@@ -244,17 +268,17 @@ public class GodScreen extends Screen {
         }
         if (tab == TAB_RULES && data.has("rules")) {
             JsonArray rules = data.getAsJsonArray("rules");
-            int bw = Math.min(220, centerW() - 8);
-            int ruleStep = rules.isEmpty() ? 26
-                    : Math.max(18, Math.min(26, (height - 90) / rules.size()));
+            int bw = Math.min(220, (centerW() - 12) / 2); // 兩欄：法則變多，單欄在 GUI 3/4 會掉出畫面
+            int ruleStep = Math.max(18, Math.min(26, (height - 90) / Math.max(1, (rules.size() + 1) / 2)));
             for (int i = 0; i < rules.size(); i++) {
                 JsonObject r = rules.get(i).getAsJsonObject();
                 String name = str(r, "name");
                 boolean on = r.get("on").getAsBoolean();
-                addRenderableWidget(Button.builder(
+                addRenderableWidget(UiButton.of(
                         Component.literal(str(r, "label") + "：" + (on ? "開" : "關")),
                         b -> action("rule", "", name))
-                        .bounds(centerX(), 62 + i * ruleStep, bw, ruleStep - 4).build());
+                        .bounds(centerX() + (i % 2) * (bw + 4), 62 + (i / 2) * ruleStep, bw, ruleStep - 4)
+                        .kind(on ? UiButton.Kind.PRIMARY : UiButton.Kind.QUIET).build()); // 綠＝開、灰＝關
             }
         }
     }
@@ -297,11 +321,17 @@ public class GodScreen extends Screen {
     }
     @Override public boolean isPauseScreen() { return false; }
 
+    @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
+        super.renderBackground(g, mouseX, mouseY, pt);
+        g.fill(0, 0, leftW(), height, 0xF01B1F25);
+        g.fill(leftW(), 0, width, height, 0xE812151A);
+        g.fill(leftW(), 0, leftW() + 1, height, 0xFF454E5A);
+        g.fill(leftW() + 1, 27, width, 28, 0xFF454E5A); // 分頁列下緣
+    }
+
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
         int lw = leftW();
-        g.fill(0, 0, lw, height, 0xD0181818);
-        g.fill(lw, 0, width, height, 0xC0101010);
         super.render(g, mouseX, mouseY, partial);
         g.drawString(font, trunc("上帝視角", lw - 14), 8, 6, 0xFFFFCC44);
         // 1.16.4 版本標示（讀 mods.toml，不寫死）；夾在左欄內不壓頁籤
@@ -339,7 +369,7 @@ public class GodScreen extends Screen {
         int total = data.has("total") ? data.get("total").getAsInt() : 0;
         int pages = data.has("pages") ? data.get("pages").getAsInt() : 1;
         List<JsonObject> rows = visibleRows();
-        g.drawString(font, trunc("共 " + total + " 隻 " + (page + 1) + "/" + pages + " 頁"
+        g.drawString(font, trunc("共 " + total + " 人 " + (page + 1) + "/" + pages + " 頁"
                 + (searchText.isBlank() ? "" : "（符合 " + rows.size() + "）"), lw - 14),
                 8, 54, 0xFFFFAA);
         int listTop = 68;
@@ -389,7 +419,7 @@ public class GodScreen extends Screen {
         int y = 34 - factorScroll * 12;
         int total = data.has("total") ? data.get("total").getAsInt() : 0;
         long day = data.has("day") ? data.get("day").getAsLong() : 0;
-        g.drawString(font, trunc("總覽：第 " + day + " 天・共 " + total + " 隻 NPC", pw),
+        g.drawString(font, trunc("總覽：第 " + day + " 天・共 " + total + " 個 NPC", pw),
                 px, y, 0xFFFFAA);
         y += 16;
         if (data.has("detail")) {
@@ -490,9 +520,9 @@ public class GodScreen extends Screen {
                 + (loaded ? "" : " [未載入區塊，僅顯示快照]"));
         lines.add("情緒 " + emotionZh(str(d, "emotion")) + d.get("emotionIntensity").getAsInt()
                 + " 耐心 " + d.get("patience").getAsInt() + "/" + d.get("patienceMax").getAsInt()
-                + " 對你好感 " + d.get("affinity").getAsInt() + " 行為 " + str(d, "behavior")
+                + " 對你好感 " + d.get("affinity").getAsInt() + " 行為 " + behaviorZh(str(d, "behavior"))
                 + (d.has("health") ? " 血量 " + d.get("health").getAsInt() + "/" + d.get("maxHealth").getAsInt() : ""));
-        lines.add("特質 " + str(d, "traits") + " 位置 " + str(d, "dimension")
+        lines.add("特質 " + str(d, "traits") + " 位置 " + dimZh(str(d, "dimension"))
                 + " (" + d.get("x").getAsInt() + "," + d.get("y").getAsInt() + "," + d.get("z").getAsInt() + ")");
         if (!str(d, "persona").isBlank()) lines.add("人設：" + str(d, "persona"));
         if (!str(d, "memory").isBlank()) lines.add("記憶：" + str(d, "memory"));
@@ -532,7 +562,7 @@ public class GodScreen extends Screen {
         }
         JsonArray orgs = data.getAsJsonObject("orgTree").getAsJsonArray("orgs");
         if (orgs.isEmpty()) {
-            g.drawString(font, trunc("還沒有組織。用組織兵團批次造兵，或先指派 NPC 組織。", pw),
+            g.drawString(font, trunc("還沒有組織。到「組織兵團」批次造兵，就會出現在這裡。", pw),
                     px, top + 16, 0xAAAAAA);
         }
         int viewH = Math.max(24, bottom - (top + 16));
@@ -622,10 +652,10 @@ public class GodScreen extends Screen {
 
     private void renderRules(GuiGraphics g) {
         int rx = centerX();
-        g.drawString(font, trunc("世界法則（Server 確認後才翻轉，立即生效並存檔）", centerW()),
+        g.drawString(font, trunc("世界法則（綠色＝開，點一下切換）", centerW()),
                 rx, 36, 0xFFFFAA);
         int y = 50;
-        for (String w : wrap("關掉法則會立刻影響全世界 NPC 行為並存檔，想清楚再按。", centerW() - 4)) {
+        for (String w : wrap("關掉會影響全世界的 NPC，馬上存檔。", centerW() - 4)) {
             g.drawString(font, w, rx, y, 0xAAAAAA); y += 12;
         }
     }
@@ -1070,7 +1100,7 @@ public class GodScreen extends Screen {
         return switch (e) {
             case "HAPPY" -> "開心";
             case "IRRITATED" -> "煩躁";
-            case "AFRAID" -> "害怕";
+            case "SCARED" -> "害怕";
             case "SAD" -> "難過";
             default -> "平靜";
         };

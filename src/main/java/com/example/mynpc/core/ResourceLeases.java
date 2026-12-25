@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Phase 1 資源租約（純 Java、零 Minecraft 依賴、尚未接舊行為）。
+ * 資源租約（純 Java、零 Minecraft 依賴）。床走 platform/entity/BedLeases，門走 DoorCoordinator。
  *
  * 床／門／站位是多人連鎖的共享資源：搶床、卡門、搶站位。
  * 本類把 claim/release 配對、到期、對帳收成單一權威，失敗一律回

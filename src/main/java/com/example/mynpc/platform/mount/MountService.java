@@ -142,7 +142,7 @@ public final class MountService {
         horse.getPersistentData().putString(PD_OWNER, npc.getUUID().toString());
         saveCommander(horse, commander);
         level.addFreshEntity(horse);
-        if (!npc.startRiding(horse)) {
+        if (!npc.startRiding(horse, true)) { // 原版下馬後 3 秒內不給再上，玩家下令要立刻有反應
             discardHorse(horse);
             return new Result(false, npc.getNpcName() + " 上馬失敗（馬已回收）");
         }

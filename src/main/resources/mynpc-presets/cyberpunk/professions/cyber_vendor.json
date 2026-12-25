@@ -5,13 +5,7 @@
   "canTrade": true,
   "defaultBehavior": "HOME",
   "depth": {
-    "growthRate": 1,
-    "grudgeSensitivity": 1,
     "patienceMax": 70,
-    "skills": {
-      "intel": 2,
-      "trade": 3
-    },
     "temperament": 1
   },
   "formatVersion": 2,

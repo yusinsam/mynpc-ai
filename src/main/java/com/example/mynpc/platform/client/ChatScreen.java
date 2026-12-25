@@ -66,7 +66,8 @@ public class ChatScreen extends Screen {
     private int panelX() { return (this.width - panelW()) / 2; }
     private int inputY() { return this.height - 30; }
     private int actionY() { return inputY() - 24; }
-    private int panelTop() { return Math.max(26, Math.min(60, this.height / 6)); }
+    /** 只佔下半部，看得到他的臉；矮視窗至少留 8 行字。 */
+    private int panelTop() { return Math.max(26, Math.min(this.height * 45 / 100, panelBottom() - 88)); }
     private int panelBottom() { return actionY() - (actionRows - 1) * 24 - 8; }
 
     public void setQuestState(int state) {
@@ -79,8 +80,10 @@ public class ChatScreen extends Screen {
 
     /** 僱傭/解僱/續約後 Server 同步，面板按鈕立刻切換，不用關掉重開。 */
     public void setHireState(int state) {
-        boolean hired = state == 1;
-        if (hired != hiredByMe) { hiredByMe = hired; if (font != null) rebuildWidgets(); }
+        if ((state > 0) == hiredByMe && state == hireRemainingMin) return;
+        hiredByMe = state > 0;
+        hireRemainingMin = state;
+        if (font != null) rebuildWidgets();
     }
 
     public void addLine(String line) {
@@ -112,9 +115,9 @@ public class ChatScreen extends Screen {
         this.input.setHint(Component.literal("說點什麼，Enter 送出"));
         this.input.setValue(inputDraft);
         this.addRenderableWidget(this.input);
-        this.addRenderableWidget(Button.builder(Component.literal("送出"), b -> send())
+        this.addRenderableWidget(UiButton.of(Component.literal("送出"), b -> send())
                 .bounds(x + w - 105, inputY, 50, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("結束"), b -> this.onClose())
+        this.addRenderableWidget(UiButton.of(Component.literal("結束"), b -> this.onClose())
                 .bounds(x + w - 50, inputY, 50, 20).build());
         // 功能鈕流式排版：放不下自動換到上一列（小視窗不互壓、不出畫面）
         record Act(String label, int w, boolean active, Runnable run) {}
@@ -171,7 +174,7 @@ public class ChatScreen extends Screen {
             int btnX = x;
             for (Act a : rows.get(r)) {
                 int bw = Math.min(a.w(), w);
-                Button btn = Button.builder(Component.literal(a.label()), btn2 -> a.run().run())
+                Button btn = UiButton.of(Component.literal(a.label()), btn2 -> a.run().run())
                         .bounds(btnX, rowY, bw, 20).build();
                 btn.active = a.active();
                 this.addRenderableWidget(btn);
@@ -240,16 +243,19 @@ public class ChatScreen extends Screen {
         super.onClose();
     }
 
+    /** 對話時不模糊背景：正在跟他講話，要看得到人。 */
+    @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
+        UiComponents.panel(g, panelX() - 6, panelTop() - 22, panelW() + 12, this.height - panelTop() + 18, 18);
+    }
+
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         int w = panelW();
         int x = panelX();
         int top = panelTop();
         int bottom = panelBottom();
-        // 面板底先畫、按鈕後畫（舊版 fill 在 super 之後，會把按鈕蓋暗一層）
-        g.fill(x - 6, top - 22, x + w + 6, bottom + 4, 0xB0000000);
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawString(this.font, font.plainSubstrByWidth(npcName, w), x, top - 16, 0xFFFFFF);
+        g.drawString(this.font, font.plainSubstrByWidth(npcName, w), x, top - 17, 0xFFE08A);
         List<String> wrapped = new ArrayList<>();
         for (String line : lines) {
             wrapped.addAll(wrap(line, w));
