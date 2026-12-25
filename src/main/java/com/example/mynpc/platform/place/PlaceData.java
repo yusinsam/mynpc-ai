@@ -23,11 +23,24 @@ public final class PlaceData extends SavedData {
     }
     public Collection<PlaceModel.Place> places() { return places.values(); }
     public PlaceModel.Place place(String id) { return places.get(id); }
-    public void put(PlaceModel.Place p) { places.put(p.id(), p); setDirty(); }
+    public void put(PlaceModel.Place p) {
+        PlaceModel.Place old = places.put(p.id(), p);
+        if (old == null || !old.min().equals(p.min()) || !old.max().equals(p.max())) scanned.remove(p.id());
+        setDirty();
+    }
+    /** 定期檢查用：同一間店整間重掃最多 5 分鐘一次（不管住幾個人）；範圍改了就重算。不存檔。 */
+    static final long RESCAN_TICKS = 6000L;
+    private final Map<String, Long> scanned = new HashMap<>();
+    public boolean scanDue(String id, long now) {
+        Long last = scanned.get(id);
+        return last == null || now < last || now - last >= RESCAN_TICKS;
+    }
+    public void markScanned(String id, long now) { scanned.put(id, now); }
     /** 刪除店面：場所與全部居民指派一起清（NPC 本人不在這裡刪）。
      * 別人把這裡當住家的綁定同步清住家，不留幽靈 homePlaceId。 */
     public PlaceModel.Place remove(String id) {
         PlaceModel.Place gone = places.remove(id);
+        scanned.remove(id);
         if (gone != null) {
             residents.entrySet().removeIf(e -> {
                 PlaceModel.Binding b = PlaceModel.Binding.decode(e.getValue());

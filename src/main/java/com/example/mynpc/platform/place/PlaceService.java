@@ -281,6 +281,10 @@ public final class PlaceService {
 
     /** 槽位健康：方塊消失=MISSING、頭頂兩格被堵=BLOCKED；資料保留不刪。 */
     public static PlaceModel.Place refreshStatus(ServerLevel level, PlaceModel.Place place) {
+        return refreshStatus(level, place, true);
+    }
+    /** rescan=false 只看現有槽位好不好用，不整間重掃（定期檢查用）。 */
+    private static PlaceModel.Place refreshStatus(ServerLevel level, PlaceModel.Place place, boolean rescan) {
         List<PlaceModel.Slot> slots = new ArrayList<>();
         for (PlaceModel.Slot s : place.slots()) {
             BlockPos pos = new BlockPos(s.pos().x(), s.pos().y(), s.pos().z());
@@ -317,10 +321,11 @@ public final class PlaceService {
             slots.add(s.withStatus(status));
         }
         // alpha6.7 既有場所自癒：補掃原木櫃台槽（舊掃描不認原木，店主被派去外圍柵欄）
-        if (slots.size() < PlaceModel.MAX_SLOTS) {
+        if (rescan && slots.size() < PlaceModel.MAX_SLOTS) {
             var found = scan(level, new Bounds(
                     new BlockPos(place.min().x(), place.min().y(), place.min().z()),
                     new BlockPos(place.max().x(), place.max().y(), place.max().z())));
+            if (found.skipped() == 0) PlaceData.get(level).markScanned(place.id(), level.getGameTime());
             for (var c : found.candidates()) {
                 if (c.type() != PlaceModel.SlotType.COUNTER || !c.label().contains("原木")) continue;
                 if (slots.stream().anyMatch(sl -> sl.type() == c.type() && sl.pos().equals(c.pos()))) continue;
@@ -332,7 +337,7 @@ public final class PlaceService {
         }
         PlaceModel.Place updated = new PlaceModel.Place(place.id(), place.name(), place.dimension(),
                 place.min(), place.max(), slots, place.noRandomEvents());
-        PlaceData.get(level).put(updated);
+        if (!updated.equals(PlaceData.get(level).place(place.id()))) PlaceData.get(level).put(updated);
         return updated;
     }
 
@@ -1008,7 +1013,7 @@ public final class PlaceService {
         // alpha6.7 站位離指派槽太遠（舊掃描派去柵欄）也自癒重排，不等玩家重派
         boolean stale = false;
         if (!dup) {
-            var fresh = refreshStatus(level, pl);
+            var fresh = refreshStatus(level, pl, PlaceData.get(level).scanDue(pl.id(), level.getGameTime()));
             var slot = slotForNpc(level, fresh, npc);
             if (slot.isPresent() && (slot.get().label() == null
                     || !slot.get().label().startsWith("手動站位:"))) {
